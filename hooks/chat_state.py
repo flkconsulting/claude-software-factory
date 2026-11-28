@@ -32,6 +32,8 @@ from typing import Mapping
 ORPHAN_AFTER = timedelta(hours=24)
 NOTIFY_THROTTLE = timedelta(seconds=30)
 LOG_LINES = 200
+# File mtimes can lag the wall clock (coarse clocks); a false positive costs one rebuild.
+REBUILD_MTIME_SLACK = 2.0
 STATES = ("working", "permission", "question", "idle")
 HANDLED = ("SessionStart", "UserPromptSubmit", "PreToolUse", "PermissionRequest",
            "PostToolUse", "PostToolUseFailure", "Stop", "SessionEnd")
@@ -241,7 +243,7 @@ def _rebuild_page(directory: Path, now: datetime, cfg) -> None:
     # A concurrent chat may save a newer record while this page is being built; its own
     # rebuild can then be overwritten by this older page. One extra pass, never a loop.
     for _ in range(2):
-        started = time.time()
+        started = time.time() - REBUILD_MTIME_SLACK
         write_page(directory, load_all(directory, now), now, cfg.chats.silent_minutes)
         try:
             newer = any(p.stat().st_mtime >= started for p in directory.glob("*.json"))
