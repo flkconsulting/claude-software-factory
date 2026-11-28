@@ -73,14 +73,14 @@ def test_escaping():
     assert "a&lt;b&gt;&amp;&quot;c\u00e4" in page
     assert "<b>" not in page
     assert "%3C" in page and "%22" in page and "%C3%A4" in page
-    assert 'href="cursor://file/Users/x/a%3Cb%3E%26%22c%C3%A4"' in page
+    assert 'href="cursor://file/Users/x/a%3Cb%3E%26%22c%C3%A4?windowId=_blank"' in page
 
 
 def test_window_link():
     assert chat_page.window_link("/Users/me/p q", "cursor", "claude-vscode") == \
-        "cursor://file/Users/me/p%20q"
+        "cursor://file/Users/me/p%20q?windowId=_blank"
     assert chat_page.window_link("C:\\Users\\me\\p", "vscode", None) == \
-        "vscode://file/C:/Users/me/p"
+        "vscode://file/C:/Users/me/p?windowId=_blank"
     assert chat_page.window_link("/Users/me/p", "cursor", "cli") is None
 
 

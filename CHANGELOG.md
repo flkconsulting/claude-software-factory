@@ -2,6 +2,11 @@
 
 All notable changes to this project are documented in this file.
 
+## [Unreleased]
+
+### Fixed
+- Chat overview: the window link carries `?windowId=_blank`, so a project that is not open in any window opens in a new window instead of replacing the project in the last active Cursor or VS Code window; an open project's window still comes forward.
+
 ## [0.8.0]
 
 ### Added

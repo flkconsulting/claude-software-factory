@@ -80,7 +80,9 @@ def window_link(cwd: str, editor: str, entry: str | None) -> str | None:
     if entry == "cli" or editor not in ("cursor", "vscode"):
         return None
     path = str(PureWindowsPath(cwd).as_posix()) if WINDOWS_PATH.match(cwd) else cwd
-    return f"{editor}://file/" + quote(path.lstrip("/"), safe="/:")
+    # windowId=_blank: a folder that is not open gets its own window instead of
+    # replacing the last active one; an open folder's window still comes forward.
+    return f"{editor}://file/" + quote(path.lstrip("/"), safe="/:") + "?windowId=_blank"
 
 
 def _epoch_ms(text: str | None) -> int:
