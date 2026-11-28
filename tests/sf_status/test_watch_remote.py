@@ -7,7 +7,9 @@ from sf_status.watch.config import Server, WatchConfig
 from sf_status.watch.remote import fetch, fetch_all
 
 NOW = datetime(2026, 11, 28, 12, 0, tzinfo=timezone.utc)
-WATCH = {"format": 1, "generated": "x", "strands": [], "local": [], "attention": []}
+ATT = {"questions": [{"project": "p", "id": "q1", "question": "?"}], "tasks": [],
+       "notices": [], "strands": []}
+WATCH = {"format": 1, "generated": "x", "strands": [], "local": [], "attention": ATT}
 
 
 def _cfg(tmp_path, *names):
@@ -36,13 +38,13 @@ def test_fallback_to_attention_on_old_server(tmp_path):
         calls.append(argv)
         if len(calls) == 1:
             return _res(2, "", "sf-status: error: argument command: invalid choice: 'watch'")
-        return _res(0, json.dumps([{"id": "x"}]))
+        return _res(0, json.dumps(ATT))
 
     s = fetch(cfg.servers[0], cfg, NOW, run=run)
     assert calls[1][-1].endswith("sf-status attention")
     assert s.ok and s.format == "attention"
     assert s.data == {"format": 1, "generated": None, "strands": [], "local": [],
-                      "attention": [{"id": "x"}]}
+                      "attention": ATT}
 
 
 def test_failure_keeps_cache_and_age(tmp_path):
@@ -74,6 +76,20 @@ def test_bad_json_is_failure(tmp_path):
     cfg = _cfg(tmp_path)
     s = fetch(cfg.servers[0], cfg, NOW, run=lambda *a, **k: _res(0, "not json"))
     assert not s.ok and s.error
+
+
+def test_attention_list_payload_is_failure(tmp_path):
+    cfg = _cfg(tmp_path)
+    calls = []
+
+    def run(argv, **kw):
+        calls.append(argv)
+        if len(calls) == 1:
+            return _res(2, "", "invalid choice: 'watch'")
+        return _res(0, json.dumps([{"id": "x"}]))
+
+    s = fetch(cfg.servers[0], cfg, NOW, run=run)
+    assert not s.ok and s.data is None and s.error
 
 
 def test_oserror_is_failure(tmp_path):

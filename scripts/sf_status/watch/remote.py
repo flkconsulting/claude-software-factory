@@ -81,8 +81,8 @@ def fetch(server: Server, cfg: WatchConfig, now: datetime, run=subprocess.run) -
                     raise ValueError("watch data: kein Objekt")
                 data = parsed
             else:
-                if not isinstance(parsed, list):
-                    raise ValueError("attention: keine Liste")
+                if not isinstance(parsed, dict):
+                    raise ValueError("attention: kein Objekt")
                 data = {"format": 1, "generated": None, "strands": [], "local": [],
                         "attention": parsed}
     except subprocess.TimeoutExpired:
