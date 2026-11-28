@@ -278,7 +278,12 @@ def _html() -> int:
 
 
 def _send_notification(rec: Record) -> None:
-    """Shows a desktop notification (filled in with the adapters, Task 4)."""
+    """Shows a desktop notification: project and tool name only."""
+    from chat_notify import send
+
+    platform = os.environ.get("SF_CHATS_PLATFORM") or sys.platform
+    send(platform, "Claude-Chats",
+         f"{rec.project}: wartet auf Freigabe ({rec.tool or '?'})")
 
 
 def _now() -> datetime:
