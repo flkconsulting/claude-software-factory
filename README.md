@@ -89,6 +89,7 @@ Per-user settings live in `~/.claude/software-factory.json`; hook state in `~/.c
 - `context_thresholds`: two increasing token counts. The first asks for a handover at the next natural break, the second asks for one immediately.
 - `reminders_file`: path of the reminders file (default `~/.claude/reminders.md`). Give an absolute path or one starting with `~/`; relative paths resolve against the working folder of the process. A missing file means no output. Format: see [Reminders](#reminders).
 - `chats` (optional): the [chat overview](#chat-overview), a section `{"enabled": false, "notify": true, "silent_minutes": 10, "editor": "auto"}`. `enabled` (default `false`) switches it on; `notify` switches the notifications; `silent_minutes` is the quiet time after which a working chat is shown as "still"; `editor` is `auto`, `cursor` or `vscode` and picks the window link.
+- `watcher` (optional): the [Software-Factory-Watcher](#software-factory-watcher), a section with `interval_seconds`, `ssh`, `ssh_timeout_seconds`, `servers` and `projects`. Without it the watcher shows nothing.
 - `server` (optional, variant B): a section with `enabled` (default `false`) and further settings; see the [settings table in the server setup](docs/05-server-setup.md#server-settings). Without it nothing of Stage 2 is active.
 
 An unreadable or invalid file falls back to the defaults; a hook never fails with an error.
@@ -109,6 +110,7 @@ A reminder that must outlive a session goes as one line into the reminders file 
 - The reminders hook reports open entries that are due (the day is today or earlier) at the first prompt of a session, once per session and day. Outside a repository only `*` entries are reported. A missing file means no output.
 - `python3 hooks/reminders.py --notify` shows one macOS notification for the due entries of all projects. `/setup-workflow` can install it as a launchd agent (`software-factory.reminders`, daily at 09:07 and at login) after your consent; it copies `reminders.py` and `sf_config.py` to `~/.claude/software-factory/bin/`.
 - `python3 hooks/reminders.py --html` (or `/software-factory:termine` in a session; plugin commands carry the plugin name, a bare `/termine` does not exist) writes a read-only week view to `~/.claude/software-factory/termine.html` (overdue open entries on top, then today and the next six days, grouped per day; done entries and later days are not shown). On macOS the page opens in the browser, elsewhere only the path is printed. The page is self-contained and cannot edit entries; edit the reminders file instead.
+- The [Software-Factory-Watcher](#software-factory-watcher) also shows due reminders. If you use it, you can remove the launchd agent with the way back below; the watcher then replaces the daily notification. To install the agent again, run `/setup-workflow` again.
 - After a plugin update, rerun the setup step (or copy the two files again) so the copy in `~/.claude/software-factory/bin/` is current.
 - Way back for the agent: `launchctl bootout gui/$(id -u)/software-factory.reminders`, then delete `~/Library/LaunchAgents/software-factory.reminders.plist`. Optional cleanup: `~/.claude/software-factory/bin/` and the log `~/.claude/software-factory/state/reminders-launchd.log`.
 
@@ -173,6 +175,44 @@ It takes effect in new sessions (hooks are read at session start). `/software-fa
 - Notifications: when a chat starts waiting for a permission, one desktop notification `Claude-Chats` / `<project>: wartet auf Freigabe (<tool>)` appears, at most one per chat every 30 seconds; `notify: false` turns them off. macOS: `osascript` (like the reminders, macOS lists them under "Script Editor"; allow notifications for it in System Settings, Notifications). Linux: `notify-send`; without it, no notification. Windows: a toast through PowerShell without extra modules (not tested by hand).
 - What is stored, per chat in `~/.claude/software-factory/chats/<session>.json`: the last event, tool name, working folder, project name (folder name), times, `CLAUDE_CODE_ENTRYPOINT` and the editor. Never prompts, commands, tool input or messages. The hook prints nothing, always ends with exit 0 and records failures only as event name, tool name and error class in `chats/errors.log` (last 200 lines). The hook decides nothing about permissions. Files of chats without an event for 24 hours are deleted. Way back: `"enabled": false`; optionally delete `~/.claude/software-factory/chats/`.
 - Limits: the `Notification` event does not arrive from the editor extension and is not used; waiting is derived from `PermissionRequest`, `AskUserQuestion` and `Stop`. Closing a Cursor window ends its chat (`SessionEnd`) and removes the row (checked on macOS); a chat that ends without `SessionEnd` is removed at the next page rebuild after 24 hours. On Windows, `python3` must be on the `PATH`; this applies to all hooks of the plugin.
+
+## Software-Factory-Watcher
+
+A small tray app (folder `watcher/`) that shows what needs you across your servers, without a chat window. It lists, per project, three groups: l&auml;uft (strands that work), bei dir (open questions, tasks, notices and local steps that wait for you) and fertig (finished). It also shows your due [reminders](#reminders) and, per server, the age of the data. When something new needs you, one notification appears. Stage 1 only displays: it never answers, dismisses or starts anything.
+
+Requirements: `python3` in the `PATH` (override with `SF_WATCHER_PYTHON`) and ssh access to the server as for `scripts/local-watch.sh` (key login, no password prompt).
+
+Settings, a section `watcher` in `~/.claude/software-factory.json` (all keys optional except the lists you want to watch):
+
+```json
+{
+  "watcher": {
+    "interval_seconds": 120,
+    "ssh": "ssh",
+    "ssh_timeout_seconds": 90,
+    "servers": [{"name": "<server-name>", "target": "<ssh-host>", "remote": "sf-status"}],
+    "projects": [{"name": "<project>", "server": "<server-name>", "clone": "<path-to-clone>"}]
+  }
+}
+```
+
+- `interval_seconds` (default 120): how often the servers are asked; `ssh` (default `ssh`) and `ssh_timeout_seconds` (default 90) set the ssh command and its timeout per call.
+- `servers`: `name` is your label, `target` the ssh host, `remote` the `sf-status` command on the server (default `sf-status`).
+- `projects`: `name` as on the server, `server` the label from `servers`, `clone` the local clone (used for the local steps). Invalid entries are dropped and reported in the app.
+
+Build and start (Node.js 22 or newer):
+
+```text
+cd watcher && npm ci && npm run dist
+```
+
+The app is not signed. On macOS open it the first time with a right click, then Open, or remove the quarantine flag: `xattr -dr com.apple.quarantine "<path>/Software-Factory-Watcher.app"`. The tray menu has "Beim Anmelden starten" for autostart.
+
+- The server needs a Factory version with `sf-status watch data` (see [the server setup](docs/05-server-setup.md#watching-what-needs-you)). An older server still answers with `sf-status attention`: the watcher then shows only what waits for you, and the server line says "ohne laufende Str&auml;nge (sf-status zu alt)".
+- Server line: "Stand vor N min" (age of the data), with "veraltet" when it is too old; "nicht erreichbar: &lt;error&gt;" when the call failed; "nicht erreichbar: &lt;error&gt; &ndash; Stand vor N min veraltet" when an earlier good state is still shown. Stale data stays visible with its age.
+- Acceptance is done on macOS only. Windows and Linux are built and tested in CI on every pull request but not checked by hand.
+- Without the app: `PYTHONPATH=scripts python3 -m sf_status watch show` prints the same state as text (it never marks anything as seen); `watch snapshot` prints it as JSON.
+- Way back: quit the app, untick "Beim Anmelden starten", delete the app, delete `~/.claude/software-factory/watcher/`. Optionally remove the `watcher` section from the settings.
 
 ## Documentation
 

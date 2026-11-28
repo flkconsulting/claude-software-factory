@@ -24,6 +24,36 @@ jobs:
       - name: Run tests
         run: python -m pytest -q
 
+  watcher:
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4.2.2
+      - uses: actions/setup-node@v4.4.0
+        with:
+          node-version: "22"
+      - uses: actions/setup-python@v5.6.0
+        with:
+          python-version: "3.13"
+      - name: Install pytest
+        run: python -m pip install pytest pyyaml
+      - name: Install app dependencies
+        working-directory: watcher
+        run: npm ci
+      - name: App tests
+        working-directory: watcher
+        run: npm test
+      - name: Watcher core tests
+        run: python -m pytest -q tests/sf_status/test_watch_config.py tests/sf_status/test_watch_remote.py tests/sf_status/test_watch_local.py tests/sf_status/test_watch_model.py tests/sf_status/test_watch_seen.py tests/sf_status/test_watch_cli.py
+      - name: Build the app (no publish)
+        working-directory: watcher
+        run: npm run pack
+
   secret-scan:
     runs-on: ubuntu-latest
     steps:

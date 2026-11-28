@@ -217,6 +217,19 @@ f(){ ssh <ssh-target> sf-status attention --project <name> | md5; }; a=$(f); whi
 
 On wake-up read the section "Needs you" of the board, act, then start the watcher again. Compare this file instead of searching `STATUS.md` with grep: the board escapes markers (`\[warning\]`) and its free text changes all the time. If `sf-status` is not found over ssh, see the `PATH` note under "Local steps".
 
+### watch.json and `sf-status watch data`
+
+For the Software-Factory-Watcher (see the README) each cron run also writes `<state-dir>/watch.json`, next to `attention.json`. `sf-status watch data` prints it (`--project <name>` keeps only that project) and, like `attention`, only reads the file; it changes nothing on the server. The watcher calls exactly this command over ssh and falls back to `sf-status attention` on an older version.
+
+Format 1, fields:
+
+- `format`: `1`; `generated`: time stamp of the cron run.
+- `strands`: one entry per strand with `project`, `strand`, `state`, `since`, `branch`, `waiting_for`, `text` (both single-line, cut to 200 characters) and `stalled`.
+- `local`: open local steps with `project`, `id`, `strand`, `step`, `branch`, `commit`, `since`.
+- `attention`: the same object as `attention.json` (see above).
+
+Unlike `attention.json`, `watch.json` carries a time stamp and strand text, so it changes on every run.
+
 ## Local steps
 
 Some steps cannot run on the server, for example building and installing a VS Code extension. A strand announces such a step, a chat session on your laptop runs it and reports the result back. The server never sends command text: the request carries only the step name, and the local session runs only what the project's `AGENTS.md` lists for that step.
