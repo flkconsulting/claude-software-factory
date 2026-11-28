@@ -1,0 +1,103 @@
+import json
+import sys
+
+import pytest
+
+from sf_status import cli
+from sf_status.watch import text
+
+WATCH = {"format": 1, "generated": "2026-11-28T11:59:00Z", "strands": [], "local": [],
+         "attention": {"questions": [{"project": "p", "id": "q1", "question": "Welcher Weg?"}],
+                       "tasks": [], "notices": [], "strands": []}}
+
+
+@pytest.fixture
+def env(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("SF_WATCH_NOW", "2026-11-28T12:00:00+00:00")
+    return tmp_path
+
+
+def _settings(home, ssh="ssh"):
+    d = home / ".claude"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "software-factory.json").write_text(json.dumps({"watcher": {
+        "ssh": str(ssh), "servers": [{"name": "vm", "target": "u@vm"}],
+        "projects": [{"name": "p", "server": "vm"}]}}), encoding="utf-8")
+
+
+def _fake_ssh(home):
+    ssh = home / "fakessh"
+    ssh.write_text("#!/usr/bin/env bash\ncat <<'EOF2'\n" + json.dumps(WATCH) + "\nEOF2\n", encoding="utf-8")
+    ssh.chmod(0o755)
+    return ssh
+
+
+def _snap(capsys, *extra):
+    assert cli.main(["watch", "snapshot", *extra]) == 0
+    return json.loads(capsys.readouterr().out)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="needs a shell script as fake ssh")
+def test_snapshot_end_to_end_with_fake_ssh(env, capsys):
+    _settings(env, _fake_ssh(env))
+    first = _snap(capsys)
+    assert first["projects"][0]["name"] == "p"
+    assert first["projects"][0]["yours"]
+    assert first["new"]
+    assert _snap(capsys)["new"] == []
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="needs a shell script as fake ssh")
+def test_snapshot_no_mark(env, capsys):
+    _settings(env, _fake_ssh(env))
+    assert _snap(capsys, "--no-mark")["new"]
+    assert _snap(capsys, "--no-mark")["new"]
+    assert not (env / ".claude" / "software-factory" / "watcher" / "seen.json").exists()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="needs a shell script as fake ssh")
+def test_show_renders_and_never_writes_seen(env, capsys):
+    _settings(env, _fake_ssh(env))
+    assert cli.main(["watch", "show"]) == 0
+    out = capsys.readouterr().out
+    assert "p" in out and "bei dir" in out and "Welcher Weg?" in out
+    assert "vm: Stand vor 0 min" in out
+    assert not (env / ".claude" / "software-factory" / "watcher" / "seen.json").exists()
+
+
+def test_snapshot_without_watcher_section(env, capsys):
+    snap = _snap(capsys)
+    assert snap["servers"] == [] and snap["projects"] == []
+
+
+def test_snapshot_home_unknown(monkeypatch, capsys):
+    def boom():
+        raise RuntimeError("no home")
+    monkeypatch.setattr(cli.Path, "home", staticmethod(boom))
+    assert cli.main(["watch", "snapshot"]) == 1
+    assert capsys.readouterr().err.strip()
+
+
+def _item(title, detail=""):
+    return {"key": "k", "title": title, "detail": detail}
+
+
+def test_render_groups_servers_and_notes():
+    snap = {"projects": [{"name": "p", "running": [_item("Strang a")], "yours": [_item("Frage", "d")],
+                          "done": [_item("Strang b fertig")]}],
+            "reminders": [_item("Anruf", "heute 10:00 \u00b7 p")],
+            "servers": [
+                {"name": "a", "ok": True, "format": "watch", "age_seconds": 180, "stale": False, "error": None},
+                {"name": "b", "ok": True, "format": "attention", "age_seconds": 600, "stale": True, "error": None},
+                {"name": "c", "ok": False, "format": "watch", "age_seconds": None, "stale": True, "error": "Timeout"},
+                {"name": "d", "ok": False, "format": None, "age_seconds": None, "stale": True, "error": None}],
+            "problems": ["Problem eins"], "notes": ["Hinweis eins"]}
+    out = text.render(snap).splitlines()
+    joined = "\n".join(out)
+    for part in ("p", "l\u00e4uft", "bei dir", "fertig", "- Strang a", "- Frage (d)", "Termine",
+                 "- Anruf (heute 10:00 \u00b7 p)", "a: Stand vor 3 min", "Problem eins", "Hinweis eins"):
+        assert part in joined
+    assert "b: Stand vor 10 min veraltet \u2013 ohne laufende Str\u00e4nge (sf-status zu alt)" in joined
+    assert "c: nicht erreichbar: Timeout" in out
+    assert "d: nicht erreichbar" in out

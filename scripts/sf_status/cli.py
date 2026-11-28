@@ -319,6 +319,9 @@ def _add_watch(sub) -> None:
     wsub = p.add_subparsers(dest="watch_command", required=True)
     d = wsub.add_parser("data", help="print watch.json (from the last run)")
     d.add_argument("--project", help="only this project")
+    sn = wsub.add_parser("snapshot", help="fetch all servers and print the snapshot as JSON")
+    sn.add_argument("--no-mark", action="store_true", help="do not record the items as seen")
+    wsub.add_parser("show", help="print the snapshot as text (never marks anything as seen)")
 
 
 def _run_watch_data(args) -> int:
@@ -337,7 +340,53 @@ def _run_watch_data(args) -> int:
     return 0
 
 
-WATCH_COMMANDS: dict[str, Callable[[argparse.Namespace], int]] = {"data": _run_watch_data}
+def _watch_now() -> datetime:
+    forced = os.environ.get("SF_WATCH_NOW")  # tests only
+    if forced:
+        try:
+            parsed = datetime.fromisoformat(forced)
+            return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+        except ValueError:
+            pass
+    return datetime.now(timezone.utc)
+
+
+def _watch_snapshot(mark: bool) -> dict | None:
+    from .watch import config as wconfig, local, model, remote, seen
+
+    try:
+        home = Path.home()
+    except (RuntimeError, KeyError):
+        print("sf-status: home folder unknown", file=sys.stderr)
+        return None
+    now = _watch_now()
+    cfg = wconfig.load_watch_config(home)
+    today = now.date() if os.environ.get("SF_WATCH_NOW") else datetime.now().date()
+    snap = model.build(cfg, remote.fetch_all(cfg, now), local.chats(home, now),
+                       local.due_reminders(home, today), local.reminders_agent_installed(home), now)
+    return seen.mark(snap, Path(cfg.state_dir) / "seen.json", save=mark)
+
+
+def _run_watch_snapshot(args) -> int:
+    snap = _watch_snapshot(not args.no_mark)
+    if snap is None:
+        return 1
+    print(json.dumps(snap, ensure_ascii=False))
+    return 0
+
+
+def _run_watch_show(args) -> int:
+    from .watch import text
+
+    snap = _watch_snapshot(False)
+    if snap is None:
+        return 1
+    print(text.render(snap), end="")
+    return 0
+
+
+WATCH_COMMANDS: dict[str, Callable[[argparse.Namespace], int]] = {
+    "data": _run_watch_data, "snapshot": _run_watch_snapshot, "show": _run_watch_show}
 
 
 def _run_watch(args) -> int:
