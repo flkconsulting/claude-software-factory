@@ -147,3 +147,8 @@ def test_hook_rebuilds_page_on_state_change(tmp_path):
     page.write_text("sentinel", encoding="utf-8")
     run()
     assert page.read_text(encoding="utf-8") == "sentinel"
+
+
+def test_window_link_unknown_editor_gives_no_link():
+    assert chat_page.window_link("/Users/me/p", "evil:", None) is None
+    assert chat_page.window_link("/Users/me/p", "", None) is None

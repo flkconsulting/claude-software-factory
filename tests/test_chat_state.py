@@ -254,4 +254,62 @@ def test_hook_roundtrip_states(tmp_path):
     run(ev("PermissionRequest", tool_name="Bash"), tmp_path, now="2026-11-28T10:00:05+01:00")
     d = json.loads((chats(tmp_path) / "s1.json").read_text(encoding="utf-8"))
     assert d["state"] == "permission" and d["tool"] == "Bash" and d["notified_at"]
-    assert not list(chats(tmp_path).glob("*.tmp"))
+    assert sorted(p.name for p in chats(tmp_path).iterdir()) == ["index.html", "s1.json"]
+
+
+CFG = type("C", (), {"chats": type("K", (), {"silent_minutes": 10})()})()
+
+
+def test_non_string_event_name_is_not_logged(tmp_path, monkeypatch):
+    import io
+
+    enable(tmp_path)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    monkeypatch.setattr(chat_state.Path, "home", classmethod(lambda cls: tmp_path))
+    monkeypatch.setattr(chat_state.sys, "stdin", io.StringIO(json.dumps(
+        ev("x", hook_event_name={"secret": "payload"}))))
+
+    def boom(*a, **k):
+        raise ValueError("boom")
+    monkeypatch.setattr(chat_state, "apply_event", boom)
+    assert chat_state.main([]) == 0
+    log = (chats(tmp_path) / "errors.log").read_text(encoding="utf-8")
+    assert "secret" not in log and "ValueError" in log
+
+
+def test_rebuild_repeats_once_when_a_record_changed_meanwhile(tmp_path, monkeypatch):
+    import chat_page
+
+    d = chats(tmp_path)
+    old, _, _ = chat_state.apply_event(None, ev("UserPromptSubmit"), T0, "cli", "cursor")
+    chat_state.save(d, old)
+    real, calls = chat_page.write_page, []
+
+    def racing(directory, records, now, silent):
+        calls.append(1)
+        if len(calls) == 1:  # another chat saves "permission" while we render
+            new, _, _ = chat_state.apply_event(
+                old, ev("PermissionRequest", tool_name="Bash"), T0, "cli", "cursor")
+            chat_state.save(directory, new)
+        return real(directory, records, now, silent)
+
+    monkeypatch.setattr(chat_page, "write_page", racing)
+    chat_state._rebuild_page(d, T0, CFG)
+    assert len(calls) == 2
+    assert "wartet auf Freigabe" in (d / "index.html").read_text(encoding="utf-8")
+
+
+def test_rebuild_no_extra_pass_when_nothing_changed(tmp_path, monkeypatch):
+    import chat_page
+
+    d = chats(tmp_path)
+    old, _, _ = chat_state.apply_event(None, ev("UserPromptSubmit"), T0, "cli", "cursor")
+    chat_state.save(d, old)
+    os.utime(d / "s1.json", (1, 1))
+    calls = []
+    real = chat_page.write_page
+    monkeypatch.setattr(chat_page, "write_page",
+                        lambda *a: (calls.append(1), real(*a))[1])
+    chat_state._rebuild_page(d, T0, CFG)
+    assert len(calls) == 1
