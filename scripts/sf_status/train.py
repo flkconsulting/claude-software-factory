@@ -139,7 +139,7 @@ NEGATIONS = ("nein", "no", "not", "nicht", "kein", "keine", "warte", "warten", "
              "don't", "dont", "doesn't", "won't")
 CONDITIONS = ("aber", "but", "erst", "only", "after", "nach", "wenn", "falls", "if", "unless", "sobald", "once",
               "morgen", "tomorrow")
-SKIP_WORDS = ("ausgesetzt", "aussetzen", "skip")
+SKIP_WORDS = ("ausgesetzt", "aussetzen", "skip", "suspended")
 TRAIN_PREFIX = "zug-"
 DEFAULT_COLUMNS = ["short", "strand", "approval", "starts when", "branch", "base", "migrations", "may change"]
 

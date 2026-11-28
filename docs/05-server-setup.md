@@ -226,7 +226,12 @@ Format 1, fields:
 - `format`: `1`; `generated`: time stamp of the cron run.
 - `strands`: one entry per strand with `project`, `strand`, `state`, `since`, `branch`, `waiting_for`, `text` (both single-line, cut to 200 characters) and `stalled`.
 - `local`: open local steps with `project`, `id`, `strand`, `step`, `branch`, `commit`, `since`.
+- `questions`: open questions with `project`, `id`, `strand`, `question` (one line, cut to 200 characters), `background` and `recommendation` (line breaks kept, every line cut to 200 and the whole to 1000 characters).
+- `tasks`: open tasks with `project`, `id`, `strand`, `title` (one line, 200 characters) and `why` (line breaks kept, 1000 characters).
+- `train`: open `train-<date>` questions that have an entry in `markers/train.json`, with `project`, `id` and `candidates` (the version strings the answer may name; a question without marker entry is not listed). Answering `Train suspended` skips the train.
 - `attention`: the same object as `attention.json` (see above).
+
+The keys `questions`, `tasks` and `train` are read-only and additive; the format stays 1.
 
 Until the first cron run after the server update, `watch.json` does not exist yet. Then `sf-status watch data` exits with 1 and an error naming the missing file, and the watcher shows that server as "nicht erreichbar" until the next cron run writes the file.
 

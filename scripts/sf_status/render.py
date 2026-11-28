@@ -357,10 +357,32 @@ def attention(state: State) -> dict:
 
 WATCH_FORMAT = 1
 WATCH_TEXT_MAX = 200
+WATCH_LONG_MAX = 1000
 
 
-def watch_data(state: State, now: datetime) -> dict:
-    """Read-only output for the Software-Factory-Watcher: all strands, open local steps, attention."""
+def _long(value) -> str:
+    """Multi-line text: every line cut to one line of WATCH_TEXT_MAX, the whole cut to WATCH_LONG_MAX."""
+    text = "\n".join(_line(ln, WATCH_TEXT_MAX) for ln in _clean(value).split("\n")).strip("\n")
+    return text if len(text) <= WATCH_LONG_MAX else text[: WATCH_LONG_MAX - 3] + "..."
+
+
+def _train_items(state: State, train_marker) -> list[dict]:
+    out = []
+    marker = train_marker if isinstance(train_marker, dict) else {}
+    for q in _dicts(state.questions):
+        proj = marker.get(q.get("project"))
+        qs = proj.get("questions") if isinstance(proj, dict) else None
+        entry = qs.get(q.get("id")) if isinstance(qs, dict) else None
+        if not isinstance(entry, dict):
+            continue
+        cands = entry.get("candidates")
+        out.append({"project": q.get("project"), "id": q.get("id"),
+                    "candidates": [c for c in cands if isinstance(c, str)] if isinstance(cands, list) else []})
+    return out
+
+
+def watch_data(state: State, now: datetime, train_marker: dict | None = None) -> dict:
+    """Read-only output for the Software-Factory-Watcher: strands, local steps, open questions and tasks, train, attention."""
     return {
         "format": WATCH_FORMAT,
         "generated": _stamp(now),
@@ -371,6 +393,14 @@ def watch_data(state: State, now: datetime) -> dict:
         "local": [{"project": e.get("project"), "id": e.get("id"), "strand": e.get("strand"),
                    "step": e.get("step"), "branch": e.get("branch"), "commit": e.get("commit"),
                    "since": e.get("since")} for e in _dicts(state.local)],
+        "questions": [{"project": q.get("project"), "id": q.get("id"), "strand": q.get("strand"),
+                       "question": _line(q.get("question"), WATCH_TEXT_MAX),
+                       "background": _long(q.get("background")), "recommendation": _long(q.get("recommendation"))}
+                      for q in _dicts(state.questions)],
+        "tasks": [{"project": t.get("project"), "id": t.get("id"), "strand": t.get("strand"),
+                   "title": _line(t.get("title"), WATCH_TEXT_MAX), "why": _long(t.get("why"))}
+                  for t in _dicts(state.tasks)],
+        "train": _train_items(state, train_marker),
         "attention": attention(state),
     }
 
@@ -389,6 +419,14 @@ def _load_triggers(state_dir: Path) -> dict | None:
     return data if isinstance(data, dict) else None
 
 
+def _load_train_marker(state_dir: Path) -> dict | None:
+    try:
+        data = json.loads((state_dir / "markers" / "train.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
 def write(state_dir, state: State, now: datetime) -> None:
     state_dir = Path(state_dir)
     state_dir.mkdir(parents=True, exist_ok=True)
@@ -396,4 +434,4 @@ def write(state_dir, state: State, now: datetime) -> None:
     _atomic(state_dir / "STATUS.md", render_markdown(full, now))
     _atomic(state_dir / "status.html", render_html(full, now))
     _atomic(state_dir / "attention.json", json.dumps(attention(state), ensure_ascii=False, indent=1) + "\n")
-    _atomic(state_dir / "watch.json", json.dumps(watch_data(state, now), ensure_ascii=False, indent=1) + "\n")
+    _atomic(state_dir / "watch.json", json.dumps(watch_data(state, now, _load_train_marker(state_dir)), ensure_ascii=False, indent=1) + "\n")

@@ -506,3 +506,8 @@ def test_invalid_line_waits(w):
     assert "zug-2-1-0" not in [r.short for r in w.rows()]
     assert w.marker()["questions"]["train-2026-12-01"]["state"] == "open"
     assert len(w.notices()) == 1
+
+
+def test_decide_train_suspended():
+    assert train.decide("Train suspended", ["2.1.0"]) == ("skip", None)
+    assert train.decide("Train not suspended", ["2.1.0"]) == ("unclear", None)

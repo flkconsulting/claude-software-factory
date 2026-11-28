@@ -415,3 +415,55 @@ def test_write_writes_watch_json(tmp_path):
     render.write(tmp_path, make_state(), NOW)
     got = json.loads((tmp_path / "watch.json").read_text())
     assert got == render.watch_data(make_state(), NOW)
+
+
+def test_watch_data_questions_with_background():
+    s = make_state()
+    s.questions = [{"id": "s1-1", "question": "Which way?", "background": "a\nb",
+                    "recommendation": "git tag v1.2.3", "project": "alpha", "strand": "s1"}]
+    got = render.watch_data(s, NOW)
+    assert got["questions"] == [{"project": "alpha", "id": "s1-1", "strand": "s1", "question": "Which way?",
+                                 "background": "a\nb", "recommendation": "git tag v1.2.3"}]
+
+
+def test_watch_data_long_fields_cut():
+    s = make_state()
+    s.questions[0]["background"] = "x" * 5000
+    s.questions[0]["recommendation"] = "\n".join(["y" * 500] * 5)
+    s.questions[0]["question"] = "q" * 500
+    s.tasks[0]["why"] = "z" * 5000
+    got = render.watch_data(s, NOW)
+    q = got["questions"][0]
+    assert len(q["background"]) <= 1000 and len(q["recommendation"]) <= 1000 and len(q["question"]) <= 200
+    assert all(len(ln) <= 200 for ln in q["recommendation"].split("\n"))
+    assert "\n" in q["recommendation"]
+    assert len(got["tasks"][0]["why"]) <= 1000
+
+
+def test_watch_data_tasks_with_strand_and_why():
+    s = make_state()
+    s.tasks = [{"id": "t-1", "title": "Do it", "why": "needed\nreally", "project": "alpha", "strand": "watcher"}]
+    assert render.watch_data(s, NOW)["tasks"] == [
+        {"project": "alpha", "id": "t-1", "strand": "watcher", "title": "Do it", "why": "needed\nreally"}]
+
+
+def test_watch_data_train_candidates_from_marker():
+    s = make_state()
+    s.questions = [{"id": "train-2026-12-01", "question": "Train?", "project": "proj-a", "strand": "train"},
+                   {"id": "s1-1", "question": "Other", "project": "proj-a", "strand": "s1"}]
+    marker = {"proj-a": {"questions": {"train-2026-12-01": {"state": "open", "candidates": ["2.1.0", 5, "3.0.0"]}}}}
+    got = render.watch_data(s, NOW, marker)
+    assert got["train"] == [{"project": "proj-a", "id": "train-2026-12-01", "candidates": ["2.1.0", "3.0.0"]}]
+    assert render.watch_data(s, NOW)["train"] == []
+    assert render.watch_data(s, NOW, {})["train"] == []
+
+
+def test_write_watch_json_includes_train(tmp_path):
+    (tmp_path / "markers").mkdir()
+    (tmp_path / "markers" / "train.json").write_text(json.dumps(
+        {"proj-a": {"questions": {"train-2026-12-01": {"state": "open", "candidates": ["2.1.0"]}}}}))
+    s = make_state()
+    s.questions = [{"id": "train-2026-12-01", "question": "Train?", "project": "proj-a", "strand": "train"}]
+    render.write(tmp_path, s, NOW)
+    got = json.loads((tmp_path / "watch.json").read_text())
+    assert got["train"] == [{"project": "proj-a", "id": "train-2026-12-01", "candidates": ["2.1.0"]}]
