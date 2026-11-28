@@ -115,7 +115,8 @@ def test_argv_uses_double_dash_and_batch_mode(tmp_path):
                             "-o", "ServerAliveInterval=15", "--", "user@a",
                             "sf-status watch data"]
     assert seen["kw"]["timeout"] == 90 and seen["kw"]["stdin"] == subprocess.DEVNULL
-    assert seen["kw"]["capture_output"] is True and seen["kw"]["text"] is True
+    assert seen["kw"]["capture_output"] is True and seen["kw"]["encoding"] == "utf-8"
+    assert seen["kw"]["errors"] == "replace"
 
 
 def test_fetch_all_keeps_order(tmp_path):
@@ -127,3 +128,24 @@ def test_fetch_all_keeps_order(tmp_path):
     states = fetch_all(cfg, NOW, run=run)
     assert [s.name for s in states] == ["a", "b", "c"]
     assert [s.data["generated"] for s in states] == ["user@a", "user@b", "user@c"]
+
+
+def test_fetch_all_isolates_unexpected_exception(tmp_path):
+    cfg = _cfg(tmp_path, "a", "b")
+
+    def run(argv, **kw):
+        if argv[-2] == "user@a":
+            raise RuntimeError("boom")
+        return _res(0, json.dumps(WATCH))
+
+    states = fetch_all(cfg, NOW, run=run)
+    assert [s.name for s in states] == ["a", "b"]
+    assert not states[0].ok and states[0].error == "boom" and states[0].data is None
+    assert states[1].ok
+
+
+def test_version_guard_text_is_german_and_exits():
+    import pathlib
+    src = (pathlib.Path(__file__).parents[2] / "scripts/sf_status/__main__.py").read_text()
+    assert src.index("sys.version_info < (3, 10)") < src.index("from .cli import main")
+    assert "oder neuer" in src

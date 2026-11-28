@@ -55,7 +55,7 @@ def _argv(cfg: WatchConfig, server: Server, command: str) -> list[str]:
 
 
 def _call(cfg: WatchConfig, server: Server, command: str, run):
-    return run(_argv(cfg, server, command), capture_output=True, text=True,
+    return run(_argv(cfg, server, command), capture_output=True, encoding="utf-8", errors="replace",
                timeout=cfg.ssh_timeout_seconds, stdin=subprocess.DEVNULL)
 
 
@@ -105,4 +105,12 @@ def fetch_all(cfg: WatchConfig, now: datetime, run=subprocess.run) -> list[Serve
         return []
     with ThreadPoolExecutor(max_workers=len(cfg.servers)) as pool:
         futures = [pool.submit(fetch, s, cfg, now, run) for s in cfg.servers]
-        return [f.result() for f in futures]
+        states = []
+        for server, f in zip(cfg.servers, futures):
+            try:
+                states.append(f.result())
+            except Exception as exc:  # one server must never take the round down
+                cfmt, cdata, cfetched = _read_cache(_cache_path(cfg, server))
+                states.append(ServerState(server.name, False, cfmt, cdata, cfetched,
+                                          str(exc) or type(exc).__name__))
+        return states

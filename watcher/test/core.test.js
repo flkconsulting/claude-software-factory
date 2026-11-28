@@ -34,7 +34,8 @@ test("PYTHONPATH set to root/scripts, env preserved", async () => {
   const spawn = fakeSpawn((p) => { p.stdout.write("{}"); p.emit("close", 0); });
   await core.runSnapshot({ python: "py", root: "/r", spawn });
   assert.strictEqual(spawn.calls[0].opts.env.PYTHONPATH, path.join("/r", "scripts"));
-  assert.strictEqual(spawn.calls[0].opts.env.PATH, process.env.PATH);
+  assert.ok(spawn.calls[0].opts.env.PATH.endsWith(process.env.PATH));
+  assert.strictEqual(spawn.calls[0].opts.env.PYTHONUTF8, "1");
 });
 
 test("non-zero exit gives last stderr line", async () => {
@@ -84,4 +85,21 @@ test("coreRoot", () => {
 test("pythonPath", () => {
   assert.strictEqual(core.pythonPath({}), "python3");
   assert.strictEqual(core.pythonPath({ SF_WATCHER_PYTHON: "/x/py" }), "/x/py");
+});
+
+test("childEnv prefixes Homebrew paths on darwin and linux only", () => {
+  const d = core.childEnv({ PATH: "/usr/bin:/bin" }, "/r", "darwin");
+  assert.strictEqual(d.PATH, ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin:/bin"].join(path.delimiter));
+  assert.strictEqual(core.childEnv({ PATH: "/usr/bin" }, "/r", "linux").PATH.split(path.delimiter)[0], "/opt/homebrew/bin");
+  assert.strictEqual(core.childEnv({ PATH: "C:\\x" }, "/r", "win32").PATH, "C:\\x");
+  assert.strictEqual(core.childEnv({}, "/r", "darwin").PATH, ["/opt/homebrew/bin", "/usr/local/bin"].join(path.delimiter));
+  assert.strictEqual(core.childEnv({}, "/r", "win32").PYTHONUTF8, "1");
+});
+
+test("multibyte umlaut split across chunks survives", async () => {
+  const buf = Buffer.from('{"t":"\u00e4"}'.replace("\\u00e4", "\u00e4"), "utf8");
+  const i = buf.indexOf(0xc3) + 1;
+  const spawn = fakeSpawn((p) => { p.stdout.write(buf.subarray(0, i)); p.stdout.write(buf.subarray(i)); p.emit("close", 0); });
+  const r = await core.runSnapshot({ python: "py", root: "/r", spawn });
+  assert.strictEqual(r.snapshot.t, "\u00e4");
 });
