@@ -23,6 +23,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path, PurePosixPath, PureWindowsPath
@@ -106,7 +107,7 @@ def apply_event(rec: Record | None, event: dict, now: datetime, entry: str | Non
     """
     name = event.get("hook_event_name")
     session, cwd = event.get("session_id"), event.get("cwd")
-    if name not in HANDLED or not isinstance(session, str) or not session \
+    if not isinstance(name, str) or name not in HANDLED or not isinstance(session, str) or not session \
             or not isinstance(cwd, str) or not cwd:
         return rec, False, False
     if name == "SessionEnd":
@@ -237,7 +238,17 @@ def _rebuild_page(directory: Path, now: datetime, cfg) -> None:
     """Rewrites chats/index.html from the state files."""
     from chat_page import write_page
 
-    write_page(directory, load_all(directory, now), now, cfg.chats.silent_minutes)
+    # A concurrent chat may save a newer record while this page is being built; its own
+    # rebuild can then be overwritten by this older page. One extra pass, never a loop.
+    for _ in range(2):
+        started = time.time()
+        write_page(directory, load_all(directory, now), now, cfg.chats.silent_minutes)
+        try:
+            newer = any(p.stat().st_mtime >= started for p in directory.glob("*.json"))
+        except OSError:
+            newer = False
+        if not newer:
+            break
 
 
 def _open_page(path: Path) -> None:
@@ -311,6 +322,8 @@ def main(argv: list[str]) -> int:
         if not isinstance(event, dict):
             return 0
         event_name, tool = event.get("hook_event_name"), event.get("tool_name")
+        if not isinstance(event_name, str):
+            event_name = None
         session = event.get("session_id")
         now = _now()
         entry = os.environ.get("CLAUDE_CODE_ENTRYPOINT") or None

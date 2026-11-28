@@ -5,6 +5,7 @@ the program as a list, never through a shell. send() never raises and never wait
 """
 from __future__ import annotations
 
+import re
 import shutil
 import subprocess
 from typing import Callable
@@ -26,8 +27,12 @@ TOAST = (
 )
 
 
+_PS_QUOTES = re.compile("['\u2018\u2019\u201a\u201b]")
+
+
 def _ps(text: str) -> str:
-    return escape(text).replace("'", "''")
+    # PowerShell treats the curly single quotes like ASCII ' - double all of them.
+    return _PS_QUOTES.sub(lambda m: m.group() * 2, escape(text))
 
 
 def notify_command(platform: str, title: str, body: str,
@@ -35,7 +40,7 @@ def notify_command(platform: str, title: str, body: str,
     if platform == "darwin":
         return ["osascript", "-e", applescript(title, body)]
     if platform == "linux":
-        return ["notify-send", title, body] if which("notify-send") else None
+        return ["notify-send", "--", title, body] if which("notify-send") else None
     if platform == "win32":
         if not which("powershell"):
             return None

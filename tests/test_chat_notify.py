@@ -26,7 +26,7 @@ def test_darwin_command():
 
 def test_linux_with_and_without_notify_send():
     assert chat_notify.notify_command("linux", "T", "B", which=have("notify-send")) \
-        == ["notify-send", "T", "B"]
+        == ["notify-send", "--", "T", "B"]
     assert chat_notify.notify_command("linux", "T", "B", which=have()) is None
 
 
@@ -61,7 +61,7 @@ def test_send_uses_detached_popen(monkeypatch):
     monkeypatch.setattr(chat_notify.shutil, "which", have("notify-send"))
     chat_notify.send("linux", "T", "B")
     cmd, kw = calls[0]
-    assert cmd == ["notify-send", "T", "B"]
+    assert cmd == ["notify-send", "--", "T", "B"]
     assert kw["stdin"] == kw["stdout"] == kw["stderr"] == subprocess.DEVNULL
     assert kw["start_new_session"] is True
 
@@ -102,3 +102,15 @@ def test_hook_notify_false_sends_nothing(monkeypatch, tmp_path):
     monkeypatch.setattr(chat_notify, "send", lambda p, t, b: sent.append(b))
     hook(monkeypatch, tmp_path, PERM, "2026-11-28T10:00:00+01:00", notify=False)
     assert sent == []
+
+
+@pytest.mark.parametrize("quote", ["\u2018", "\u2019", "\u201a", "\u201b", "'"])
+def test_windows_all_single_quotes_doubled(quote):
+    cmd = chat_notify.notify_command("win32", "T", f"a{quote};calc;{quote}",
+                                     which=have("powershell"))
+    assert f"a{quote}{quote};calc;{quote}{quote}" in cmd[6]
+
+
+def test_linux_dash_project_name_is_not_an_option():
+    cmd = chat_notify.notify_command("linux", "T", "-h: wartet", which=have("notify-send"))
+    assert cmd.index("--") < cmd.index("-h: wartet")

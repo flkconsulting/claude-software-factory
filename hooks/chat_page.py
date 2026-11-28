@@ -77,7 +77,7 @@ def display(rec: Record, now: datetime, silent_minutes: int) -> tuple[int, str, 
 
 
 def window_link(cwd: str, editor: str, entry: str | None) -> str | None:
-    if entry == "cli":
+    if entry == "cli" or editor not in ("cursor", "vscode"):
         return None
     path = str(PureWindowsPath(cwd).as_posix()) if WINDOWS_PATH.match(cwd) else cwd
     return f"{editor}://file/" + quote(path.lstrip("/"), safe="/:")
