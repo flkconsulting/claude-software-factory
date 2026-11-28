@@ -1,0 +1,257 @@
+import json
+import os
+import subprocess
+import sys
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import pytest
+
+HOOK = Path(__file__).resolve().parent.parent / "hooks" / "chat_state.py"
+sys.path.insert(0, str(HOOK.parent))
+import chat_state  # noqa: E402
+
+TZ = timezone(timedelta(hours=1))
+T0 = datetime(2026, 11, 28, 10, 0, 0, tzinfo=TZ)
+
+
+def sf_dir(home: Path) -> Path:
+    return home / ".claude" / "software-factory"
+
+
+def chats(home: Path) -> Path:
+    return sf_dir(home) / "chats"
+
+
+def enable(home: Path, enabled=True):
+    d = home / ".claude"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "software-factory.json").write_text(
+        json.dumps({"chats": {"enabled": enabled}}), encoding="utf-8")
+
+
+def run(payload, home: Path, env_extra=None, raw=None, now="2026-11-28T10:00:00+01:00"):
+    env = {"HOME": str(home), "PATH": "/usr/bin:/bin",
+           "SF_CHATS_NOW": now, "SF_CHATS_NO_NOTIFY": "1"}
+    env.update(env_extra or {})
+    data = raw if raw is not None else json.dumps(payload)
+    return subprocess.run([sys.executable, str(HOOK)], input=data,
+                          capture_output=True, text=True, env=env, timeout=30)
+
+
+def ev(name, **kw):
+    d = {"hook_event_name": name, "session_id": "s1", "cwd": "/Users/x/Proj"}
+    d.update(kw)
+    return d
+
+
+def apply(rec, name, secs=0, **kw):
+    return chat_state.apply_event(rec, ev(name, **kw), T0 + timedelta(seconds=secs),
+                                  "cli", "cursor")
+
+
+def test_disabled_writes_nothing(tmp_path):
+    r = run(ev("SessionStart"), tmp_path)
+    assert r.returncode == 0 and r.stdout == "" and r.stderr == ""
+    assert not sf_dir(tmp_path).exists()
+    enable(tmp_path, False)
+    r = run(ev("SessionStart"), tmp_path)
+    assert r.returncode == 0 and r.stdout == "" and r.stderr == ""
+    assert not sf_dir(tmp_path).exists()
+
+
+@pytest.mark.parametrize("name,kw,state,open_tool,changed", [
+    ("SessionStart", {}, "idle", None, True),
+    ("UserPromptSubmit", {}, "working", None, True),
+    ("PreToolUse", {"tool_name": "Bash"}, "working", "Bash", True),
+    ("PermissionRequest", {"tool_name": "Bash"}, "permission", None, True),
+    ("PostToolUse", {"tool_name": "Bash"}, "working", None, True),
+    ("PostToolUseFailure", {"tool_name": "Bash"}, "working", None, True),
+    ("Stop", {}, "idle", None, True),
+])
+def test_transitions_from_none(name, kw, state, open_tool, changed):
+    rec, ch, _ = apply(None, name, **kw)
+    assert rec.state == state and rec.open_tool == open_tool and ch is changed
+    assert rec.session_id == "s1" and rec.cwd == "/Users/x/Proj" and rec.project == "Proj"
+    assert rec.entry == "cli" and rec.editor == "cursor"
+
+
+def test_ask_user_question_is_question():
+    rec, ch, notify = apply(None, "PreToolUse", tool_name="AskUserQuestion")
+    assert rec.state == "question" and rec.open_tool is None and ch and not notify
+
+
+def test_failure_closes_open_tool():
+    rec, _, _ = apply(None, "PreToolUse", tool_name="Bash")
+    assert rec.open_tool == "Bash" and rec.open_since == T0.isoformat()
+    rec, _, _ = apply(rec, "PostToolUseFailure", 5, tool_name="Bash")
+    assert rec.open_tool is None and rec.open_since is None and rec.state == "working"
+
+
+def test_denied_permission_then_stop_is_idle():
+    rec, _, _ = apply(None, "PermissionRequest", tool_name="Bash")
+    assert rec.state == "permission"
+    rec, ch, _ = apply(rec, "Stop", 5)
+    assert rec.state == "idle" and ch
+
+
+def test_open_tool_change_reports_changed():
+    rec, _, _ = apply(None, "UserPromptSubmit")
+    rec, ch, _ = apply(rec, "PreToolUse", 1, tool_name="Bash")
+    assert ch  # state same (working), open_tool changed
+    rec, ch, _ = apply(rec, "PostToolUse", 2, tool_name="Bash")
+    assert ch
+    rec, ch, _ = apply(rec, "UserPromptSubmit", 3)
+    assert not ch  # identical state and open_tool
+    assert rec.last_event == (T0 + timedelta(seconds=3)).isoformat()
+
+
+def test_notify_throttle_30s():
+    rec, _, n1 = apply(None, "PermissionRequest", tool_name="Bash")
+    rec, _, n2 = apply(rec, "PermissionRequest", 10, tool_name="Bash")
+    rec, _, n3 = apply(rec, "PermissionRequest", 31, tool_name="Bash")
+    assert (n1, n2, n3) == (True, False, True)
+    assert rec.notified_at == (T0 + timedelta(seconds=31)).isoformat()
+
+
+def test_since_kept_without_state_change():
+    rec, _, _ = apply(None, "UserPromptSubmit")
+    rec, _, _ = apply(rec, "PreToolUse", 3, tool_name="Bash")
+    rec, _, _ = apply(rec, "PostToolUse", 6, tool_name="Bash")
+    assert rec.since == T0.isoformat()
+    assert rec.last_event == (T0 + timedelta(seconds=6)).isoformat()
+    rec, _, _ = apply(rec, "Stop", 9)
+    assert rec.since == (T0 + timedelta(seconds=9)).isoformat()
+
+
+def test_session_end_removes_record_and_file(tmp_path):
+    rec, ch, _ = apply(None, "UserPromptSubmit")
+    assert chat_state.apply_event(rec, ev("SessionEnd"), T0, None, "cursor")[0] is None
+    assert chat_state.apply_event(None, ev("SessionEnd"), T0, None, "cursor")[0] is None
+    enable(tmp_path)
+    assert run(ev("UserPromptSubmit"), tmp_path).returncode == 0
+    assert (chats(tmp_path) / "s1.json").exists()
+    r = run(ev("SessionEnd"), tmp_path)
+    assert r.returncode == 0 and r.stdout == "" and r.stderr == ""
+    assert not (chats(tmp_path) / "s1.json").exists()
+
+
+def test_orphans_dropped_after_24h(tmp_path):
+    d = tmp_path / "c"
+    old, _, _ = chat_state.apply_event(None, ev("Stop", session_id="old"), T0 - timedelta(hours=25), None, "cursor")
+    new, _, _ = chat_state.apply_event(None, ev("Stop", session_id="new"), T0 - timedelta(hours=23), None, "cursor")
+    chat_state.save(d, old)
+    chat_state.save(d, new)
+    got = chat_state.load_all(d, T0)
+    assert [r.session_id for r in got] == ["new"]
+    assert not (d / "old.json").exists() and (d / "new.json").exists()
+
+
+def test_corrupt_file_skipped(tmp_path):
+    d = tmp_path / "c"
+    d.mkdir()
+    (d / "x.json").write_text("{", encoding="utf-8")
+    (d / "y.json").write_text('{"session_id": 1}', encoding="utf-8")
+    rec, _, _ = apply(None, "Stop")
+    chat_state.save(d, rec)
+    assert [r.session_id for r in chat_state.load_all(d, T0)] == ["s1"]
+    assert chat_state.load_all(tmp_path / "missing", T0) == []
+
+
+def test_record_roundtrip_and_invalid():
+    rec, _, _ = apply(None, "PermissionRequest", tool_name="Bash")
+    assert chat_state.Record.from_dict(rec.to_dict()) == rec
+    bad = rec.to_dict()
+    del bad["state"]
+    assert chat_state.Record.from_dict(bad) is None
+    bad = rec.to_dict()
+    bad["state"] = "nonsense"
+    assert chat_state.Record.from_dict(bad) is None
+    assert chat_state.Record.from_dict("x") is None
+
+
+@pytest.mark.parametrize("raw", ["not json", "[]", "{}", None])
+def test_bad_input_silent_exit_0(tmp_path, raw):
+    enable(tmp_path)
+    payload = ev("Foo")
+    r = run(payload, tmp_path, raw=raw)
+    assert r.returncode == 0 and r.stdout == "" and r.stderr == ""
+    assert not list(chats(tmp_path).glob("*.json")) if chats(tmp_path).exists() else True
+
+
+def test_missing_cwd_or_session_writes_nothing(tmp_path):
+    enable(tmp_path)
+    for payload in ({"hook_event_name": "Stop", "session_id": "s"},
+                    {"hook_event_name": "Stop", "cwd": "/p"}):
+        r = run(payload, tmp_path)
+        assert r.returncode == 0 and r.stdout == "" and r.stderr == ""
+    assert not list(chats(tmp_path).glob("*.json")) if chats(tmp_path).exists() else True
+
+
+def test_unwritable_dir_silent_exit_0(tmp_path):
+    enable(tmp_path)
+    sf_dir(tmp_path).write_text("i am a file", encoding="utf-8")
+    r = run(ev("UserPromptSubmit"), tmp_path)
+    assert r.returncode == 0 and r.stdout == "" and r.stderr == ""
+
+
+def test_error_logged_in_errors_log(tmp_path, monkeypatch):
+    d = tmp_path / "chats"
+    d.mkdir()
+    chat_state._log_error(d, "PreToolUse", "Bash", ValueError("x"))
+    line = (d / "errors.log").read_text(encoding="utf-8")
+    assert line.count("\n") == 1 and "PreToolUse" in line and "Bash" in line and "ValueError" in line
+    for _ in range(250):
+        chat_state._log_error(d, "E", None, KeyError("k"))
+    assert len((d / "errors.log").read_text(encoding="utf-8").splitlines()) <= 200
+
+
+def test_session_id_sanitized(tmp_path):
+    enable(tmp_path)
+    r = run(ev("UserPromptSubmit", session_id="../x"), tmp_path)
+    assert r.returncode == 0
+    assert (chats(tmp_path) / "___x.json").exists()
+    assert [p.name for p in sf_dir(tmp_path).iterdir()] == ["chats"]
+    assert not (chats(tmp_path).parent / "x.json").exists()
+
+
+@pytest.mark.parametrize("env,setting,want", [
+    ({"CURSOR_WORKSPACE_LABEL": "x"}, "auto", "cursor"),
+    ({"CURSOR_SPAWNED_BY_EXTENSION_ID": "x"}, "auto", "cursor"),
+    ({}, "auto", "vscode"),
+    ({"CURSOR_WORKSPACE_LABEL": "x"}, "vscode", "vscode"),
+    ({}, "cursor", "cursor"),
+])
+def test_detect_editor(env, setting, want):
+    assert chat_state.detect_editor(env, setting) == want
+
+
+def test_nothing_stored_but_allowed_fields(tmp_path):
+    enable(tmp_path)
+    run(ev("PreToolUse", tool_name="Bash", prompt="SECRET-PROMPT",
+           tool_input={"command": "SECRET-CMD"}, message="SECRET-MSG"), tmp_path)
+    text = (chats(tmp_path) / "s1.json").read_text(encoding="utf-8")
+    assert "SECRET" not in text
+    assert set(json.loads(text)) == set(chat_state.Record.__dataclass_fields__)
+
+
+def test_entrypoint_and_editor_stored(tmp_path):
+    enable(tmp_path)
+    run(ev("UserPromptSubmit"), tmp_path,
+        env_extra={"CLAUDE_CODE_ENTRYPOINT": "claude-vscode", "CURSOR_WORKSPACE_LABEL": "x"})
+    d = json.loads((chats(tmp_path) / "s1.json").read_text(encoding="utf-8"))
+    assert d["entry"] == "claude-vscode" and d["editor"] == "cursor"
+
+
+def test_windows_cwd_project():
+    rec, _, _ = chat_state.apply_event(None, ev("Stop", cwd="C:\\Users\\me\\Proj"), T0, None, "vscode")
+    assert rec.project == "Proj"
+
+
+def test_hook_roundtrip_states(tmp_path):
+    enable(tmp_path)
+    run(ev("UserPromptSubmit"), tmp_path)
+    run(ev("PermissionRequest", tool_name="Bash"), tmp_path, now="2026-11-28T10:00:05+01:00")
+    d = json.loads((chats(tmp_path) / "s1.json").read_text(encoding="utf-8"))
+    assert d["state"] == "permission" and d["tool"] == "Bash" and d["notified_at"]
+    assert not list(chats(tmp_path).glob("*.tmp"))
