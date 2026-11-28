@@ -103,3 +103,70 @@ test("multibyte umlaut split across chunks survives", async () => {
   const r = await core.runSnapshot({ python: "py", root: "/r", spawn });
   assert.strictEqual(r.snapshot.t, "\u00e4");
 });
+
+test("runAct passes value on stdin, not argv", async () => {
+  let stdin = "";
+  const spawn = fakeSpawn((p) => { p.stdout.write('{"ok":true,"message":"gesendet"}'); p.stdout.end(); p.emit("close", 0); });
+  const wrapped = (cmd, args, opts) => {
+    const p = spawn(cmd, args, opts);
+    p.stdin = new PassThrough();
+    p.stdin.on("data", (d) => { stdin += d; });
+    return p;
+  };
+  const r = await core.runAct({ python: "py", root: "/r", key: "k1", action: "answer", value: "ja $(rm -rf ~) \u00e4", spawn: wrapped });
+  assert.deepStrictEqual(r, { ok: true, message: "gesendet" });
+  const { args, opts } = spawn.calls[0];
+  assert.deepStrictEqual(args, ["-m", "sf_status", "watch", "act", "--key", "k1", "--action", "answer", "--value-stdin"]);
+  assert.ok(!args.join(" ").includes("rm -rf"));
+  assert.strictEqual(stdin, "ja $(rm -rf ~) \u00e4");
+  assert.strictEqual(opts.cwd, "/r");
+  assert.notStrictEqual(opts.shell, true);
+  assert.strictEqual(opts.env.PYTHONPATH, path.join("/r", "scripts"));
+});
+
+test("runAct without value has no --value-stdin and closes stdin", async () => {
+  let ended = false;
+  const spawn = fakeSpawn((p) => { p.stdout.write('{"ok":false,"message":"nein"}'); p.emit("close", 0); });
+  const wrapped = (cmd, args, opts) => {
+    const p = spawn(cmd, args, opts);
+    p.stdin = new PassThrough();
+    p.stdin.on("end", () => { ended = true; });
+    p.stdin.resume();
+    return p;
+  };
+  const r = await core.runAct({ python: "py", root: "/r", key: "k1", action: "done", spawn: wrapped });
+  assert.deepStrictEqual(r, { ok: false, message: "nein" });
+  assert.ok(!spawn.calls[0].args.includes("--value-stdin"));
+  assert.strictEqual(ended, true);
+});
+
+test("runAct returns parsed result; bad output and exit are errors", async () => {
+  const ok = fakeSpawn((p) => { p.stdout.write('{"ok":true,"message":"m"}'); p.emit("close", 0); });
+  assert.deepStrictEqual(await core.runAct({ python: "py", root: "/r", key: "k", action: "done", spawn: ok }), { ok: true, message: "m" });
+  const junk = fakeSpawn((p) => { p.stdout.write("nope"); p.emit("close", 0); });
+  const r1 = await core.runAct({ python: "py", root: "/r", key: "k", action: "done", spawn: junk });
+  assert.strictEqual(r1.ok, false);
+  assert.ok(r1.message.length > 0);
+  const bad = fakeSpawn((p) => { p.stderr.write("kaputt\n"); p.emit("close", 1); });
+  assert.deepStrictEqual(await core.runAct({ python: "py", root: "/r", key: "k", action: "done", spawn: bad }), { ok: false, message: "kaputt" });
+});
+
+test("runAct timeout", async () => {
+  const spawn = fakeSpawn(() => { /* never answers */ });
+  const r = await core.runAct({ python: "py", root: "/r", key: "k", action: "done", timeoutMs: 20, spawn });
+  assert.strictEqual(r.ok, false);
+  assert.match(r.message, /Zeit\u00fcberschreitung/);
+  assert.strictEqual(spawn.calls[0].p.killed, true);
+});
+
+test("runAct ENOENT and EACCES", async () => {
+  const mk = (code) => fakeSpawn((p) => { const e = new Error("x"); e.code = code; p.emit("error", e); });
+  assert.deepStrictEqual(await core.runAct({ python: "nope", root: "/r", key: "k", action: "done", spawn: mk("ENOENT") }), { ok: false, message: "python nicht gefunden: nope" });
+  assert.deepStrictEqual(await core.runAct({ python: "py", root: "/r", key: "k", action: "done", spawn: mk("EACCES") }), { ok: false, message: "Kern nicht startbar: EACCES" });
+});
+
+test("EACCES spawn error says Kern nicht startbar", async () => {
+  const spawn = fakeSpawn((p) => { const e = new Error("x"); e.code = "EACCES"; p.emit("error", e); });
+  const r = await core.runSnapshot({ python: "py", root: "/r", spawn });
+  assert.deepStrictEqual(r, { ok: false, error: "Kern nicht startbar: EACCES" });
+});

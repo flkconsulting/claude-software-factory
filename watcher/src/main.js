@@ -85,11 +85,12 @@ function createWindow() {
 
 function pushState() {
   if (!win || win.isDestroyed()) return;
-  const serverLines = ((lastSnapshot && lastSnapshot.servers) || []).map((s) => ({
-    text: logic.serverLine(s),
-    stale: !!s.stale,
-  }));
-  win.webContents.send("snapshot", { snapshot: lastSnapshot, error: lastError, running, serverLines });
+  win.webContents.send("snapshot", {
+    snapshot: lastSnapshot,
+    error: lastError,
+    running,
+    serverLines: logic.serverLines(lastSnapshot, lastError),
+  });
 }
 
 function icon(name) {
@@ -144,6 +145,7 @@ async function refresh() {
     try {
       r = await core.runSnapshot({
         python: core.pythonPath(process.env),
+        timeoutMs: logic.coreTimeoutMs(lastSnapshot),
         root: core.coreRoot({ packaged: app.isPackaged, resourcesPath: process.resourcesPath, appDir: app.getAppPath() }),
       });
     } catch (e) {

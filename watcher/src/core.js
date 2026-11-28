@@ -19,7 +19,13 @@ function childEnv(env, root, platform = process.platform) {
   return out;
 }
 
-function runSnapshot({ python, root, timeoutMs = 150000, spawn = childProcess.spawn }) {
+function spawnFailure(e, python) {
+  const code = e && e.code;
+  return !code || code === "ENOENT" ? `python nicht gefunden: ${python}` : `Kern nicht startbar: ${code}`;
+}
+
+// Shared by runSnapshot and runAct. Resolves {ok:true, out} or {ok:false, error}. Never uses a shell.
+function runCore({ python, root, args, stdin, timeoutMs, timeoutText, spawn }) {
   return new Promise((resolve) => {
     let done = false;
     let timer = null;
@@ -29,16 +35,15 @@ function runSnapshot({ python, root, timeoutMs = 150000, spawn = childProcess.sp
       if (timer) clearTimeout(timer);
       resolve(r);
     };
-    const notFound = () => finish({ ok: false, error: `python nicht gefunden: ${python}` });
 
     let child;
     try {
-      child = spawn(python, ["-m", "sf_status", "watch", "snapshot"], {
+      child = spawn(python, ["-m", "sf_status", ...args], {
         cwd: root,
         env: childEnv(process.env, root),
       });
-    } catch (_e) {
-      notFound();
+    } catch (e) {
+      finish({ ok: false, error: spawnFailure(e, python) });
       return;
     }
 
@@ -48,7 +53,7 @@ function runSnapshot({ python, root, timeoutMs = 150000, spawn = childProcess.sp
     let err = "";
     child.stdout.on("data", (d) => { out += d; });
     child.stderr.on("data", (d) => { err += d; });
-    child.on("error", () => notFound());
+    child.on("error", (e) => finish({ ok: false, error: spawnFailure(e, python) }));
     child.on("close", (code) => {
       if (done) return;
       if (code !== 0) {
@@ -56,17 +61,47 @@ function runSnapshot({ python, root, timeoutMs = 150000, spawn = childProcess.sp
         finish({ ok: false, error: lines.length ? lines[lines.length - 1] : `Kern beendet mit Code ${code}` });
         return;
       }
-      try {
-        finish({ ok: true, snapshot: JSON.parse(out) });
-      } catch (_e) {
-        finish({ ok: false, error: "Kern lieferte kein JSON" });
-      }
+      finish({ ok: true, out });
     });
+    if (stdin !== undefined && child.stdin) {
+      child.stdin.on("error", () => { /* the exit code reports the failure */ });
+      child.stdin.end(stdin, "utf8");
+    }
     timer = setTimeout(() => {
-      finish({ ok: false, error: "Zeit\u00fcberschreitung beim Lesen des Kerns" });
+      finish({ ok: false, error: timeoutText });
       try { child.kill(); } catch (_e) { /* already gone */ }
     }, timeoutMs);
   });
 }
 
-module.exports = { coreRoot, pythonPath, childEnv, runSnapshot };
+async function runSnapshot({ python, root, timeoutMs = 150000, spawn = childProcess.spawn }) {
+  const r = await runCore({
+    python, root, args: ["watch", "snapshot"], timeoutMs, spawn,
+    timeoutText: "Zeit\u00fcberschreitung beim Lesen des Kerns",
+  });
+  if (!r.ok) return r;
+  try {
+    return { ok: true, snapshot: JSON.parse(r.out) };
+  } catch (_e) {
+    return { ok: false, error: "Kern lieferte kein JSON" };
+  }
+}
+
+// The value travels on stdin only, never in argv. Resolves {ok, message}.
+async function runAct({ python, root, key, action, value, timeoutMs = 120000, spawn = childProcess.spawn }) {
+  const args = ["watch", "act", "--key", key, "--action", action];
+  if (value !== undefined && value !== null) args.push("--value-stdin");
+  const r = await runCore({
+    python, root, args, timeoutMs, spawn,
+    stdin: value === undefined || value === null ? "" : String(value),
+    timeoutText: "Zeit\u00fcberschreitung beim Warten auf den Kern",
+  });
+  if (!r.ok) return { ok: false, message: r.error };
+  try {
+    const j = JSON.parse(r.out);
+    if (j && typeof j.ok === "boolean" && typeof j.message === "string") return { ok: j.ok, message: j.message };
+  } catch (_e) { /* fall through */ }
+  return { ok: false, message: "Kern lieferte kein JSON" };
+}
+
+module.exports = { coreRoot, pythonPath, childEnv, runSnapshot, runAct };

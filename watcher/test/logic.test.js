@@ -2,10 +2,10 @@ const test = require("node:test");
 const assert = require("node:assert");
 const logic = require("../src/logic");
 
-const item = (key, title) => ({ key, title });
+const item = (key, title) => ({ key, title, project: "proj-a" });
 const snap = (extra = {}) => ({
   projects: [{ name: "P", running: [], yours: [item("a", "Alpha"), item("b", "Beta"), item("c", "Gamma")], done: [item("d", "Delta")] }],
-  reminders: [item("r", "Termin")],
+  reminders: [{ key: "r", title: "Termin" }],
   servers: [],
   counts: { yours: 3, reminders: 1 },
   new: [],
@@ -29,7 +29,7 @@ test("notification null for no new", () => {
 });
 
 test("notification single", () => {
-  assert.deepStrictEqual(logic.notification(snap({ new: ["a"] })), { title: "Software-Factory-Watcher", body: "Alpha" });
+  assert.deepStrictEqual(logic.notification(snap({ new: ["a"] })), { title: "Software-Factory-Watcher", body: "proj-a: Alpha" });
 });
 
 test("notification single reminder lookup", () => {
@@ -39,7 +39,7 @@ test("notification single reminder lookup", () => {
 test("notification many: first three titles", () => {
   assert.deepStrictEqual(logic.notification(snap({ new: ["a", "b", "c", "r"] })), {
     title: "4 neue Eintr\u00e4ge bei dir",
-    body: "Alpha \u00b7 Beta \u00b7 Gamma",
+    body: "proj-a: Alpha \u00b7 proj-a: Beta \u00b7 proj-a: Gamma",
   });
 });
 
@@ -84,4 +84,97 @@ test("desktopEntry quotes the executable path", () => {
   assert.match(t, /\nName=Software-Factory-Watcher\n/);
   assert.match(t, /\nExec="\/opt\/My App\/watcher"\n/);
   assert.ok(t.endsWith("\n"));
+});
+
+test("notification body has project", () => {
+  assert.strictEqual(logic.notification(snap({ new: ["b"] })).body, "proj-a: Beta");
+  assert.strictEqual(logic.notification(snap({ new: ["r"] })).body, "Termin");
+});
+
+test("coreTimeoutMs default and from snapshot", () => {
+  assert.strictEqual(logic.coreTimeoutMs({}), 210000);
+  assert.strictEqual(logic.coreTimeoutMs(null), 210000);
+  assert.strictEqual(logic.coreTimeoutMs({ ssh_timeout_seconds: 20 }), 70000);
+  assert.strictEqual(logic.coreTimeoutMs({ ssh_timeout_seconds: 0 }), 210000);
+  assert.strictEqual(logic.coreTimeoutMs({ ssh_timeout_seconds: 1.5 }), 210000);
+  assert.strictEqual(logic.coreTimeoutMs({ ssh_timeout_seconds: "20" }), 210000);
+});
+
+const actSnap = () => ({
+  projects: [{
+    name: "proj-a",
+    running: [],
+    yours: [
+      { key: "q1", title: "Frage", project: "proj-a", actions: ["answer"], pending: false },
+      { key: "t1", title: "Zug", project: "proj-a", actions: ["approve", "suspend"], candidates: ["0.2.0", "0.3.0"] },
+      { key: "k1", title: "Aufgabe", project: "proj-a", actions: ["done"] },
+      { key: "p1", title: "Wartet", project: "proj-a", actions: ["answer"], pending: true },
+    ],
+    done: [{ key: "n1", title: "Hinweis", project: "proj-a", actions: ["dismiss"] }],
+  }],
+  reminders: [],
+});
+
+test("findItem finds in all groups, else null", () => {
+  assert.strictEqual(logic.findItem(actSnap(), "n1").title, "Hinweis");
+  assert.strictEqual(logic.findItem(actSnap(), "nope"), null);
+  assert.strictEqual(logic.findItem(null, "q1"), null);
+});
+
+test("checkActRequest accepts valid requests", () => {
+  const s = actSnap();
+  assert.strictEqual(logic.checkActRequest(s, { key: "q1", action: "answer", value: " ja " }).ok, true);
+  assert.strictEqual(logic.checkActRequest(s, { key: "q1", action: "answer", value: "x".repeat(2000) }).ok, true);
+  assert.strictEqual(logic.checkActRequest(s, { key: "t1", action: "approve", value: "0.3.0" }).item.key, "t1");
+  assert.strictEqual(logic.checkActRequest(s, { key: "t1", action: "suspend" }).ok, true);
+  assert.strictEqual(logic.checkActRequest(s, { key: "k1", action: "done" }).ok, true);
+  assert.strictEqual(logic.checkActRequest(s, { key: "n1", action: "dismiss" }).ok, true);
+});
+
+test("checkActRequest refuses bad requests", () => {
+  const s = actSnap();
+  const bad = (req) => {
+    const r = logic.checkActRequest(s, req);
+    assert.strictEqual(r.ok, false, JSON.stringify(req));
+    assert.ok(typeof r.error === "string" && r.error.length > 0);
+  };
+  bad({ key: "unknown", action: "done" });
+  bad({ key: "", action: "done" });
+  bad({ key: "k".repeat(501), action: "done" });
+  bad({ key: 5, action: "done" });
+  bad({ key: "k1", action: "dismiss" });
+  bad({ key: "p1", action: "answer", value: "ja" });
+  bad({ key: "q1", action: "answer", value: "   " });
+  bad({ key: "q1", action: "answer" });
+  bad({ key: "q1", action: "answer", value: "x".repeat(2001) });
+  bad({ key: "t1", action: "approve", value: "9.9.9" });
+  bad({ key: "t1", action: "approve" });
+  bad({ key: "k1", action: "done", value: "x" });
+  bad({ key: "t1", action: "suspend", value: "x" });
+  bad(null);
+});
+
+test("confirmText per action", () => {
+  const s = actSnap();
+  const c = (key, action, value) => logic.confirmText(logic.findItem(s, key), { key, action, value });
+  assert.deepStrictEqual(c("q1", "answer", "ja"), { message: "Antwort an proj-a senden?", detail: "ja" });
+  assert.deepStrictEqual(c("t1", "approve", "0.3.0"), { message: "Zug proj-a: Version 0.3.0 freigeben?", detail: "" });
+  assert.deepStrictEqual(c("t1", "suspend"), { message: "Zug proj-a aussetzen?", detail: "" });
+  assert.deepStrictEqual(c("k1", "done"), { message: "Aufgabe \u201eAufgabe\u201c als erledigt markieren?", detail: "" });
+  assert.deepStrictEqual(c("n1", "dismiss"), { message: "Hinweis \u201eHinweis\u201c wegklicken?", detail: "" });
+});
+
+test("serverLines stale while error", () => {
+  const snapshot = { generated: "2026-11-28T09:05:00+00:00", servers: [{ name: "s", ok: true, age_seconds: 60 }, { name: "t", ok: true, age_seconds: 60, stale: true }] };
+  const fresh = logic.serverLines(snapshot, null);
+  assert.deepStrictEqual(fresh, [{ text: "s: Stand vor 1 min", stale: false }, { text: "t: Stand vor 1 min veraltet", stale: true }]);
+  const d = new Date(snapshot.generated);
+  const hhmm = String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0");
+  const stale = logic.serverLines(snapshot, "boom");
+  assert.deepStrictEqual(stale.map((l) => l.stale), [true, true]);
+  assert.strictEqual(stale[0].text, `s: Stand vor 1 min \u2013 Stand von ${hhmm}`);
+  assert.deepStrictEqual(logic.serverLines(null, null), []);
+  assert.deepStrictEqual(logic.serverLines(null, "boom"), []);
+  const noGen = logic.serverLines({ servers: [{ name: "s", ok: true }] }, "boom");
+  assert.deepStrictEqual(noGen, [{ text: "s: Stand unbekannt", stale: true }]);
 });

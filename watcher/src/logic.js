@@ -17,7 +17,7 @@ function titleByKey(snapshot) {
   const map = new Map();
   for (const p of snapshot.projects || []) {
     for (const g of ["running", "yours", "done"]) {
-      for (const i of p[g] || []) if (!map.has(i.key)) map.set(i.key, i.title);
+      for (const i of p[g] || []) if (!map.has(i.key)) map.set(i.key, i.project ? `${i.project}: ${i.title}` : i.title);
     }
   }
   for (const r of snapshot.reminders || []) if (!map.has(r.key)) map.set(r.key, r.title);
@@ -55,6 +55,86 @@ function serverLine(s) {
   return line;
 }
 
+const SSH_DEFAULT = 90;
+const ANSWER_MAX = 2000; // keep equal to ANSWER_MAX in scripts/sf_status/watch/act.py
+const KEY_MAX = 500;
+
+function sshSeconds(snapshot) {
+  const v = snapshot && snapshot.ssh_timeout_seconds;
+  return Number.isInteger(v) && v > 0 ? v : SSH_DEFAULT;
+}
+
+// Two serial ssh calls (with the attention fallback) plus slack.
+function coreTimeoutMs(snapshot) {
+  return (2 * sshSeconds(snapshot) + 30) * 1000;
+}
+
+function actTimeoutMs(snapshot) {
+  return (sshSeconds(snapshot) + 30) * 1000;
+}
+
+function findItem(snapshot, key) {
+  for (const p of (snapshot && snapshot.projects) || []) {
+    for (const g of ["running", "yours", "done"]) {
+      for (const i of p[g] || []) if (i.key === key) return i;
+    }
+  }
+  return null;
+}
+
+function checkActRequest(snapshot, req) {
+  const no = (error) => ({ ok: false, error });
+  const stale = "Eintrag nicht mehr aktuell, bitte aktualisieren";
+  if (!req || typeof req.key !== "string" || req.key.length < 1 || req.key.length > KEY_MAX) {
+    return no("Ung\u00fcltige Anfrage");
+  }
+  const item = findItem(snapshot, req.key);
+  if (!item) return no(stale);
+  if (item.pending) return no("Aktion l\u00e4uft bereits, bitte warten");
+  if (!Array.isArray(item.actions) || !item.actions.includes(req.action)) {
+    return no("Aktion f\u00fcr diesen Eintrag nicht m\u00f6glich");
+  }
+  if (req.action === "answer") {
+    const t = typeof req.value === "string" ? req.value.trim() : "";
+    if (!t) return no("Antwort ist leer");
+    if (t.length > ANSWER_MAX) return no(`Antwort ist zu lang (h\u00f6chstens ${ANSWER_MAX} Zeichen)`);
+  } else if (req.action === "approve") {
+    if (typeof req.value !== "string" || !Array.isArray(item.candidates) || !item.candidates.includes(req.value)) {
+      return no(stale);
+    }
+  } else if (req.value !== undefined) {
+    return no("Aktion f\u00fcr diesen Eintrag nicht m\u00f6glich");
+  }
+  return { ok: true, item };
+}
+
+function confirmText(item, req) {
+  const project = item.project;
+  switch (req.action) {
+    case "answer": return { message: `Antwort an ${project} senden?`, detail: String(req.value) };
+    case "approve": return { message: `Zug ${project}: Version ${req.value} freigeben?`, detail: "" };
+    case "suspend": return { message: `Zug ${project} aussetzen?`, detail: "" };
+    case "done": return { message: `Aufgabe \u201e${item.title}\u201c als erledigt markieren?`, detail: "" };
+    case "dismiss": return { message: `Hinweis \u201e${item.title}\u201c wegklicken?`, detail: "" };
+    default: return { message: "Aktion ausf\u00fchren?", detail: "" };
+  }
+}
+
+function hhmm(iso) {
+  const d = new Date(iso);
+  if (typeof iso !== "string" || Number.isNaN(d.getTime())) return null;
+  return String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0");
+}
+
+// While the core failed, every line is old data and says since when.
+function serverLines(snapshot, error) {
+  const t = error ? hhmm(snapshot && snapshot.generated) : null;
+  return ((snapshot && snapshot.servers) || []).map((s) => ({
+    text: serverLine(s) + (error && t ? ` \u2013 Stand von ${t}` : ""),
+    stale: !!error || !!s.stale,
+  }));
+}
+
 function nextDelayMs(snapshot) {
   const s = snapshot && snapshot.interval_seconds;
   return (Number.isFinite(s) && s > 0 ? s : 120) * 1000;
@@ -65,4 +145,5 @@ function desktopEntry(exec) {
   return `[Desktop Entry]\nType=Application\nName=${APP}\nExec="${q}"\nX-GNOME-Autostart-enabled=true\n`;
 }
 
-module.exports = { nextDelayMs, desktopEntry, trayCount, trayTooltip, notification, serverLine };
+module.exports = { nextDelayMs, desktopEntry, trayCount, trayTooltip, notification, serverLine,
+  coreTimeoutMs, actTimeoutMs, findItem, checkActRequest, confirmText, serverLines };
