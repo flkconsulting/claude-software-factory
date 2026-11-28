@@ -216,7 +216,7 @@ The app is not signed. On macOS open it the first time with a right click, then 
 
 ### Handeln
 
-Each item can carry buttons. Every button opens a confirmation dialog first (made by the app's main process, not by the page); only "OK" sends anything, and Cancel sends nothing.
+Each item can carry buttons. Every button opens a confirmation dialog first (made by the app's main process, not by the page); only "Senden" sends anything, and "Abbrechen" sends nothing.
 
 - Antworten: answers an open question with your text (at most 2000 characters). The text reaches the server as one literal argument, so quotes, `$(...)`, umlauts and a leading `-` are harmless.
 - Freigeben and Zug aussetzen: for a release-train question (`train-<date>`). Freigeben approves one of the offered versions; Zug aussetzen answers `Train suspended`, which skips the train. These buttons need a server with this version; an older server shows the hint "Zugfreigabe im Watcher braucht ein aktuelles sf-status auf dem Server" instead.
