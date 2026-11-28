@@ -59,7 +59,7 @@ def _positive_int(section: dict, key: str, default: int, problems: list[str]) ->
     v = section[key]
     if type(v) is int and v > 0:
         return v
-    problems.append(f"watcher.{key}: ungueltig, Standard {default} verwendet")
+    problems.append(f"watcher.{key}: ung\u00fcltig, Standard {default} verwendet")
     return default
 
 
@@ -78,11 +78,11 @@ def _servers(raw, problems: list[str]) -> tuple[Server, ...]:
         name, target = item.get("name"), item.get("target")
         remote = item.get("remote", DEFAULT_REMOTE)
         if not _id(name):
-            problems.append(f"{where}: ungueltiger Name, verworfen")
+            problems.append(f"{where}: ung\u00fcltiger Name, verworfen")
         elif not _target(target):
-            problems.append(f"{where}: ungueltiges Ziel (target), verworfen")
+            problems.append(f"{where}: ung\u00fcltiges Ziel (target), verworfen")
         elif not (isinstance(remote, str) and REMOTE_RE.fullmatch(remote)):
-            problems.append(f"{where}: ungueltiger Befehl (remote), verworfen")
+            problems.append(f"{where}: ung\u00fcltiger Befehl (remote), verworfen")
         elif any(s.name == name for s in out):
             problems.append(f"{where}: Server '{name}' doppelt, verworfen")
         else:
@@ -116,7 +116,7 @@ def _projects(raw, servers: tuple[Server, ...], home: Path,
             continue
         name, server, clone = item.get("name"), item.get("server"), item.get("clone")
         if not _id(name):
-            problems.append(f"{where}: ungueltiger Name, verworfen")
+            problems.append(f"{where}: ung\u00fcltiger Name, verworfen")
             continue
         if not isinstance(server, str) or server not in known:
             problems.append(f"{where}: unbekannter Server '{server}'")
@@ -152,7 +152,7 @@ def load_watch_config(home: Path | None = None) -> WatchConfig:
     timeout = _positive_int(section, "ssh_timeout_seconds", DEFAULT_SSH_TIMEOUT, problems)
     ssh = section.get("ssh", DEFAULT_SSH)
     if not (isinstance(ssh, str) and ssh and not ssh.startswith("-")):
-        problems.append(f"watcher.ssh: ungueltig, Standard '{DEFAULT_SSH}' verwendet")
+        problems.append(f"watcher.ssh: ung\u00fcltig, Standard '{DEFAULT_SSH}' verwendet")
         ssh = DEFAULT_SSH
     servers = _servers(section.get("servers"), problems)
     projects = _projects(section.get("projects"), servers, home_dir, problems)

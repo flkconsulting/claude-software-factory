@@ -50,6 +50,7 @@ def test_bad_values_fall_back_with_problems(tmp_path):
     assert "watcher.interval_seconds" in text and "watcher.ssh_timeout_seconds" in text
     assert "watcher.servers[0]" in text and "watcher.servers[1]" in text
     assert "watcher.servers[3]" in text
+    assert "\u00fc" in text
     assert "watcher.projects[0]: unbekannter Server 'x'" in c.problems
     assert "watcher.projects[1].clone" in text
 
