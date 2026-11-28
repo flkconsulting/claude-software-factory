@@ -5,7 +5,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "hooks"))
 
 import sf_config  # noqa: E402
-from sf_config import Config, load_config  # noqa: E402
+from sf_config import ChatsConfig, Config, load_config  # noqa: E402
 
 DEFAULT_THRESHOLDS = (150000, 300000)
 
@@ -120,3 +120,29 @@ def test_reminders_file_bad_value_gives_default(tmp_path):
         write_cfg(tmp_path, {"reminders_file": value})
         cfg = load_config(tmp_path)
         assert cfg.reminders_file == tmp_path / ".claude" / "reminders.md", value
+
+
+def test_chats_defaults(tmp_path):
+    assert load_config(tmp_path).chats == ChatsConfig(False, True, 10, "auto")
+
+
+def test_chats_reads_values(tmp_path):
+    write_cfg(
+        tmp_path,
+        {"chats": {"enabled": True, "notify": False, "silent_minutes": 3, "editor": "vscode"}},
+    )
+    assert load_config(tmp_path).chats == ChatsConfig(True, False, 3, "vscode")
+
+
+def test_chats_invalid_fields_fall_back_per_field(tmp_path):
+    default = ChatsConfig(False, True, 10, "auto")
+    write_cfg(
+        tmp_path,
+        {"chats": {"enabled": "yes", "notify": 1, "silent_minutes": 0, "editor": "vim"}},
+    )
+    assert load_config(tmp_path).chats == default
+    for bad in (-5, True, "10"):
+        write_cfg(tmp_path, {"chats": {"silent_minutes": bad}})
+        assert load_config(tmp_path).chats == default
+    write_cfg(tmp_path, {"chats": []})
+    assert load_config(tmp_path).chats == default

@@ -14,12 +14,24 @@ VALID_MODES = ("block", "warn")
 DEFAULT_THRESHOLDS = (150000, 300000)
 
 
+VALID_EDITORS = ("auto", "cursor", "vscode")
+
+
+@dataclass(frozen=True)
+class ChatsConfig:
+    enabled: bool = False
+    notify: bool = True
+    silent_minutes: int = 10
+    editor: str = "auto"
+
+
 @dataclass(frozen=True)
 class Config:
     mode: str
     thresholds: tuple[int, int]
     state_dir: Path
     reminders_file: Path
+    chats: ChatsConfig = ChatsConfig()
 
 
 def _valid_thresholds(value) -> bool:
@@ -28,6 +40,20 @@ def _valid_thresholds(value) -> bool:
     if any(type(v) is not int or v <= 0 for v in value):
         return False
     return value[0] < value[1]
+
+
+def _load_chats(raw) -> ChatsConfig:
+    d = ChatsConfig()
+    if not isinstance(raw, dict):
+        return d
+    enabled, notify = raw.get("enabled"), raw.get("notify")
+    minutes, editor = raw.get("silent_minutes"), raw.get("editor")
+    return ChatsConfig(
+        enabled=enabled if type(enabled) is bool else d.enabled,
+        notify=notify if type(notify) is bool else d.notify,
+        silent_minutes=minutes if type(minutes) is int and minutes > 0 else d.silent_minutes,
+        editor=editor if isinstance(editor, str) and editor in VALID_EDITORS else d.editor,
+    )
 
 
 def load_config(home: Path | None = None) -> Config:
@@ -61,4 +87,5 @@ def load_config(home: Path | None = None) -> Config:
         thresholds=thresholds,
         state_dir=state_dir,
         reminders_file=reminders_file,
+        chats=_load_chats(data.get("chats")),
     )
