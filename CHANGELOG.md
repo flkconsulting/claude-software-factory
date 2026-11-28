@@ -2,10 +2,11 @@
 
 All notable changes to this project are documented in this file.
 
-## [Unreleased]
+## [0.8.1]
 
 ### Fixed
 - Chat overview: the window link carries `?windowId=_blank`, so a project that is not open in any window opens in a new window instead of replacing the project in the last active Cursor or VS Code window; an open project's window still comes forward.
+- README, chat overview limits: closing a Cursor window ends the chat (`SessionEnd`) and removes its row; checked by hand on macOS. The Windows toast is still not tested by hand.
 
 ## [0.8.0]
 
