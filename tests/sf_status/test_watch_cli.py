@@ -124,3 +124,23 @@ def test_show_after_ssh_failure_keeps_cached_age(env, capsys, monkeypatch):
     assert cli.main(["watch", "show"]) == 0
     out = capsys.readouterr().out
     assert "vm: nicht erreichbar: Verbindung weg – Stand vor 7 min veraltet" in out
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="needs a shell script as fake ssh")
+def test_act_cli_value_stdin(env, capsys, monkeypatch):
+    import io
+
+    _settings(env, _fake_ssh(env))
+    first = _snap(capsys)
+    key = first["projects"][0]["yours"][0]["key"]
+    monkeypatch.setattr(sys, "stdin", io.StringIO("ja, Gr\u00fc\u00dfe"))
+    assert cli.main(["watch", "act", "--key", key, "--action", "answer", "--value-stdin"]) == 0
+    res = json.loads(capsys.readouterr().out)
+    assert res["ok"] is True
+    item = _snap(capsys)["projects"][0]["yours"][0]
+    assert item["pending"] is True
+
+
+def test_act_cli_unknown_key_exits_zero(env, capsys):
+    assert cli.main(["watch", "act", "--key", "x", "--action", "done"]) == 0
+    assert json.loads(capsys.readouterr().out)["ok"] is False

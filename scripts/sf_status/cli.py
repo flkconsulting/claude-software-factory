@@ -322,6 +322,12 @@ def _add_watch(sub) -> None:
     sn = wsub.add_parser("snapshot", help="fetch all servers and print the snapshot as JSON")
     sn.add_argument("--no-mark", action="store_true", help="do not record the items as seen")
     wsub.add_parser("show", help="print the snapshot as text (never marks anything as seen)")
+    ac = wsub.add_parser("act", help="send one action of the watcher to its server (answer, approve, ...)")
+    ac.add_argument("--key", required=True, help="key of the item in the snapshot")
+    ac.add_argument("--action", required=True, choices=["answer", "approve", "suspend", "done", "dismiss"])
+    val = ac.add_mutually_exclusive_group()
+    val.add_argument("--value", help="answer text or train version")
+    val.add_argument("--value-stdin", action="store_true", help="read the value from stdin (UTF-8)")
 
 
 def _run_watch_data(args) -> int:
@@ -352,7 +358,7 @@ def _watch_now() -> datetime:
 
 
 def _watch_snapshot(mark: bool) -> dict | None:
-    from .watch import config as wconfig, local, model, remote, seen
+    from .watch import act, config as wconfig, local, model, remote, seen
 
     try:
         home = Path.home()
@@ -362,8 +368,20 @@ def _watch_snapshot(mark: bool) -> dict | None:
     now = _watch_now()
     cfg = wconfig.load_watch_config(home)
     today = now.date() if os.environ.get("SF_WATCH_NOW") else datetime.now().date()
-    snap = model.build(cfg, remote.fetch_all(cfg, now), local.chats(home, now),
-                       local.due_reminders(home, today), local.reminders_agent_installed(home), now)
+    servers = remote.fetch_all(cfg, now)
+    chats, reminders = local.chats(home, now), local.due_reminders(home, today)
+    agent = local.reminders_agent_installed(home)
+    pending = act.load_pending(cfg)
+    if pending:
+        first = model.build(cfg, servers, chats, reminders, agent, now, pending)
+        pruned = act.prune_pending(pending, act.items_by_key(first), servers, now)
+        if pruned != pending:
+            try:
+                act.save_pending(cfg, pruned)
+            except OSError:
+                pass
+        pending = pruned
+    snap = model.build(cfg, servers, chats, reminders, agent, now, pending)
     return seen.mark(snap, Path(cfg.state_dir) / "seen.json", save=mark)
 
 
@@ -385,8 +403,28 @@ def _run_watch_show(args) -> int:
     return 0
 
 
+def _run_watch_act(args) -> int:
+    from .watch import act, config as wconfig
+
+    try:
+        home = Path.home()
+    except (RuntimeError, KeyError):
+        print("sf-status: home folder unknown", file=sys.stderr)
+        return 1
+    value = args.value
+    if args.value_stdin:
+        try:
+            value = sys.stdin.buffer.read().decode("utf-8", errors="replace")
+        except (AttributeError, OSError):
+            value = sys.stdin.read()
+    cfg = wconfig.load_watch_config(home)
+    print(json.dumps(act.run(cfg, args.key, args.action, value, _watch_now()), ensure_ascii=False))
+    return 0
+
+
 WATCH_COMMANDS: dict[str, Callable[[argparse.Namespace], int]] = {
-    "data": _run_watch_data, "snapshot": _run_watch_snapshot, "show": _run_watch_show}
+    "data": _run_watch_data, "snapshot": _run_watch_snapshot, "show": _run_watch_show,
+    "act": _run_watch_act}
 
 
 def _run_watch(args) -> int:

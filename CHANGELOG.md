@@ -8,6 +8,7 @@ All notable changes to this project are documented in this file.
 - `watch.json` (format 1, additive): new keys `questions` (with background and recommendation), `tasks` (with strand and why) and `train` (candidates from `markers/train.json`) for the watcher's actions.
 - Software-Factory-Watcher, stage 1 (folder `watcher/`, Electron tray app, display only): shows per project what runs, what waits for you and what is finished, plus due reminders and the age of each server's data; one notification for new items; autostart; state only under `~/.claude/software-factory/watcher/`. Unsigned build; acceptance on macOS, CI builds and tests on macOS, Windows and Linux (job `watcher`).
 - `sf-status watch data|snapshot|show`: `data` prints the new read-only `watch.json` (format 1, written on each cron run); `snapshot` and `show` fetch all configured servers (JSON or text) and work without Electron.
+- `sf-status watch act --key KEY --action answer|approve|suspend|done|dismiss [--value TEXT | --value-stdin]`: sends one watcher action to its server over ssh (one attempt, every value shell-quoted, answer text via stdin) and prints `{ok, message}`; accepted actions are remembered in `pending.json` until the server's next run shows them as done.
 - New optional settings section `watcher` (`interval_seconds`, `ssh`, `ssh_timeout_seconds`, `servers`, `projects`); docs in the README, section "Software-Factory-Watcher", and in `docs/05-server-setup.md`.
 
 ### Fixed
