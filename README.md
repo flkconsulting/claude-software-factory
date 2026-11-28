@@ -216,7 +216,7 @@ The app is not signed. On macOS open it the first time with a right click, then 
 
 ### Handeln
 
-Each item can carry buttons. Every button opens a confirmation dialog first (made by the app's main process, not by the page); only "Senden" sends anything, and "Abbrechen" sends nothing.
+Each item can carry buttons. Every button opens a confirmation dialog first (made by the app's main process, not by the page); only "Senden" sends anything (the answer dialog names the project and the question and shows your text as it is sent), and "Abbrechen" sends nothing.
 
 - Antworten: answers an open question with your text (at most 2000 characters). The text reaches the server as one literal argument, so quotes, `$(...)`, umlauts and a leading `-` are harmless.
 - Freigeben and Zug aussetzen: for a release-train question (`train-<date>`). Freigeben approves one of the offered versions; Zug aussetzen answers `Train suspended`, which skips the train. These buttons need a server with this version; an older server shows the hint "Zugfreigabe im Watcher braucht ein aktuelles sf-status auf dem Server" instead.
@@ -225,7 +225,7 @@ Each item can carry buttons. Every button opens a confirmation dialog first (mad
 
 After a successful send the item reads "gesendet, wartet auf Server" and disappears with the server's next run (the server's cron run, every three minutes). Until then it has no buttons; after an hour without confirmation the mark expires. If the server refuses (for example because you answered in a terminal in the meantime) or cannot be reached, the error appears at the item, nothing is marked as sent and the button works again. Only one action runs at a time.
 
-Tag and push commands in a task or recommendation (lines starting with `git tag` or `git push`) are only shown with a "Kopieren" button that puts exactly that line on the clipboard. The watcher never runs them, and never pushes, tags, starts Claude or approves a permission prompt.
+Tag and push commands in a task or recommendation (lines starting with `git tag` or `git push`, without any of `; & | $ ` < > ( )`, without a line break and not cut off with `...`) are only shown with a "Kopieren" button that puts exactly that line on the clipboard. The watcher never runs them, and never pushes, tags, starts Claude or approves a permission prompt.
 
 Without the app, the same action runs on the command line (one ssh attempt, the value of `--value-stdin` read from stdin as UTF-8; prints `{"ok": ..., "message": ...}`):
 

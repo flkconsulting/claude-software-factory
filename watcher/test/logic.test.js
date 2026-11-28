@@ -157,7 +157,8 @@ test("checkActRequest refuses bad requests", () => {
 test("confirmText per action", () => {
   const s = actSnap();
   const c = (key, action, value) => logic.confirmText(logic.findItem(s, key), { key, action, value });
-  assert.deepStrictEqual(c("q1", "answer", "ja"), { message: "Antwort an proj-a senden?", detail: "ja" });
+  assert.deepStrictEqual(c("q1", "answer", "ja"), { message: "Antwort an proj-a: \u201eFrage\u201c senden?", detail: "ja" });
+  assert.strictEqual(c("q1", "answer", "  ja \n").detail, "ja");
   assert.deepStrictEqual(c("t1", "approve", "0.3.0"), { message: "Zug proj-a: Version 0.3.0 freigeben?", detail: "" });
   assert.deepStrictEqual(c("t1", "suspend"), { message: "Zug proj-a aussetzen?", detail: "" });
   assert.deepStrictEqual(c("k1", "done"), { message: "Aufgabe \u201eAufgabe\u201c als erledigt markieren?", detail: "" });

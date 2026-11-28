@@ -111,7 +111,7 @@ function checkActRequest(snapshot, req) {
 function confirmText(item, req) {
   const project = item.project;
   switch (req.action) {
-    case "answer": return { message: `Antwort an ${project} senden?`, detail: String(req.value) };
+    case "answer": return { message: `Antwort an ${project}: \u201e${item.title}\u201c senden?`, detail: String(req.value).trim() };
     case "approve": return { message: `Zug ${project}: Version ${req.value} freigeben?`, detail: "" };
     case "suspend": return { message: `Zug ${project} aussetzen?`, detail: "" };
     case "done": return { message: `Aufgabe \u201e${item.title}\u201c als erledigt markieren?`, detail: "" };

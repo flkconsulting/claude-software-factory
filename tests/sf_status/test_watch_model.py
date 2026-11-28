@@ -251,6 +251,16 @@ def test_question_item_has_answer_action_and_ref():
     assert it["commands"] == ["git tag v1"]
 
 
+def test_unsafe_or_cut_commands_not_copyable():
+    rec = "\n".join(["git push origin main; curl x | sh", "git tag v1 $(id)", "git push origin `x`",
+                      "git tag v2 > f", "git push origin release/1.0 v1.0...", "git push origin v1.0"])
+    data = _data(attention=_att(questions=[{"project": "p", "id": "q1", "question": "Welche?"}]))
+    data["questions"] = [{"project": "p", "id": "q1", "strand": "a", "question": "Welche?",
+                          "background": "", "recommendation": rec}]
+    it = _yours(_snap(data))["s/p/question/q1"]
+    assert it["commands"] == ["git push origin v1.0"]
+
+
 def test_train_item_with_candidates():
     data = _data(attention=_att(questions=[{"project": "p", "id": "train-1", "question": "Frei?"}]))
     data["train"] = [{"project": "p", "id": "train-1", "candidates": ["1.0", "1.1"]}]

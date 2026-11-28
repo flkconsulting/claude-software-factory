@@ -22,6 +22,7 @@ CHAT_RUNNING = {"working": "Chat arbeitet", "idle": "Chat offen, wartet nicht"}
 CHAT_YOURS = {"permission": "Chat wartet auf Freigabe", "question": "Chat wartet auf Antwort"}
 TRAIN_NO_CANDIDATES = "Zugfreigabe im Watcher braucht ein aktuelles sf-status auf dem Server"
 COMMAND_LINE = re.compile(r"^git (tag|push)\b")
+UNSAFE_COMMAND = re.compile(r"[;&|$`<>()\r\n]")
 WAIT_LOCAL = re.compile(r"^local[ :]\s*(.+)$")
 
 
@@ -42,7 +43,8 @@ def _commands(text) -> list[str]:
         line = raw.strip()
         if line.startswith("$ "):
             line = line[2:].strip()
-        if COMMAND_LINE.match(line) and line not in out:
+        if (COMMAND_LINE.match(line) and not UNSAFE_COMMAND.search(line)
+                and not line.endswith("...") and line not in out):
             out.append(line)
     return out
 
