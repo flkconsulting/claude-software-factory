@@ -228,6 +228,8 @@ Format 1, fields:
 - `local`: open local steps with `project`, `id`, `strand`, `step`, `branch`, `commit`, `since`.
 - `attention`: the same object as `attention.json` (see above).
 
+Until the first cron run after the server update, `watch.json` does not exist yet. Then `sf-status watch data` exits with 1 and an error naming the missing file, and the watcher shows that server as "nicht erreichbar" until the next cron run writes the file.
+
 Unlike `attention.json`, `watch.json` carries a time stamp and strand text, so it changes on every run.
 
 ## Local steps

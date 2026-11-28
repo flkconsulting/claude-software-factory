@@ -138,28 +138,35 @@ async function refresh() {
   running = true;
   if (timer) clearTimeout(timer);
   timer = null;
-  pushState();
-  let r;
   try {
-    r = await core.runSnapshot({
-      python: core.pythonPath(process.env),
-      root: core.coreRoot({ packaged: app.isPackaged, resourcesPath: process.resourcesPath, appDir: app.getAppPath() }),
-    });
+    pushState();
+    let r;
+    try {
+      r = await core.runSnapshot({
+        python: core.pythonPath(process.env),
+        root: core.coreRoot({ packaged: app.isPackaged, resourcesPath: process.resourcesPath, appDir: app.getAppPath() }),
+      });
+    } catch (e) {
+      r = { ok: false, error: String(e && e.message ? e.message : e) };
+    }
+    if (r.ok) {
+      lastSnapshot = r.snapshot;
+      lastError = null;
+      try { notify(r.snapshot); } catch (e) { lastError = String(e && e.message ? e.message : e); }
+    } else {
+      lastError = r.error;
+    }
+    running = false;
+    updateTray();
+    tray.setContextMenu(buildMenu());
+    pushState();
   } catch (e) {
-    r = { ok: false, error: String(e && e.message ? e.message : e) };
+    lastError = String(e && e.message ? e.message : e);
+  } finally {
+    running = false;
+    if (timer) clearTimeout(timer);
+    timer = setTimeout(refresh, logic.nextDelayMs(lastSnapshot));
   }
-  if (r.ok) {
-    lastSnapshot = r.snapshot;
-    lastError = null;
-    notify(r.snapshot);
-  } else {
-    lastError = r.error;
-  }
-  running = false;
-  updateTray();
-  tray.setContextMenu(buildMenu());
-  pushState();
-  timer = setTimeout(refresh, logic.nextDelayMs(lastSnapshot));
 }
 
 if (!app.requestSingleInstanceLock()) {
