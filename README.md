@@ -178,9 +178,9 @@ It takes effect in new sessions (hooks are read at session start). `/software-fa
 
 ## Software-Factory-Watcher
 
-A small tray app (folder `watcher/`) that shows what needs you across your servers, without a chat window. It lists, per project, three groups: l&auml;uft (strands that work), bei dir (open questions, tasks, notices and local steps that wait for you) and fertig (finished). It also shows your due [reminders](#reminders) and, per server, the age of the data. When something new needs you, one notification appears. Stage 1 only displays: it never answers, dismisses or starts anything.
+A small tray app (folder `watcher/`) that shows what needs you across your servers, without a chat window. It lists, per project, three groups: l&auml;uft (strands that work), bei dir (open questions, tasks, notices and local steps that wait for you) and fertig (finished). It also shows your due [reminders](#reminders) and, per server, the age of the data. When something new needs you, one notification appears. Since stage 2 the window can also act (see [Handeln](#handeln)); it never starts a strand, runs a tag or push, or changes code.
 
-Requirements: `python3` in the `PATH` (override with `SF_WATCHER_PYTHON`) and ssh access to the server as for `scripts/local-watch.sh` (key login, no password prompt).
+Requirements: Python 3.10 or newer as `python3` (override with `SF_WATCHER_PYTHON`). An app started from Finder or at login gets only a bare `PATH`, so the app adds `/opt/homebrew/bin` and `/usr/local/bin` in front; if your Python lives elsewhere, set `SF_WATCHER_PYTHON` to its full path. You also need ssh access to the server as for `scripts/local-watch.sh` (key login, no password prompt).
 
 Settings, a section `watcher` in `~/.claude/software-factory.json` (all keys optional except the lists you want to watch):
 
@@ -198,7 +198,7 @@ Settings, a section `watcher` in `~/.claude/software-factory.json` (all keys opt
 
 - `interval_seconds` (default 120): how often the servers are asked; `ssh` (default `ssh`) and `ssh_timeout_seconds` (default 90) set the ssh command and its timeout per call.
 - `servers`: `name` is your label, `target` the ssh host, `remote` the `sf-status` command on the server (default `sf-status`).
-- `projects`: `name` as on the server, `server` the label from `servers`, `clone` the local clone (used for the local steps). Invalid entries are dropped and reported in the app.
+- `projects`: `name` as on the server, `server` the label from `servers`, `clone` the local clone; it maps local chats to the project. Local steps come with stage 3; until then a local item has no button. Invalid entries are dropped and reported in the app.
 
 Build and start (Node.js 22 or newer):
 
@@ -213,6 +213,27 @@ The app is not signed. On macOS open it the first time with a right click, then 
 - Acceptance is done on macOS only. Windows and Linux are built and tested in CI on every pull request but not checked by hand.
 - Without the app: `PYTHONPATH=scripts python3 -m sf_status watch show` prints the same state as text (it never marks anything as seen); `watch snapshot` prints it as JSON.
 - Way back: quit the app, untick "Beim Anmelden starten", delete the app, delete `~/.claude/software-factory/watcher/`. Optionally remove the `watcher` section from the settings.
+
+### Handeln
+
+Each item can carry buttons. Every button opens a confirmation dialog first (made by the app's main process, not by the page); only "OK" sends anything, and Cancel sends nothing.
+
+- Antworten: answers an open question with your text (at most 2000 characters). The text reaches the server as one literal argument, so quotes, `$(...)`, umlauts and a leading `-` are harmless.
+- Freigeben and Zug aussetzen: for a release-train question (`train-<date>`). Freigeben approves one of the offered versions; Zug aussetzen answers `Train suspended`, which skips the train. These buttons need a server with this version; an older server shows the hint "Zugfreigabe im Watcher braucht ein aktuelles sf-status auf dem Server" instead.
+- Erledigt: marks a task as done.
+- Wegklicken: dismisses a notice (approval, decision or warning).
+
+After a successful send the item reads "gesendet, wartet auf Server" and disappears with the server's next run (the server's cron run, every three minutes). Until then it has no buttons; after an hour without confirmation the mark expires. If the server refuses (for example because you answered in a terminal in the meantime) or cannot be reached, the error appears at the item, nothing is marked as sent and the button works again. Only one action runs at a time.
+
+Tag and push commands in a task or recommendation (lines starting with `git tag` or `git push`) are only shown with a "Kopieren" button that puts exactly that line on the clipboard. The watcher never runs them, and never pushes, tags, starts Claude or approves a permission prompt.
+
+Without the app, the same action runs on the command line (one ssh attempt, the value of `--value-stdin` read from stdin as UTF-8; prints `{"ok": ..., "message": ...}`):
+
+```text
+PYTHONPATH=scripts python3 -m sf_status watch act --key "<key from watch snapshot>" --action answer --value-stdin
+```
+
+`--action` is one of `answer`, `approve`, `suspend`, `done`, `dismiss`; `answer` and `approve` take `--value TEXT` or `--value-stdin`, the others take no value. Accepted actions are remembered in `~/.claude/software-factory/watcher/pending.json`.
 
 ## Documentation
 
