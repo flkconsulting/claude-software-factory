@@ -49,3 +49,9 @@ def test_broken_file_counts_as_empty(tmp_path):
     for bad in ("{not json", '["x"]', '{"keys": 5}'):
         path.write_text(bad, encoding="utf-8")
         assert mark(_snap("a"), path, save=False)["new"] == ["a"]
+
+
+def test_pending_never_new(tmp_path):
+    snap = _snap("a", "b")
+    snap["projects"][0]["yours"][0]["pending"] = True
+    assert mark(snap, tmp_path / "seen.json")["new"] == ["b"]

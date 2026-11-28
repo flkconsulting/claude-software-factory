@@ -47,7 +47,8 @@ def test_strand_running():
     it = _proj(_snap(_data([_strand(text="baut")])))["running"][0]
     assert it == {"key": "s/p/strand/a/running", "project": "p", "group": "running",
                   "kind": "strand", "title": "Strang a", "detail": "baut",
-                  "since": "2026-11-28T10:00:00Z", "source": "s"}
+                  "since": "2026-11-28T10:00:00Z", "source": "s",
+                  "ref": {}, "actions": [], "commands": []}
 
 
 def test_strand_waiting_and_blocked():
@@ -227,3 +228,105 @@ def test_project_order():
     snap = build(cfg, [_state(data)], [], [], False, NOW)
     assert [p["name"] for p in snap["projects"]] == ["b", "c", "a"]
     assert snap["counts"]["yours"] == 3
+
+
+def _att(**kw):
+    a = {"questions": [], "tasks": [], "notices": [], "strands": []}
+    a.update(kw)
+    return a
+
+
+def _yours(snap):
+    return {i["key"]: i for i in _proj(snap)["yours"]}
+
+
+def test_question_item_has_answer_action_and_ref():
+    data = _data(attention=_att(questions=[{"project": "p", "id": "q1", "question": "Welche?"}]))
+    data["questions"] = [{"project": "p", "id": "q1", "strand": "a", "question": "Welche?",
+                          "background": "Hintergrund", "recommendation": "$ git tag v1\nx\ngit tag v1"}]
+    it = _yours(_snap(data))["s/p/question/q1"]
+    assert it["ref"] == {"server": "s", "project": "p", "id": "q1"}
+    assert it["actions"] == ["answer"]
+    assert (it["background"], it["recommendation"]) == ("Hintergrund", "$ git tag v1\nx\ngit tag v1")
+    assert it["commands"] == ["git tag v1"]
+
+
+def test_train_item_with_candidates():
+    data = _data(attention=_att(questions=[{"project": "p", "id": "train-1", "question": "Frei?"}]))
+    data["train"] = [{"project": "p", "id": "train-1", "candidates": ["1.0", "1.1"]}]
+    it = _yours(_snap(data))["s/p/question/train-1"]
+    assert it["kind"] == "train" and it["actions"] == ["approve", "suspend"]
+    assert it["candidates"] == ["1.0", "1.1"]
+    assert it["ref"] == {"server": "s", "project": "p", "id": "train-1", "candidates": ["1.0", "1.1"]}
+
+
+def test_train_item_without_candidates_no_action():
+    data = _data(attention=_att(questions=[{"project": "p", "id": "train-1", "question": "Frei?"}]))
+    it = _yours(_snap(data))["s/p/question/train-1"]
+    assert it["actions"] == [] and it["candidates"] == []
+    assert it["detail"] == "Zugfreigabe im Watcher braucht ein aktuelles sf-status auf dem Server"
+
+
+def test_task_item_done_action_and_commands():
+    why = "Bitte taggen:\n$ git tag v1.2.3\ngit push origin release/1.2.3 v1.2.3\nrm -rf x"
+    data = _data(attention=_att(tasks=[{"project": "p", "id": "t1", "title": "Mach"}]))
+    data["tasks"] = [{"project": "p", "id": "t1", "strand": "a", "title": "Mach", "why": why}]
+    it = _yours(_snap(data))["s/p/task/t1"]
+    assert it["actions"] == ["done"] and it["ref"] == {"server": "s", "project": "p", "id": "t1"}
+    assert it["commands"] == ["git tag v1.2.3", "git push origin release/1.2.3 v1.2.3"]
+
+
+def test_notice_ref_keeps_full_title():
+    title = "x" * 500
+    data = _data(attention=_att(notices=[{"project": "p", "strand": "a", "time": "T1",
+                                          "level": "decision", "title": title}]))
+    it = next(iter(_yours(_snap(data)).values()))
+    assert it["actions"] == ["dismiss"] and len(it["title"]) <= 200
+    assert it["ref"] == {"server": "s", "project": "p", "time": "T1", "title": title}
+
+
+def test_stalled_running_strand_is_yours():
+    p = _proj(_snap(_data([_strand("a", text="baut", stalled=True)])))
+    assert p["running"] == []
+    it = p["yours"][0]
+    assert (it["key"], it["title"], it["group"]) == ("s/p/strand/a/stalled", "Strang a h\u00e4ngt", "yours")
+
+
+def test_critical_ticket_item():
+    data = _data(attention=_att(tickets=[{"project": "p", "nr": "T-7"}]))
+    it = _yours(_snap(data))["s/p/ticket/T-7"]
+    assert (it["kind"], it["title"], it["actions"]) == ("ticket", "Kritischer Fehler T-7", [])
+
+
+def test_waiting_for_local_not_doubled():
+    loc = {"project": "p", "id": "l1", "strand": "a", "step": "3", "branch": "b", "commit": "c", "since": None}
+    strands = [_strand("a", "waiting", waiting_for="local l1"), _strand("b", "waiting", waiting_for="local:l1"),
+               _strand("c", "waiting", waiting_for="local l9"), _strand("d", "waiting", waiting_for="Frank")]
+    keys = set(_yours(_snap(_data(strands, local=[loc]))))
+    assert keys == {"s/p/local/l1", "s/p/strand/c/waiting", "s/p/strand/d/waiting"}
+
+
+def test_pending_item_not_counted_no_actions():
+    data = _data(attention=_att(tasks=[{"project": "p", "id": "t1", "title": "Mach"},
+                                       {"project": "p", "id": "t2", "title": "Noch"}]))
+    snap = build(_cfg(), [_state(data)], [], [], False, NOW, {"s/p/task/t1": {"since": "x"}})
+    y = _yours(snap)
+    assert y["s/p/task/t1"]["pending"] is True and y["s/p/task/t1"]["actions"] == []
+    assert "pending" not in y["s/p/task/t2"] and y["s/p/task/t2"]["actions"] == ["done"]
+    assert snap["counts"]["yours"] == 1
+
+
+def test_old_server_items_without_new_fields():
+    data = {"format": 1, "generated": None, "strands": [], "local": [],
+            "attention": _att(questions=[{"project": "p", "id": "q1", "question": "?"},
+                                         {"project": "p", "id": "train-2", "question": "T"}],
+                              tasks=[{"project": "p", "id": "t1", "title": "x"}])}
+    y = _yours(build(_cfg(), [_state(data, fmt="attention")], [], [], False, NOW))
+    q = y["s/p/question/q1"]
+    assert (q["background"], q["recommendation"], q["commands"], q["actions"]) == ("", "", [], ["answer"])
+    assert y["s/p/question/train-2"]["actions"] == []
+    assert y["s/p/task/t1"]["commands"] == []
+
+
+def test_ssh_timeout_in_snapshot():
+    assert _snap(_data())["ssh_timeout_seconds"] == _cfg().ssh_timeout_seconds

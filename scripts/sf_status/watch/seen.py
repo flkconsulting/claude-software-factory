@@ -18,6 +18,11 @@ def _keys(snapshot: dict) -> list[str]:
     return out
 
 
+def _pending(snapshot: dict) -> set[str]:
+    return {i["key"] for p in snapshot.get("projects", []) for g in ("running", "yours", "done")
+            for i in p.get(g, []) if i.get("pending")}
+
+
 def _load(path: Path) -> set[str]:
     try:
         raw = json.loads(Path(path).read_text(encoding="utf-8"))
@@ -34,7 +39,8 @@ def mark(snapshot: dict, path: Path, save: bool = True) -> dict:
     current = _keys(snapshot)
     known = _load(path)
     out = dict(snapshot)
-    out["new"] = [k for k in current if k not in known]
+    pending = _pending(snapshot)
+    out["new"] = [k for k in current if k not in known and k not in pending]
     if save:
         path.parent.mkdir(parents=True, exist_ok=True)
         _atomic(path, json.dumps({"keys": sorted(set(current))}, ensure_ascii=False))
