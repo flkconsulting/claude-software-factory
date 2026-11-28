@@ -101,3 +101,26 @@ def test_render_groups_servers_and_notes():
     assert "b: Stand vor 10 min veraltet \u2013 ohne laufende Str\u00e4nge (sf-status zu alt)" in joined
     assert "c: nicht erreichbar: Timeout" in out
     assert "d: nicht erreichbar" in out
+
+
+def test_render_failed_server_with_cached_state_shows_age():
+    base = {"projects": [], "reminders": [], "problems": [], "notes": []}
+    snap = dict(base, servers=[
+        {"name": "c", "ok": False, "format": "watch", "age_seconds": 420, "stale": True, "error": "Timeout"},
+        {"name": "d", "ok": False, "format": "watch", "age_seconds": 420, "stale": True, "error": None}])
+    out = text.render(snap).splitlines()
+    assert "c: nicht erreichbar: Timeout – Stand vor 7 min veraltet" in out
+    assert "d: nicht erreichbar – Stand vor 7 min veraltet" in out
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="needs a shell script as fake ssh")
+def test_show_after_ssh_failure_keeps_cached_age(env, capsys, monkeypatch):
+    ssh = _fake_ssh(env)
+    _settings(env, ssh)
+    assert cli.main(["watch", "snapshot", "--no-mark"]) == 0
+    capsys.readouterr()
+    ssh.write_text("#!/usr/bin/env bash\necho 'Verbindung weg' >&2\nexit 255\n", encoding="utf-8")
+    monkeypatch.setenv("SF_WATCH_NOW", "2026-11-28T12:07:00+00:00")
+    assert cli.main(["watch", "show"]) == 0
+    out = capsys.readouterr().out
+    assert "vm: nicht erreichbar: Verbindung weg – Stand vor 7 min veraltet" in out

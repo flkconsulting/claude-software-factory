@@ -12,14 +12,20 @@ def _entry(item: dict) -> str:
     return f"- {item.get('title')}" + (f" ({detail})" if detail else "")
 
 
+def _age(s: dict) -> str:
+    age = s.get("age_seconds")
+    return f"Stand vor {max(age, 0) // 60} min" if isinstance(age, int) else "Stand unbekannt"
+
+
 def _server(s: dict) -> str:
     name = s.get("name")
     if not s.get("ok"):
         err = s.get("error")
         line = f"{name}: nicht erreichbar" + (f": {err}" if err else "")
+        if isinstance(s.get("age_seconds"), int):
+            line += f" \u2013 {_age(s)} veraltet"
     else:
-        age = s.get("age_seconds")
-        line = f"{name}: Stand vor {max(age, 0) // 60} min" if isinstance(age, int) else f"{name}: Stand unbekannt"
+        line = f"{name}: {_age(s)}"
         if s.get("stale"):
             line += " veraltet"
     if s.get("format") == "attention":
