@@ -1,0 +1,149 @@
+import json
+import os
+import subprocess
+import sys
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import pytest
+
+HOOKS = Path(__file__).resolve().parent.parent / "hooks"
+sys.path.insert(0, str(HOOKS))
+import chat_page  # noqa: E402
+from chat_state import Record  # noqa: E402
+
+TZ = timezone(timedelta(hours=1))
+NOW = datetime(2026, 11, 28, 10, 0, 0, tzinfo=TZ)
+
+
+def iso(minutes_ago):
+    return (NOW - timedelta(minutes=minutes_ago)).isoformat()
+
+
+def rec(state="idle", project="proj", since=0, last=0, open_tool=None, open_ago=None,
+        tool=None, entry="claude-vscode", cwd="/Users/x/proj", editor="cursor"):
+    return Record(session_id=project, cwd=cwd, project=project, state=state,
+                  since=iso(since), last_event=iso(last), tool=tool, open_tool=open_tool,
+                  open_since=iso(open_ago) if open_ago is not None else None,
+                  entry=entry, editor=editor, notified_at=None)
+
+
+@pytest.mark.parametrize("r,expected", [
+    (rec("permission"), (0, "permission", "wartet auf Freigabe")),
+    (rec("question"), (1, "question", "wartet auf dich (Frage)")),
+    (rec("idle"), (3, "idle", "wartet auf dich")),
+    (rec("working", last=1), (4, "working", "arbeitet")),
+    (rec("working", last=9), (4, "working", "arbeitet")),
+    (rec("working", last=10), (2, "still", "still seit 10 Min")),
+    (rec("working", last=12), (2, "still", "still seit 12 Min")),
+    (rec("working", last=12, open_tool="Bash", open_ago=12),
+     (4, "working", "arbeitet: Bash seit 12 Min")),
+    (rec("working", last=0, open_tool="Bash", open_ago=3), (4, "working", "arbeitet")),
+])
+def test_display_states(r, expected):
+    assert chat_page.display(r, NOW, 10) == expected
+
+
+def test_sort_order():
+    records = [rec("idle", "idle1", since=5), rec("permission", "perm", since=1),
+               rec("working", "work", last=1), rec("question", "quest", since=1),
+               rec("working", "still", last=20), rec("idle", "idle0", since=9)]
+    page = chat_page.render_html(records, NOW, 10)
+    order = [page.index(f">{n}<") for n in ("perm", "quest", "still", "idle0", "idle1", "work")]
+    assert order == sorted(order)
+
+
+def test_title_counts_waiting():
+    page = chat_page.render_html([rec("permission", "a"), rec("idle", "b"),
+                                  rec("working", "c")], NOW, 10)
+    assert "<title>(2) Claude-Chats</title>" in page
+    page = chat_page.render_html([rec("working", "c")], NOW, 10)
+    assert "<title>Claude-Chats</title>" in page
+
+
+def test_empty_page():
+    page = chat_page.render_html([], NOW, 10)
+    assert "Keine laufenden Chats." in page
+    assert "Stand 10:00:00" in page
+
+
+def test_escaping():
+    name = 'a<b>&"c\u00e4'
+    page = chat_page.render_html([rec("idle", name, cwd="/Users/x/" + name)], NOW, 10)
+    assert "a&lt;b&gt;&amp;&quot;c\u00e4" in page
+    assert "<b>" not in page
+    assert "%3C" in page and "%22" in page and "%C3%A4" in page
+    assert 'href="cursor://file/Users/x/a%3Cb%3E%26%22c%C3%A4"' in page
+
+
+def test_window_link():
+    assert chat_page.window_link("/Users/me/p q", "cursor", "claude-vscode") == \
+        "cursor://file/Users/me/p%20q"
+    assert chat_page.window_link("C:\\Users\\me\\p", "vscode", None) == \
+        "vscode://file/C:/Users/me/p"
+    assert chat_page.window_link("/Users/me/p", "cursor", "cli") is None
+
+
+def test_no_link_for_cli_chat():
+    page = chat_page.render_html([rec("idle", "p", entry="cli")], NOW, 10)
+    assert "<a " not in page
+
+
+def test_refresh_and_no_external_refs():
+    page = chat_page.render_html([rec("idle")], NOW, 10)
+    assert 'http-equiv="refresh" content="5"' in page
+    assert "http://" not in page and "https://" not in page and "src=" not in page
+
+
+def test_tool_column_only_for_permission():
+    page = chat_page.render_html([rec("permission", "a", tool="Bash"),
+                                  rec("idle", "b", tool="Edit")], NOW, 10)
+    assert "<td>Bash</td>" in page and "<td>Edit</td>" not in page
+
+
+def test_write_page_is_atomic(tmp_path):
+    path = chat_page.write_page(tmp_path / "chats", [rec()], NOW, 10)
+    assert path.name == "index.html" and path.exists()
+    assert [p.name for p in path.parent.iterdir()] == ["index.html"]
+
+
+def env_for(home, **extra):
+    env = {"HOME": str(home), "PATH": "/usr/bin:/bin", "SF_CHATS_NOW": "2026-11-28T10:00:00+01:00",
+           "SF_CHATS_NO_NOTIFY": "1", "SF_CHATS_NO_OPEN": "1"}
+    env.update(extra)
+    return env
+
+
+def test_html_command_writes_and_prints_path(tmp_path):
+    r = subprocess.run([sys.executable, str(HOOKS / "chat_state.py"), "--html"],
+                       capture_output=True, text=True, env=env_for(tmp_path), timeout=30)
+    page = tmp_path / ".claude" / "software-factory" / "chats" / "index.html"
+    assert r.returncode == 0 and r.stdout.strip() == str(page)
+    assert "Keine laufenden Chats." in page.read_text(encoding="utf-8")
+
+
+def test_html_command_write_error_exit_1(tmp_path):
+    (tmp_path / ".claude").write_text("not a directory", encoding="utf-8")
+    r = subprocess.run([sys.executable, str(HOOKS / "chat_state.py"), "--html"],
+                       capture_output=True, text=True, env=env_for(tmp_path), timeout=30)
+    assert r.returncode == 1 and r.stderr and r.stdout == ""
+
+
+def test_hook_rebuilds_page_on_state_change(tmp_path):
+    claude = tmp_path / ".claude"
+    claude.mkdir()
+    (claude / "software-factory.json").write_text(
+        json.dumps({"chats": {"enabled": True}}), encoding="utf-8")
+    page = claude / "software-factory" / "chats" / "index.html"
+    event = {"hook_event_name": "UserPromptSubmit", "session_id": "s1", "cwd": "/Users/x/MyProj"}
+
+    def run():
+        return subprocess.run([sys.executable, str(HOOKS / "chat_state.py")],
+                              input=json.dumps(event), capture_output=True, text=True,
+                              env=env_for(tmp_path), timeout=30)
+
+    assert run().returncode == 0
+    assert "MyProj" in page.read_text(encoding="utf-8")
+    page.write_text("sentinel", encoding="utf-8")
+    run()
+    assert page.read_text(encoding="utf-8") == "sentinel"

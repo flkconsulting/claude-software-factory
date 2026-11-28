@@ -9,14 +9,18 @@ name, times, entry point and editor are stored, never prompts, commands or
 messages. The hook never writes to stdout or stderr and always ends with exit 0;
 failures go to chats/errors.log (event name, tool name, error class only).
 
-SF_CHATS_NOW (ISO time with zone) overrides the clock and SF_CHATS_NO_NOTIFY=1
-suppresses notifications; both are read only for tests.
+`--html` builds and opens the overview page (also when disabled).
+
+SF_CHATS_NOW (ISO time with zone) overrides the clock, SF_CHATS_NO_NOTIFY=1
+suppresses notifications, SF_CHATS_NO_OPEN=1 the browser and SF_CHATS_PLATFORM
+the platform; all are read only for tests.
 """
 from __future__ import annotations
 
 import json
 import os
 import re
+import subprocess
 import sys
 import tempfile
 from dataclasses import dataclass, replace
@@ -230,7 +234,47 @@ def _log_error(directory: Path, event, tool, exc: BaseException) -> None:
 
 
 def _rebuild_page(directory: Path, now: datetime, cfg) -> None:
-    """Rewrites chats/index.html (filled in with the page, Task 3)."""
+    """Rewrites chats/index.html from the state files."""
+    from chat_page import write_page
+
+    write_page(directory, load_all(directory, now), now, cfg.chats.silent_minutes)
+
+
+def _open_page(path: Path) -> None:
+    """Opens the page in the default browser; failures are ignored (path is printed)."""
+    if os.environ.get("SF_CHATS_NO_OPEN"):
+        return
+    platform = os.environ.get("SF_CHATS_PLATFORM") or sys.platform
+    try:
+        if platform == "darwin":
+            subprocess.run(["open", str(path)], check=False, timeout=10)
+        elif platform == "linux":
+            subprocess.run(["xdg-open", str(path)], check=False, timeout=10,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        elif platform == "win32":
+            os.startfile(str(path))  # type: ignore[attr-defined]
+    except (OSError, AttributeError, subprocess.SubprocessError):
+        pass
+
+
+def _html() -> int:
+    """User command: builds the overview page, opens it, prints its path."""
+    try:
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from sf_config import load_config
+
+        cfg = load_config()
+        now = _now()
+        directory = chats_dir(Path.home())
+        _rebuild_page(directory, now, cfg)
+    except Exception as exc:
+        print(f"chat_state: cannot write the page: {type(exc).__name__}: {exc}",
+              file=sys.stderr)
+        return 1
+    page = directory / "index.html"
+    _open_page(page)
+    print(page)
+    return 0
 
 
 def _send_notification(rec: Record) -> None:
@@ -247,6 +291,8 @@ def _now() -> datetime:
 
 
 def main(argv: list[str]) -> int:
+    if argv == ["--html"]:
+        return _html()
     directory, event_name, tool = None, None, None
     try:
         sys.path.insert(0, str(Path(__file__).resolve().parent))
