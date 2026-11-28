@@ -88,6 +88,7 @@ Per-user settings live in `~/.claude/software-factory.json`; hook state in `~/.c
 - `mode`: `block` (default) enforces the rules; `warn` only shows hints.
 - `context_thresholds`: two increasing token counts. The first asks for a handover at the next natural break, the second asks for one immediately.
 - `reminders_file`: path of the reminders file (default `~/.claude/reminders.md`). Give an absolute path or one starting with `~/`; relative paths resolve against the working folder of the process. A missing file means no output. Format: see [Reminders](#reminders).
+- `chats` (optional): the [chat overview](#chat-overview), a section `{"enabled": false, "notify": true, "silent_minutes": 10, "editor": "auto"}`. `enabled` (default `false`) switches it on; `notify` switches the notifications; `silent_minutes` is the quiet time after which a working chat is shown as "still"; `editor` is `auto`, `cursor` or `vscode` and picks the window link.
 - `server` (optional, variant B): a section with `enabled` (default `false`) and further settings; see the [settings table in the server setup](docs/05-server-setup.md#server-settings). Without it nothing of Stage 2 is active.
 
 An unreadable or invalid file falls back to the defaults; a hook never fails with an error.
@@ -151,6 +152,27 @@ The last form is an all-day entry without a time. The line rule is the one of `h
 ```
 
 The mod API is early access in Claude Code and may change between releases; `software-factory` itself does not depend on it. Way back: `/plugin uninstall termine@claude-software-factory`. The status text is German by design. Details: [plugins/termine/README.md](plugins/termine/README.md).
+
+## Chat overview
+
+One page shows all running Claude chats of this machine and which of them wait for you, so you do not have to look through every editor window.
+
+Off by default. Switch it on in `~/.claude/software-factory.json`:
+
+```json
+{
+  "chats": {"enabled": true}
+}
+```
+
+It takes effect in new sessions (hooks are read at session start). `/software-factory:chats` (or `python3 hooks/chat_state.py --html`) writes the page `~/.claude/software-factory/chats/index.html`, opens it in the default browser (macOS `open`, Linux `xdg-open`, Windows `os.startfile`; a failure is ignored) and prints its path. The page is self-contained, reloads itself every 5 seconds and cannot change anything. The page text is German by design.
+
+- States, most urgent first: `wartet auf Freigabe` (a permission prompt is open; the tool is named in the last column), `wartet auf dich (Frage)` (the chat asked you a question), `still seit <N> Min`, `wartet auf dich` (the answer is finished or the chat just started), `arbeitet`. The tab title shows the number of waiting chats, for example `(2) Claude-Chats`; an empty list reads `Keine laufenden Chats.`
+- The "still" rule: a working chat with no open tool call and no event for `silent_minutes` (default 10) is shown as `still seit <N> Min`. With a tool call still open (for example a long build) it stays `arbeitet`, and from `silent_minutes` on it reads `arbeitet: <tool> seit <N> Min`. A failed tool call closes the tool like a finished one.
+- Window link: the project name links to the folder in the editor window (`cursor://file/<path>` or `vscode://file/<path>`), which brings that window forward. `editor: auto` takes Cursor when Cursor's environment variables are set and VS Code otherwise; `cursor` or `vscode` fixes it. Chats started in a terminal (`CLAUDE_CODE_ENTRYPOINT=cli`) get no link.
+- Notifications: when a chat starts waiting for a permission, one desktop notification `Claude-Chats` / `<project>: wartet auf Freigabe (<tool>)` appears, at most one per chat every 30 seconds; `notify: false` turns them off. macOS: `osascript` (like the reminders, macOS lists them under "Script Editor"; allow notifications for it in System Settings, Notifications). Linux: `notify-send`; without it, no notification. Windows: a toast through PowerShell without extra modules (not tested by hand).
+- What is stored, per chat in `~/.claude/software-factory/chats/<session>.json`: the last event, tool name, working folder, project name (folder name), times, `CLAUDE_CODE_ENTRYPOINT` and the editor. Never prompts, commands, tool input or messages. The hook prints nothing, always ends with exit 0 and records failures only as event name, tool name and error class in `chats/errors.log` (last 200 lines). The hook decides nothing about permissions. Files of chats without an event for 24 hours are deleted. Way back: `"enabled": false`; optionally delete `~/.claude/software-factory/chats/`.
+- Limits: the `Notification` event does not arrive from the editor extension and is not used; waiting is derived from `PermissionRequest`, `AskUserQuestion` and `Stop`. Whether `SessionEnd` fires when an editor window is closed is not verified; if not, the row disappears after the 24-hour cleanup. On Windows, `python3` must be on the `PATH`; this applies to all hooks of the plugin.
 
 ## Documentation
 
