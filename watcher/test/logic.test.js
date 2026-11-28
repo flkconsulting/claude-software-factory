@@ -178,3 +178,21 @@ test("serverLines stale while error", () => {
   const noGen = logic.serverLines({ servers: [{ name: "s", ok: true }] }, "boom");
   assert.deepStrictEqual(noGen, [{ text: "s: Stand unbekannt", stale: true }]);
 });
+
+test("busyReason refuses a second act", () => {
+  const set = new Set();
+  assert.strictEqual(logic.busyReason(set, "k1"), null);
+  set.add("k1");
+  assert.match(logic.busyReason(set, "k1"), /l\u00e4uft bereits/);
+  assert.match(logic.busyReason(set, "k2"), /andere Aktion/);
+  set.delete("k1");
+  assert.strictEqual(logic.busyReason(set, "k2"), null);
+});
+
+test("isTrustedFrame accepts only the main frame with the expected url", () => {
+  const main = { url: "file:///app/window/index.html" };
+  assert.strictEqual(logic.isTrustedFrame(main, main, "file:///app/window/index.html"), true);
+  assert.strictEqual(logic.isTrustedFrame({ url: main.url }, main, main.url), false);
+  assert.strictEqual(logic.isTrustedFrame(main, main, "file:///other.html"), false);
+  assert.strictEqual(logic.isTrustedFrame(null, main, main.url), false);
+});

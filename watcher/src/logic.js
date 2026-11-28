@@ -120,6 +120,19 @@ function confirmText(item, req) {
   }
 }
 
+// Busy guard for acts: one act at a time (the core writes pending.json), never twice on one key.
+// inFlight is a Set of keys. Returns null when free, else the refusal text.
+function busyReason(inFlight, key) {
+  if (inFlight.has(key)) return "Aktion l\u00e4uft bereits, bitte warten";
+  if (inFlight.size > 0) return "Eine andere Aktion l\u00e4uft noch, bitte warten";
+  return null;
+}
+
+// IPC sender check: only the main frame of our own window, showing our own index.html.
+function isTrustedFrame(frame, mainFrame, expectedUrl) {
+  return !!frame && frame === mainFrame && frame.url === expectedUrl;
+}
+
 function hhmm(iso) {
   const d = new Date(iso);
   if (typeof iso !== "string" || Number.isNaN(d.getTime())) return null;
@@ -146,4 +159,4 @@ function desktopEntry(exec) {
 }
 
 module.exports = { nextDelayMs, desktopEntry, trayCount, trayTooltip, notification, serverLine,
-  coreTimeoutMs, actTimeoutMs, findItem, checkActRequest, confirmText, serverLines };
+  coreTimeoutMs, actTimeoutMs, findItem, checkActRequest, confirmText, serverLines, busyReason, isTrustedFrame };

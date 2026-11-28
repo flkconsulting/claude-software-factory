@@ -2,7 +2,8 @@
 const path = require("node:path");
 const fs = require("node:fs");
 const os = require("node:os");
-const { app, BrowserWindow, Tray, Menu, Notification, ipcMain, nativeImage } = require("electron");
+const { pathToFileURL } = require("node:url");
+const { app, BrowserWindow, Tray, Menu, Notification, ipcMain, nativeImage, dialog, clipboard } = require("electron");
 const logic = require("./logic");
 const core = require("./core");
 
@@ -16,6 +17,10 @@ let running = false;
 let timer = null;
 let lastSnapshot = null;
 let lastError = null;
+let refreshAgain = false;
+const inFlight = new Set();
+const shownNotes = new Set(); // keeps shown notifications alive until clicked or closed
+const WINDOW_HTML = path.join(__dirname, "window", "index.html");
 
 function settingsFile() {
   return path.join(app.getPath("userData"), "settings.json");
@@ -24,8 +29,9 @@ function settingsFile() {
 function readSettings() {
   try {
     return JSON.parse(fs.readFileSync(settingsFile(), "utf8"));
-  } catch (_e) {
-    return {};
+  } catch (e) {
+    // Missing file: first start. Unreadable or unparsable file: null, autostart stays untouched.
+    return e && e.code === "ENOENT" ? {} : null;
   }
 }
 
@@ -80,7 +86,7 @@ function createWindow() {
     }
   });
   win.webContents.on("did-finish-load", pushState);
-  win.loadFile(path.join(__dirname, "window", "index.html"));
+  win.loadFile(WINDOW_HTML);
 }
 
 function pushState() {
@@ -130,8 +136,62 @@ function notify(snapshot) {
   const n = logic.notification(snapshot);
   if (!n || !Notification.isSupported()) return;
   const note = new Notification(n);
-  note.on("click", showWindow);
+  shownNotes.add(note);
+  note.on("click", () => { shownNotes.delete(note); showWindow(); });
+  note.on("close", () => shownNotes.delete(note));
   note.show();
+}
+
+function trusted(event) {
+  return logic.isTrustedFrame(event.senderFrame, win && !win.isDestroyed() ? win.webContents.mainFrame : null,
+    pathToFileURL(WINDOW_HTML).href);
+}
+
+async function handleAct(event, req) {
+  if (!trusted(event)) return { ok: false, message: "Nicht erlaubt" };
+  const key = req && req.key;
+  const chk = logic.checkActRequest(lastSnapshot, req);
+  if (!chk.ok) return { ok: false, message: chk.error };
+  const busy = logic.busyReason(inFlight, key);
+  if (busy) return { ok: false, message: busy };
+  inFlight.add(key);
+  try {
+    const t = logic.confirmText(chk.item, req);
+    const box = await dialog.showMessageBox(win, {
+      type: "question",
+      buttons: ["Abbrechen", "Senden"],
+      defaultId: 0,
+      cancelId: 0,
+      message: t.message,
+      detail: t.detail,
+    });
+    if (box.response !== 1) return { ok: false, message: "abgebrochen" };
+    const r = await core.runAct({
+      python: core.pythonPath(process.env),
+      root: core.coreRoot({ packaged: app.isPackaged, resourcesPath: process.resourcesPath, appDir: app.getAppPath() }),
+      key,
+      action: req.action,
+      value: req.value,
+      timeoutMs: logic.actTimeoutMs(lastSnapshot),
+    });
+    if (r.ok) {
+      if (running) refreshAgain = true;
+      else refresh();
+    }
+    return r;
+  } catch (e) {
+    return { ok: false, message: String(e && e.message ? e.message : e) };
+  } finally {
+    inFlight.delete(key);
+  }
+}
+
+function handleCopy(event, req) {
+  if (!trusted(event)) return;
+  if (!req || typeof req.key !== "string" || !Number.isInteger(req.index)) return;
+  const item = logic.findItem(lastSnapshot, req.key);
+  const cmd = item && Array.isArray(item.commands) ? item.commands[req.index] : null;
+  if (typeof cmd === "string" && cmd) clipboard.writeText(cmd);
 }
 
 async function refresh() {
@@ -167,7 +227,9 @@ async function refresh() {
   } finally {
     running = false;
     if (timer) clearTimeout(timer);
-    timer = setTimeout(refresh, logic.nextDelayMs(lastSnapshot));
+    const again = refreshAgain;
+    refreshAgain = false;
+    timer = setTimeout(refresh, again ? 0 : logic.nextDelayMs(lastSnapshot));
   }
 }
 
@@ -186,7 +248,7 @@ if (!app.requestSingleInstanceLock()) {
     tray.on("click", showWindow);
 
     const s = readSettings();
-    if (!s["autostart-set"]) {
+    if (s && app.isPackaged && !s["autostart-set"]) {
       try {
         setAutostart(true);
         writeSettings({ ...s, "autostart-set": true });
@@ -196,7 +258,9 @@ if (!app.requestSingleInstanceLock()) {
       tray.setContextMenu(buildMenu());
     }
 
-    ipcMain.on("refresh", () => refresh());
+    ipcMain.on("refresh", (event) => { if (trusted(event)) refresh(); });
+    ipcMain.handle("act", handleAct);
+    ipcMain.on("copy", handleCopy);
     createWindow();
     refresh();
   });

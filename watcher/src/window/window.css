@@ -12,3 +12,10 @@ li { padding: 3px 0; overflow-wrap: anywhere; }
 .row { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
 button { font: inherit; }
 summary { cursor: pointer; opacity: 0.7; }
+.actions { margin: 4px 0; }
+.actions textarea { display: block; width: 100%; box-sizing: border-box; margin: 4px 0; font: inherit; }
+.choice { display: block; }
+.cmd { display: flex; gap: 6px; align-items: center; margin: 2px 0; }
+code { font-family: ui-monospace, Menlo, monospace; overflow-wrap: anywhere; }
+.result { color: #15803d; }
+.result.bad { color: #b91c1c; }

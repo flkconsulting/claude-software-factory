@@ -10,6 +10,7 @@ All notable changes to this project are documented in this file.
 - `sf-status watch data|snapshot|show`: `data` prints the new read-only `watch.json` (format 1, written on each cron run); `snapshot` and `show` fetch all configured servers (JSON or text) and work without Electron.
 - `sf-status watch act --key KEY --action answer|approve|suspend|done|dismiss [--value TEXT | --value-stdin]`: sends one watcher action to its server over ssh (one attempt, every value shell-quoted, answer text via stdin) and prints `{ok, message}`; accepted actions are remembered in `pending.json` until the server's next run shows them as done.
 - New optional settings section `watcher` (`interval_seconds`, `ssh`, `ssh_timeout_seconds`, `servers`, `projects`); docs in the README, section "Software-Factory-Watcher", and in `docs/05-server-setup.md`.
+- Watcher window (stage 2): buttons Antworten, Freigeben, Zug aussetzen, Erledigt and Wegklicken per item, each behind a confirmation dialog in the main process; commands are shown with a copy button (the main process copies from its own snapshot); input survives a poll; IPC accepts only the app's own window; autostart on first start only in the packaged app and not when the settings file is unreadable; shown notifications are kept until clicked or closed.
 
 ### Fixed
 - Train answer `Train suspended` now skips the train as documented (skip word `suspended`).

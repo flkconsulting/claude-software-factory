@@ -8,4 +8,10 @@ contextBridge.exposeInMainWorld("watcher", {
   refresh() {
     ipcRenderer.send("refresh");
   },
+  act(key, action, value) {
+    return ipcRenderer.invoke("act", { key, action, value });
+  },
+  copy(key, index) {
+    ipcRenderer.send("copy", { key, index });
+  },
 });
