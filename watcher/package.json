@@ -1,0 +1,19 @@
+{
+  "name": "software-factory-watcher",
+  "productName": "Software-Factory-Watcher",
+  "version": "0.1.0",
+  "description": "Software-Factory-Watcher: tray app for sf-status watch",
+  "main": "src/main.js",
+  "private": true,
+  "license": "MIT",
+  "scripts": {
+    "test": "node --test test/",
+    "start": "electron .",
+    "dist": "electron-builder --publish never",
+    "pack": "electron-builder --dir --publish never"
+  },
+  "devDependencies": {
+    "electron": "45.5.0",
+    "electron-builder": "26.18.0"
+  }
+}

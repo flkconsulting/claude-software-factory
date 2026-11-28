@@ -6,3 +6,5 @@ __pycache__/
 .DS_Store
 plugins/*/.claude-plugin/types/
 plugins/*/tsconfig.json
+watcher/node_modules/
+watcher/dist/

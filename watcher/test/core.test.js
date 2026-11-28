@@ -1,0 +1,87 @@
+const test = require("node:test");
+const assert = require("node:assert");
+const path = require("node:path");
+const { EventEmitter } = require("node:events");
+const { PassThrough } = require("node:stream");
+const core = require("../src/core");
+
+function fakeSpawn(script) {
+  const calls = [];
+  const spawn = (cmd, args, opts) => {
+    const p = new EventEmitter();
+    p.stdout = new PassThrough();
+    p.stderr = new PassThrough();
+    p.killed = false;
+    p.kill = () => { p.killed = true; p.emit("close", null); };
+    calls.push({ cmd, args, opts, p });
+    setImmediate(() => script(p));
+    return p;
+  };
+  spawn.calls = calls;
+  return spawn;
+}
+
+test("ok JSON", async () => {
+  const spawn = fakeSpawn((p) => { p.stdout.write('{"counts":{"yours":1,"reminders":0}}'); p.stdout.end(); p.emit("close", 0); });
+  const r = await core.runSnapshot({ python: "py", root: "/r", spawn });
+  assert.deepStrictEqual(r, { ok: true, snapshot: { counts: { yours: 1, reminders: 0 } } });
+  assert.strictEqual(spawn.calls[0].cmd, "py");
+  assert.deepStrictEqual(spawn.calls[0].args, ["-m", "sf_status", "watch", "snapshot"]);
+  assert.strictEqual(spawn.calls[0].opts.cwd, "/r");
+});
+
+test("PYTHONPATH set to root/scripts, env preserved", async () => {
+  const spawn = fakeSpawn((p) => { p.stdout.write("{}"); p.emit("close", 0); });
+  await core.runSnapshot({ python: "py", root: "/r", spawn });
+  assert.strictEqual(spawn.calls[0].opts.env.PYTHONPATH, path.join("/r", "scripts"));
+  assert.strictEqual(spawn.calls[0].opts.env.PATH, process.env.PATH);
+});
+
+test("non-zero exit gives last stderr line", async () => {
+  const spawn = fakeSpawn((p) => { p.stderr.write("first\nlast line\n"); p.emit("close", 2); });
+  const r = await core.runSnapshot({ python: "py", root: "/r", spawn });
+  assert.deepStrictEqual(r, { ok: false, error: "last line" });
+});
+
+test("non-zero exit without stderr still errors", async () => {
+  const spawn = fakeSpawn((p) => { p.emit("close", 3); });
+  const r = await core.runSnapshot({ python: "py", root: "/r", spawn });
+  assert.strictEqual(r.ok, false);
+  assert.ok(r.error.length > 0);
+});
+
+test("ENOENT spawn error", async () => {
+  const spawn = fakeSpawn((p) => { const e = new Error("spawn nope ENOENT"); e.code = "ENOENT"; p.emit("error", e); });
+  const r = await core.runSnapshot({ python: "nope", root: "/r", spawn });
+  assert.deepStrictEqual(r, { ok: false, error: "python nicht gefunden: nope" });
+});
+
+test("synchronous throw from spawn", async () => {
+  const spawn = () => { throw new Error("x"); };
+  const r = await core.runSnapshot({ python: "nope", root: "/r", spawn });
+  assert.deepStrictEqual(r, { ok: false, error: "python nicht gefunden: nope" });
+});
+
+test("timeout kills", async () => {
+  const spawn = fakeSpawn(() => {});
+  const r = await core.runSnapshot({ python: "py", root: "/r", timeoutMs: 20, spawn });
+  assert.strictEqual(spawn.calls[0].p.killed, true);
+  assert.strictEqual(r.ok, false);
+  assert.match(r.error, /Zeit\u00fcberschreitung/);
+});
+
+test("bad JSON", async () => {
+  const spawn = fakeSpawn((p) => { p.stdout.write("not json"); p.emit("close", 0); });
+  const r = await core.runSnapshot({ python: "py", root: "/r", spawn });
+  assert.deepStrictEqual(r, { ok: false, error: "Kern lieferte kein JSON" });
+});
+
+test("coreRoot", () => {
+  assert.strictEqual(core.coreRoot({ packaged: true, resourcesPath: "/res", appDir: "/a/watcher" }), path.join("/res", "core"));
+  assert.strictEqual(core.coreRoot({ packaged: false, resourcesPath: "/res", appDir: "/a/watcher" }), path.resolve("/a/watcher", ".."));
+});
+
+test("pythonPath", () => {
+  assert.strictEqual(core.pythonPath({}), "python3");
+  assert.strictEqual(core.pythonPath({ SF_WATCHER_PYTHON: "/x/py" }), "/x/py");
+});
