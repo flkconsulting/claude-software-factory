@@ -55,4 +55,14 @@ function serverLine(s) {
   return line;
 }
 
-module.exports = { trayCount, trayTooltip, notification, serverLine };
+function nextDelayMs(snapshot) {
+  const s = snapshot && snapshot.interval_seconds;
+  return (Number.isFinite(s) && s > 0 ? s : 120) * 1000;
+}
+
+function desktopEntry(exec) {
+  const q = String(exec).replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+  return `[Desktop Entry]\nType=Application\nName=${APP}\nExec="${q}"\nX-GNOME-Autostart-enabled=true\n`;
+}
+
+module.exports = { nextDelayMs, desktopEntry, trayCount, trayTooltip, notification, serverLine };

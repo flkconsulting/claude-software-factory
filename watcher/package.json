@@ -15,5 +15,50 @@
   "devDependencies": {
     "electron": "45.5.0",
     "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "de.flk.software-factory-watcher",
+    "productName": "Software-Factory-Watcher",
+    "files": [
+      "src/**",
+      "assets/**"
+    ],
+    "extraResources": [
+      {
+        "from": "../scripts/sf_status",
+        "to": "core/scripts/sf_status",
+        "filter": [
+          "**/*.py",
+          "prices.json"
+        ]
+      },
+      {
+        "from": "../hooks",
+        "to": "core/hooks",
+        "filter": [
+          "*.py"
+        ]
+      }
+    ],
+    "mac": {
+      "target": [
+        "dir",
+        "zip"
+      ],
+      "identity": null,
+      "icon": "assets/icon.png"
+    },
+    "win": {
+      "target": [
+        "nsis"
+      ],
+      "icon": "assets/icon.png"
+    },
+    "linux": {
+      "target": [
+        "AppImage"
+      ],
+      "icon": "assets/icon.png"
+    }
   }
 }

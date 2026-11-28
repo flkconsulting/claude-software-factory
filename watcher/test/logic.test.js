@@ -68,3 +68,20 @@ test("serverLine attention suffix", () => {
   assert.strictEqual(logic.serverLine({ name: "s", ok: true, age_seconds: 60, format: "attention" }), "s: Stand vor 1 min" + suffix);
   assert.strictEqual(logic.serverLine({ name: "s", ok: false, format: "attention" }), "s: nicht erreichbar" + suffix);
 });
+
+test("nextDelayMs uses interval_seconds, default 120 s", () => {
+  assert.strictEqual(logic.nextDelayMs({ interval_seconds: 30 }), 30000);
+  assert.strictEqual(logic.nextDelayMs(null), 120000);
+  assert.strictEqual(logic.nextDelayMs({}), 120000);
+  assert.strictEqual(logic.nextDelayMs({ interval_seconds: 0 }), 120000);
+  assert.strictEqual(logic.nextDelayMs({ interval_seconds: "x" }), 120000);
+});
+
+test("desktopEntry quotes the executable path", () => {
+  const t = logic.desktopEntry("/opt/My App/watcher");
+  assert.match(t, /^\[Desktop Entry\]\n/);
+  assert.match(t, /\nType=Application\n/);
+  assert.match(t, /\nName=Software-Factory-Watcher\n/);
+  assert.match(t, /\nExec="\/opt\/My App\/watcher"\n/);
+  assert.ok(t.endsWith("\n"));
+});
