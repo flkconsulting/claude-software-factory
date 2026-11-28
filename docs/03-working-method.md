@@ -43,6 +43,7 @@
 - Finished sessions are closed once the branch is pushed, no test environment is still running and the session is idle; the history stays and can be reopened.
 - Work is measured, so its cost can be understood per session and per day.
 - A regular retrospective gives at most three evidenced suggestions. "Runs smoothly, no suggestions" is the normal case (`skills/workflow-retrospective/`).
+- Fewer permission prompts (stage A): recurring harmless approvals are moved into the project's `.claude/settings.json` with Claude Code's `/fewer-permission-prompts`, run per project; the suggestions are read before they are accepted. Never on the allow list: push, force-push, deleting branches or files outside the working tree, anything that touches production.
 
 ## The status board (Stage 2)
 

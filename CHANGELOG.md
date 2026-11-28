@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented in this file.
 
+## [Unreleased]
+
+### Added
+- Chat overview (off by default, setting `chats`: `enabled`, `notify`, `silent_minutes`, `editor`): hook `hooks/chat_state.py` keeps one small state file per running chat (event, tool name, folder, times; never prompts or commands); the page `~/.claude/software-factory/chats/index.html` shows working, waiting for permission, waiting for a question, waiting for you and still chats with a window link for Cursor or VS Code; `/software-factory:chats` opens it; desktop notification for permission requests on macOS, Linux and Windows. Setup option (c) in `/setup-workflow`; docs in the README, section "Chat overview".
+- Stage A of fewer permission prompts: `docs/03-working-method.md` recommends Claude Code's `/fewer-permission-prompts` per project, with a short list of what never goes on the allow list.
+
 ## [0.7.0]
 
 ### Added
