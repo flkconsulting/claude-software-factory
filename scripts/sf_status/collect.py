@@ -36,6 +36,7 @@ class StrandView:
     branch: str | None = None
     text: str = ""
     stalled: bool = False
+    waiting_for: str = ""
 
 
 @dataclass
@@ -80,7 +81,8 @@ def _strand_view(project: str, strand: str, reports: list[dict]) -> StrandView:
         if e.get("state") != state:
             state, since = e.get("state", ""), e.get("time", "")
         branch = e.get("branch") or branch
-    return StrandView(project, strand, state, since, branch, str(reports[-1].get("text", "")))
+    return StrandView(project, strand, state, since, branch, str(reports[-1].get("text", "")),
+                      waiting_for=str(reports[-1].get("waiting_for") or ""))
 
 
 def _read_reports(state_dir: Path, project: str) -> list[tuple[str, str]]:

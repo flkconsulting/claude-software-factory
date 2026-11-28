@@ -307,6 +307,43 @@ def _run_attention(args) -> int:
     return 0
 
 
+def _filter_project(data, project: str):
+    """Keep only the items of one project in every list of data (recursing into dicts)."""
+    if isinstance(data, dict):
+        return {k: _filter_project(v, project) if isinstance(v, (list, dict)) else v for k, v in data.items()}
+    return [i for i in data if isinstance(i, dict) and i.get("project") == project]
+
+
+def _add_watch(sub) -> None:
+    p = sub.add_parser("watch", help="read-only output for the Software-Factory-Watcher")
+    wsub = p.add_subparsers(dest="watch_command", required=True)
+    d = wsub.add_parser("data", help="print watch.json (from the last run)")
+    d.add_argument("--project", help="only this project")
+
+
+def _run_watch_data(args) -> int:
+    cfg = _config()
+    if cfg is None:
+        return 1
+    path = Path(cfg.state_dir) / "watch.json"
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        print(f"sf-status: cannot read {path}: {e}", file=sys.stderr)
+        return 1
+    if args.project is not None and isinstance(data, dict):
+        data = {k: _filter_project(v, args.project) if isinstance(v, (list, dict)) else v for k, v in data.items()}
+    print(json.dumps(data, ensure_ascii=False, indent=1))
+    return 0
+
+
+WATCH_COMMANDS: dict[str, Callable[[argparse.Namespace], int]] = {"data": _run_watch_data}
+
+
+def _run_watch(args) -> int:
+    return WATCH_COMMANDS[args.watch_command](args)
+
+
 def _add_backport(sub) -> None:
     p = sub.add_parser("backport", help="list commits of release/<version> missing on its line (read only)")
     p.add_argument("--project", required=True)
@@ -794,6 +831,7 @@ COMMANDS: dict[str, tuple[Callable, Callable[[argparse.Namespace], int]]] = {
     "notice": (_add_notice, _run_notice),
     "dismiss": (_add_dismiss, _run_dismiss),
     "attention": (_add_attention, _run_attention),
+    "watch": (_add_watch, _run_watch),
     "backport": (_add_backport, _run_backport),
     "tickets": (_add_tickets, _run_tickets),
     "project": (_add_project, _run_project),

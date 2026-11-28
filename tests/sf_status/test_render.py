@@ -379,3 +379,39 @@ def test_headline_escapes_free_text():
     assert "<script>" not in render.render_markdown(s, NOW)
     assert "<script>" not in render.render_html(s, NOW)
     assert "\x1b" not in render.render_markdown(s, NOW) and "\x1b" not in render.render_html(s, NOW)
+
+
+def _watch_state():
+    s = make_state()
+    s.strands["alpha/s2"] = StrandView("alpha", "s2", "done", "2026-11-22T09:00:00Z", None, "finished", False)
+    s.strands["alpha/s3"] = StrandView("alpha", "s3", "waiting", "2026-11-22T11:00:00Z", "b", "needs you", True,
+                                       "human")
+    s.local = [{"project": "alpha", "id": "l-1", "strand": "s1", "step": "build", "branch": "feature/x",
+                "commit": "abc123", "since": "2026-11-22T11:30:00Z", "last_result": "old"}]
+    return s
+
+
+def test_watch_data_lists_all_strands_and_local():
+    got = render.watch_data(_watch_state(), NOW)
+    assert got["format"] == 1 and got["generated"] == "2026-11-22T12:00:00Z"
+    by = {s["strand"]: s for s in got["strands"]}
+    assert set(by) == {"s1", "s2", "s3"}
+    assert [s["strand"] for s in got["strands"]] == ["s1", "s2", "s3"]
+    assert by["s3"]["waiting_for"] == "human" and by["s3"]["stalled"] is True
+    assert by["s2"]["branch"] == "" and by["s1"]["branch"] == "feature/x"
+    assert set(by["s1"]) == {"project", "strand", "state", "since", "branch", "waiting_for", "text", "stalled"}
+    assert list(got["local"][0]) == ["project", "id", "strand", "step", "branch", "commit", "since"]
+    assert got["attention"] == render.attention(_watch_state())
+
+
+def test_watch_data_cuts_text():
+    s = make_state()
+    s.strands["alpha/s1"].text = "<b>x</b>\n" + "y" * 5000
+    text = render.watch_data(s, NOW)["strands"][0]["text"]
+    assert len(text) <= 200 and "\n" not in text
+
+
+def test_write_writes_watch_json(tmp_path):
+    render.write(tmp_path, make_state(), NOW)
+    got = json.loads((tmp_path / "watch.json").read_text())
+    assert got == render.watch_data(make_state(), NOW)

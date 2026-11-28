@@ -355,6 +355,26 @@ def attention(state: State) -> dict:
     return out
 
 
+WATCH_FORMAT = 1
+WATCH_TEXT_MAX = 200
+
+
+def watch_data(state: State, now: datetime) -> dict:
+    """Read-only output for the Software-Factory-Watcher: all strands, open local steps, attention."""
+    return {
+        "format": WATCH_FORMAT,
+        "generated": _stamp(now),
+        "strands": [{"project": v.project, "strand": v.strand, "state": v.state, "since": v.since,
+                     "branch": v.branch or "", "waiting_for": _line(v.waiting_for, WATCH_TEXT_MAX),
+                     "text": _line(v.text, WATCH_TEXT_MAX), "stalled": bool(v.stalled)}
+                    for _, v in sorted(state.strands.items())],
+        "local": [{"project": e.get("project"), "id": e.get("id"), "strand": e.get("strand"),
+                   "step": e.get("step"), "branch": e.get("branch"), "commit": e.get("commit"),
+                   "since": e.get("since")} for e in _dicts(state.local)],
+        "attention": attention(state),
+    }
+
+
 def _atomic(path: Path, text: str) -> None:
     tmp = path.with_name(path.name + ".tmp")
     tmp.write_text(text, encoding="utf-8")
@@ -376,3 +396,4 @@ def write(state_dir, state: State, now: datetime) -> None:
     _atomic(state_dir / "STATUS.md", render_markdown(full, now))
     _atomic(state_dir / "status.html", render_html(full, now))
     _atomic(state_dir / "attention.json", json.dumps(attention(state), ensure_ascii=False, indent=1) + "\n")
+    _atomic(state_dir / "watch.json", json.dumps(watch_data(state, now), ensure_ascii=False, indent=1) + "\n")
