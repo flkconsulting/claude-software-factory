@@ -173,6 +173,12 @@ function hasRemarks(d) {
 function controls(i, off) {
   const box = el("div", null, "actions");
   const acts = i.actions || [];
+  if (acts.includes("answer") && i.recommendation) {
+    const e = el("div", null, "empf");
+    e.appendChild(el("b", "Empfehlung: "));
+    e.appendChild(document.createTextNode(i.recommendation));
+    box.appendChild(e);
+  }
   if (i.background) {
     const det = el("details");
     det.appendChild(el("summary", "Hintergrund"));
@@ -181,12 +187,6 @@ function controls(i, off) {
   }
   if (acts.includes("answer")) {
     const d = draft(i.key);
-    if (i.recommendation) {
-      const e = el("div", null, "empf");
-      e.appendChild(el("b", "Empfehlung: "));
-      e.appendChild(document.createTextNode(i.recommendation));
-      box.appendChild(e);
-    }
     const ta = field(box, "Deine Antwort", i.key, "text", d.text, off, 2000, 3);
     ta.addEventListener("input", () => { d.text = ta.value; });
     const r = row();
