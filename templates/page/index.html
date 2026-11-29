@@ -1,0 +1,575 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Software Factory</title>
+<style>
+:root {
+  /* Layout: Kopf mit Zustand des Servers und Z&auml;hlern, darunter Fragen, Aufgaben, Freigaben, dann je Welle ein Raster aus Kacheln, rechts bzw. unten die Ereignisse. */
+  --grund: #f4f6f9;
+  --flaeche: #ffffff;
+  --text: #17212e;
+  --leise: #5b6676;
+  --linie: #d9dfe7;
+  --akzent: #0b5cab;
+  --akzent-hell: #e3edf8;
+  --warm: #a86a00;
+  --warm-hell: #fff3dc;
+  --ok: #2e7d4f;
+  --ok-hell: #e3f3ea;
+  --grau: #8a94a3;
+  --grau-hell: #eef1f5;
+  --schrift: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --grund: #10161e; --flaeche: #18212c; --text: #e6ebf1; --leise: #9aa6b5; --linie: #2b3644;
+    --akzent: #6aa7e8; --akzent-hell: #1b2c40; --warm: #e2a640; --warm-hell: #33270f;
+    --ok: #6cc18e; --ok-hell: #16301f; --grau: #7b8696; --grau-hell: #222c38; color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --grund: #10161e; --flaeche: #18212c; --text: #e6ebf1; --leise: #9aa6b5; --linie: #2b3644;
+  --akzent: #6aa7e8; --akzent-hell: #1b2c40; --warm: #e2a640; --warm-hell: #33270f;
+  --ok: #6cc18e; --ok-hell: #16301f; --grau: #7b8696; --grau-hell: #222c38; color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body { background: var(--grund); color: var(--text); font-family: var(--schrift); font-size: 15px; line-height: 1.45; }
+.seite { max-width: 1280px; margin: 0 auto; padding: 20px 16px 40px; display: grid; gap: 18px; }
+h1 { font-size: 22px; margin: 0; text-wrap: balance; letter-spacing: -0.01em; }
+h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--leise); margin: 0 0 10px; font-weight: 650; }
+.kopf { display: flex; flex-wrap: wrap; gap: 12px 20px; align-items: center; justify-content: space-between; }
+.kopf .links { display: grid; gap: 4px; }
+.puls { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--leise); }
+.puls i { width: 9px; height: 9px; border-radius: 50%; background: var(--ok); display: inline-block; }
+.puls.alt i { background: var(--warm); }
+.puls.alt { color: var(--warm); font-weight: 600; }
+.zaehler { display: flex; flex-wrap: wrap; gap: 8px; }
+.zahl { display: grid; min-width: 92px; padding: 8px 12px; border-radius: 10px; background: var(--flaeche); border: 1px solid var(--linie); }
+.zahl b { font-size: 22px; font-variant-numeric: tabular-nums; line-height: 1.1; }
+.zahl span { font-size: 12px; color: var(--leise); }
+.zahl.warm { border-color: var(--warm); background: var(--warm-hell); }
+.zahl.warm b, .zahl.warm span { color: var(--warm); }
+.raster { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 18px; align-items: start; }
+@media (max-width: 900px) { .raster { grid-template-columns: minmax(0, 1fr); } }
+.kasten { background: var(--flaeche); border: 1px solid var(--linie); border-radius: 12px; padding: 14px 16px; }
+.fragen { border-left: 4px solid var(--warm); }
+.entscheid { display: flex; align-items: center; gap: 14px; width: 100%; padding: 14px 18px; border-radius: 14px; border: 2px solid var(--linie); background: var(--flaeche); color: var(--leise); font: inherit; text-align: left; cursor: pointer; }
+.entscheid b { font-size: 44px; line-height: 1; font-variant-numeric: tabular-nums; min-width: 1ch; }
+.entscheid span { font-size: 17px; font-weight: 650; text-wrap: balance; }
+.entscheid.ruhig { border-color: var(--ok); background: var(--ok-hell); color: var(--ok); }
+.entscheid.offen { border-color: var(--warm); background: var(--warm-hell); color: var(--warm); }
+.entscheid:focus-visible { outline: 3px solid var(--akzent); outline-offset: 2px; }
+.frage { display: grid; gap: 4px; padding: 10px 0; border-top: 1px solid var(--linie); }
+.frage:first-of-type { border-top: 0; padding-top: 0; }
+.frage .wer { font-size: 12px; color: var(--warm); font-weight: 650; }
+.frage .was { font-weight: 600; }
+.frage .rat { font-size: 13px; color: var(--leise); }
+.frage { gap: 8px; padding: 14px 0; }
+.frage .was { font-size: 16px; line-height: 1.4; text-wrap: pretty; }
+.empf { font-size: 14px; padding: 8px 12px; border-radius: 8px; background: var(--ok-hell); color: var(--text); border-left: 3px solid var(--ok); }
+.empf > b { color: var(--ok); }
+.gliederung { font-size: 14px; color: var(--text); max-width: 78ch; display: grid; gap: 6px; }
+.gliederung p { margin: 0; text-wrap: pretty; }
+.gliederung ul, .gliederung ol { margin: 0; padding-left: 22px; display: grid; gap: 4px; }
+.gliederung .unter { font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: var(--leise); font-weight: 650; margin-top: 4px; }
+details.mehr > summary { cursor: pointer; font-size: 13px; color: var(--akzent); }
+details.mehr[open] > summary { margin-bottom: 6px; }
+a { color: var(--akzent); }
+a:focus-visible { outline: 2px solid var(--akzent); outline-offset: 2px; border-radius: 3px; }
+.welle { display: grid; gap: 10px; }
+.welle + .welle { margin-top: 18px; }
+.welle-kopf { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.welle-kopf h2 { margin: 0; }
+.welle-kopf small { color: var(--leise); font-size: 12px; }
+.kacheln { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; }
+.kachel { position: relative; background: var(--flaeche); border: 1px solid var(--linie); border-radius: 10px; padding: 12px 12px 11px 16px; display: grid; gap: 6px; overflow-wrap: anywhere; }
+.kachel::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 5px; border-radius: 10px 0 0 10px; background: var(--grau); }
+.kachel .name { display: flex; justify-content: space-between; gap: 8px; align-items: flex-start; }
+.kachel .name b { font-size: 15px; }
+.kachel .marken { display: flex; gap: 4px; flex-wrap: wrap; justify-content: flex-end; }
+.kachel .thema { font-size: 13px; color: var(--leise); }
+.kachel .schritt { font-size: 13px; }
+.kachel .fuss { display: flex; justify-content: space-between; gap: 8px; font-size: 11.5px; color: var(--leise); font-family: var(--mono); }
+.balken { height: 4px; background: var(--grau-hell); border-radius: 2px; overflow: hidden; }
+.balken i { display: block; height: 100%; background: var(--akzent); }
+.marke { font-size: 11.5px; font-weight: 650; padding: 2px 8px; border-radius: 999px; white-space: nowrap; background: var(--grau-hell); color: var(--leise); }
+.s-laeuft::before { background: var(--akzent); } .s-laeuft .marke { background: var(--akzent-hell); color: var(--akzent); }
+.s-fertig::before { background: var(--ok); } .s-fertig .marke { background: var(--ok-hell); color: var(--ok); }
+.s-blockiert::before { background: var(--warm); } .s-blockiert { border-style: dashed; } .s-blockiert .marke { background: var(--warm-hell); color: var(--warm); }
+.s-haengt::before { background: var(--warm); } .kachel .marke.haengt { background: var(--warm-hell); color: var(--warm); }
+.s-wartet .marke { background: var(--grau-hell); color: var(--leise); }
+.aufgabe { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; padding: 10px 0; border-top: 1px solid var(--linie); align-items: start; }
+.aufgabe:first-of-type { border-top: 0; padding-top: 0; }
+.aufgabe .titel { font-weight: 600; }
+.aufgabe .warum { font-size: 13px; color: var(--leise); grid-column: 1; }
+.aufgabe .prio { font-size: 11.5px; font-weight: 650; text-transform: uppercase; letter-spacing: .04em; color: var(--warm); }
+.aufgabe .prio.spaeter { color: var(--leise); }
+.erledigt-knopf { font: inherit; font-size: 13px; padding: 5px 10px; border-radius: 6px; border: 1px solid var(--linie); background: var(--flaeche); color: var(--akzent); cursor: pointer; grid-row: 1 / span 3; grid-column: 2; }
+.erledigt-knopf:hover, .erledigt-knopf:focus-visible { border-color: var(--akzent); outline: none; }
+.erledigt-knopf[disabled] { opacity: .5; cursor: default; }
+.antwort { display: grid; gap: 6px; margin-top: 6px; grid-column: 1 / -1; }
+.antwort label { font-size: 12px; color: var(--leise); }
+.antwort textarea { font: inherit; font-size: 14px; min-height: 64px; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--linie); background: var(--flaeche); color: var(--text); resize: vertical; }
+.antwort textarea:focus-visible { outline: 2px solid var(--akzent); outline-offset: 1px; }
+.antwort .knoepfe { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.senden { font: inherit; font-size: 13px; font-weight: 600; padding: 6px 12px; border-radius: 6px; border: 0; background: var(--akzent); color: #fff; cursor: pointer; }
+.senden[disabled] { opacity: .5; cursor: default; }
+.gesendet { font-size: 13px; color: var(--ok); }
+.vorschlag { font: inherit; font-size: 13px; padding: 5px 10px; border-radius: 6px; border: 1px solid var(--linie); background: var(--flaeche); color: var(--text); cursor: pointer; }
+.vorschlag[disabled] { opacity: .5; cursor: default; }
+.morgen { border-left: 4px solid var(--akzent); }
+.morgen ul { margin: 0; padding-left: 18px; display: grid; gap: 4px; }
+.galerie { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 10px; margin-top: 8px; }
+.bildkachel { display: grid; gap: 6px; padding: 6px; border: 1px solid var(--linie); border-radius: 8px; background: var(--flaeche); }
+.bildkachel button.vorschau { padding: 0; border: 0; background: none; cursor: zoom-in; border-radius: 6px; overflow: hidden; }
+.bildkachel img { width: 100%; height: 120px; object-fit: cover; object-position: top left; display: block; border-radius: 6px; }
+.bildkachel .platz { height: 120px; display: grid; place-items: center; border-radius: 6px; background: var(--grau-hell); color: var(--leise); font-size: 12px; }
+.bildkachel .bt { font-size: 12.5px; }
+.bildkachel .anm { font-size: 12px; color: var(--warm); }
+.pruefung + .pruefung { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--linie); }
+.pruefung-kopf { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; align-items: center; }
+.freigabe { display: grid; gap: 8px; padding: 12px 0; border-top: 1px solid var(--linie); }
+.freigabe:first-of-type { border-top: 0; padding-top: 0; }
+.freigabe .wer { font-size: 12px; color: var(--warm); font-weight: 650; }
+.gross { position: fixed; inset: 0; background: rgba(10,15,25,.82); display: grid; place-items: center; z-index: 50; padding: 16px; }
+.gross[hidden] { display: none; }
+.gross figure { margin: 0; max-width: min(1400px, 100%); max-height: 100%; display: grid; gap: 8px; background: var(--flaeche); padding: 10px; border-radius: 10px; overflow: auto; }
+.gross img { max-width: 100%; height: auto; display: block; }
+.gross .zeile2 { display: flex; gap: 8px; flex-wrap: wrap; align-items: flex-start; }
+.gross textarea { flex: 1; min-width: 220px; font: inherit; font-size: 14px; min-height: 52px; padding: 8px; border-radius: 8px; border: 1px solid var(--linie); background: var(--grund); color: var(--text); }
+.bezug { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; font-size: 12px; color: var(--leise); }
+.bezug .chip { font-size: 11.5px; padding: 1px 7px; border-radius: 999px; border: 1px solid var(--linie); background: var(--grund); color: var(--text); }
+.bezug .chip.offen { border-color: var(--warm); color: var(--warm); }
+.bezug .chip.erledigt { border-color: var(--ok); color: var(--ok); text-decoration: line-through; }
+.modell { font-size: 12px; color: var(--leise); display: flex; flex-wrap: wrap; gap: 4px 8px; }
+.modell b { color: var(--text); font-weight: 600; }
+.mitteilung { display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 4px 12px; padding: 10px 0; border-top: 1px solid var(--linie); }
+.mitteilung:first-of-type { border-top: 0; padding-top: 0; }
+.mitteilung .kopfzeile { display: flex; flex-direction: column; gap: 4px; align-items: flex-start; }
+.mitteilung time { color: var(--leise); font-family: var(--mono); font-size: 12px; }
+.mitteilung .titel { font-weight: 600; }
+.mitteilung .text { font-size: 13.5px; color: var(--text); grid-column: 2; }
+.mitteilung .wo { font-size: 12px; color: var(--leise); grid-column: 2; }
+.mitteilung .wegklicken { grid-column: 2; justify-self: start; }
+.art-approval { background: var(--ok-hell); color: var(--ok); }
+.art-decision { background: var(--akzent-hell); color: var(--akzent); }
+.art-info { background: var(--grau-hell); color: var(--leise); }
+.art-warning { background: var(--warm-hell); color: var(--warm); }
+@media (max-width: 520px) { .mitteilung { grid-template-columns: minmax(0, 1fr); } .mitteilung .text, .mitteilung .wo, .mitteilung .wegklicken { grid-column: 1; } }
+.ereignis { display: grid; grid-template-columns: 46px minmax(0, 1fr); gap: 8px; padding: 7px 0; border-top: 1px solid var(--linie); font-size: 13px; }
+.ereignis:first-child { border-top: 0; padding-top: 0; }
+.ereignis time { color: var(--leise); font-family: var(--mono); font-size: 12px; font-variant-numeric: tabular-nums; }
+.leer { color: var(--leise); font-size: 14px; }
+.hinweis { font-size: 12px; color: var(--leise); }
+@media (prefers-reduced-motion: no-preference) { .kachel { transition: border-color .2s; } }
+</style>
+</head>
+<body>
+<main class="seite">
+  <button type="button" class="entscheid" id="entscheid" aria-live="polite" title="Zu den Fragen der Agenten springen"><b id="entscheid-zahl">&ndash;</b><span id="entscheid-text">Entscheidungen von dir &ndash; warte auf Daten &hellip;</span></button>
+  <header class="kopf">
+    <div class="links">
+      <h1>Software Factory</h1>
+      <span class="puls" id="puls"><i></i><span id="puls-text">Warte auf Daten vom Server &hellip;</span></span>
+    </div>
+    <div class="zaehler" id="zaehler"></div>
+  </header>
+
+  <div class="raster">
+    <div style="display:grid;gap:18px">
+      <section class="kasten morgen" id="morgen-kasten" hidden>
+        <h2 id="morgen-titel">&Uuml;ber Nacht</h2>
+        <ul id="morgen"></ul>
+      </section>
+      <section class="kasten fragen" id="reviews-kasten" hidden>
+        <h2>Bildpr&uuml;fung vor dem Zusammenf&uuml;hren</h2>
+        <p class="hinweis" style="margin:0 0 8px">Bild anklicken zum Vergr&ouml;&szlig;ern; dort eine Anmerkung f&uuml;r diese Runde festhalten. Mit &bdquo;Anmerkungen senden&ldquo; geht alles auf einmal an den Strang, mit &bdquo;Passt so&ldquo; ist alles in Ordnung &ndash; es gilt die erste Entscheidung je Runde.</p>
+        <div id="reviews"></div>
+      </section>
+      <section class="kasten fragen" id="fragen-kasten" hidden>
+        <h2>Fragen der Str&auml;nge an dich</h2>
+        <div id="fragen"></div>
+      </section>
+      <section class="kasten fragen" id="freigaben-kasten" hidden>
+        <h2>Freigaben</h2>
+        <div id="freigaben"></div>
+      </section>
+      <section class="kasten fragen" id="tasks-kasten">
+        <h2>F&uuml;r dich zu tun</h2>
+        <div id="tasks"><p class="leer">Nichts zu tun &ndash; alles l&auml;uft ohne dich.</p></div>
+      </section>
+      <section class="kasten">
+        <h2>Mitteilungen</h2>
+        <div id="notices"><p class="leer">Noch keine Mitteilungen.</p></div>
+      </section>
+      <section id="wellen"><p class="leer">Noch keine Str&auml;nge gemeldet. Der Server schreibt bei seinem n&auml;chsten Durchgang.</p></section>
+    </div>
+    <aside class="kasten">
+      <h2>Ereignisse</h2>
+      <div id="ereignisse"><p class="leer">Noch keine Ereignisse.</p></div>
+      <p class="hinweis" id="kosten"></p>
+    </aside>
+  </div>
+  <p class="hinweis">So antwortest du: Bei einer Frage ins Feld schreiben und &bdquo;Antwort senden&ldquo; &ndash; oder &bdquo;Empfehlung &uuml;bernehmen&ldquo;. Eine Aufgabe, die du erledigt hast, mit &bdquo;Erledigt&ldquo; abhaken. Der Server liest deine Antworten bei seinem n&auml;chsten Durchgang und gibt sie w&ouml;rtlich an den Strang weiter. Bernstein hei&szlig;t: braucht Aufmerksamkeit.</p>
+</main>
+<div class="gross" id="gross" hidden role="dialog" aria-modal="true" aria-label="Bild vergr&ouml;&szlig;ert">
+  <figure>
+    <img id="gross-bild" alt="">
+    <figcaption id="gross-titel" class="hinweis"></figcaption>
+    <div class="zeile2" id="gross-anm"></div>
+    <div class="zeile2"><button type="button" class="vorschlag" id="gross-zu">Schlie&szlig;en (Esc)</button></div>
+  </figure>
+</div>
+<script>
+const STATUS = { running: "arbeitet", waiting: "wartet", blocked: "blockiert", done: "fertig" };
+const KLASSE = { running: "s-laeuft", waiting: "s-wartet", blocked: "s-blockiert", done: "s-fertig" };
+const zustand = { state: null, strands: [], questions: [], events: [], notices: [], tasks: [], reviews: [], approvals: [], tomorrow: null };
+let dbRef = null, darfSchreiben = false;
+const PRIO = { high: 0, normal: 1, low: 2 };
+const PRIO_TEXT = { high: "jetzt", normal: "bald", low: "sp\u00e4ter" };
+const LEVEL = { approval: "Freigabe", decision: "Entscheidung", info: "Info", warning: "Warnung" };
+// Lokal gesendet bzw. weggeklickt: sofort ausblenden, bis der Server nachzieht.
+const lokalWeg = new Set(), lokalGesendet = new Set();
+// Aktualit\u00e4t vor Menge: beendete Str\u00e4nge verschwinden 24 h nach ihrer letzten Meldung aus der Ansicht (Daten bleiben)
+const sichtbar = (s) => s.state !== "done" || !(Date.now() - new Date(s.updated) > 24 * 3600000);
+const key = (s) => (s.project || "") + "/" + (s.strand || "");
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+const zeit = (iso) => { const d = new Date(iso); return isNaN(d) ? "" : d.toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" }); };
+const vor = (iso) => { const m = Math.round((Date.now() - new Date(iso)) / 60000); if (!isFinite(m)) return ""; if (m < 1) return "gerade eben"; if (m < 60) return "vor " + m + " min"; const h = Math.floor(m / 60); return "vor " + h + " h " + (m % 60) + " min"; };
+const usd = (n) => Number(n).toFixed(2).replace(".", ",") + " USD";
+const lies = (k) => { try { return localStorage.getItem(k); } catch { return null; } };
+const merke = (k, v) => { try { if (v == null || v === "") localStorage.removeItem(k); else localStorage.setItem(k, v); } catch {} };
+const kannSchreiben = () => darfSchreiben && !!dbRef;
+
+function zeichnePuls() {
+  const p = document.getElementById("puls"), t = document.getElementById("puls-text");
+  const s = zustand.state;
+  if (!s || !s.updated) { t.textContent = "Warte auf Daten vom Server …"; return; }
+  const alt = (Date.now() - new Date(s.updated)) / 60000 > 45;
+  const limit = typeof s.quota === "string" && s.quota.trim() !== "";
+  p.classList.toggle("alt", alt || limit);
+  t.textContent = (alt ? "Server meldet sich nicht – letzter Durchgang " : "Server aktiv – letzter Durchgang ") + vor(s.updated) + " (" + zeit(s.updated) + ")" + (limit ? " · ACHTUNG: " + s.quota : "") + (s.note ? " · " + s.note : "");
+}
+function offeneReviews() { return zustand.reviews.filter((r) => r.open === true); }
+function zeichneZaehler() {
+  const z = document.getElementById("zaehler"); z.replaceChildren();
+  const zahl = (n, txt, warm) => { const d = el("div", "zahl" + (warm && n ? " warm" : "")); d.append(el("b", null, String(n)), el("span", null, txt)); z.append(d); };
+  const sicht = zustand.strands.filter(sichtbar);
+  zahl(sicht.filter((x) => x.state === "running").length, "arbeiten");
+  zahl(zustand.tasks.length + offeneReviews().length + zustand.approvals.length, "Aufgaben · Abnahmen", true);
+  zahl(sicht.filter((x) => x.state === "blocked" || x.stalled === true).length, "blockiert/h\u00e4ngt", true);
+  zahl(sicht.filter((x) => x.state === "done").length, "fertig");
+  const n = zustand.questions.length, e = document.getElementById("entscheid");
+  if (!zustand.state) return;
+  e.classList.toggle("offen", n > 0); e.classList.toggle("ruhig", n === 0);
+  document.getElementById("entscheid-zahl").textContent = String(n);
+  document.getElementById("entscheid-text").textContent = n === 1 ? "Entscheidung von dir gebraucht" : n > 1 ? "Entscheidungen von dir gebraucht" : "Keine Entscheidung von dir n\u00f6tig – alles l\u00e4uft";
+  document.title = (n ? "(" + n + ") " : "") + "Software Factory";
+}
+// Fliesstext gliedern: Zeilenumbrueche der Straenge achten; bei Altfragen ohne Umbruch an Aufzaehlungen trennen.
+function gliedere(text) {
+  let t = String(text || "").replace(/\\n/g, "\n").trim();
+  if (!t.includes("\n")) {
+    t = t.replace(/\s+(?=\((?:\d{1,2}|[a-g])\)\s)/g, "\n")
+         .replace(/([.;:])\s+(?=(?:[a-g]\d?|M\u00f6glichkeit(?:en)? ?\d?|Variante ?\d|Empfehlung|Hintergrund|Folgen?|Risiko|Kosten|Beispiel|Vorlage|Antwortformat|Grundlage|Stand)\s?:\s)/g, "$1\n")
+         .replace(/\s+·\s+/g, "\n");
+  }
+  const box = el("div", "gliederung");
+  let liste = null;
+  const zeile = (ziel, s) => { const m = s.match(/^\*\*(.+?)\*\*\s*(.*)$/) || s.match(/^((?:\((?:\d{1,2}|[a-g])\))|(?:[a-g]\d?|M\u00f6glichkeit(?:en)? ?\d?|Variante ?\d|Empfehlung|Hintergrund|Folgen?|Risiko|Kosten|Beispiel|Vorlage|Antwortformat|Grundlage|Stand)\s?:)\s*(.*)$/); if (m) { ziel.append(el("b", null, m[1]), " " + m[2]); } else ziel.append(s); };
+  for (const r of t.split(/\n+/)) {
+    const s = r.trim(); if (!s) continue;
+    const pkt = s.match(/^(?:[-•*]\s+|\d{1,2}[.)]\s+)(.*)$/);
+    const aufz = /^(?:\((?:\d{1,2}|[a-g])\)|[a-g]\d?\s?:)\s/.test(s);
+    if (pkt || aufz) { if (!liste) { liste = el("ul"); box.append(liste); } const li = el("li"); zeile(li, pkt ? pkt[1] : s); liste.append(li); continue; }
+    liste = null;
+    if (/^#{1,4}\s/.test(s)) { box.append(el("div", "unter", s.replace(/^#+\s*/, ""))); continue; }
+    const p = el("p"); zeile(p, s); box.append(p);
+  }
+  return box;
+}
+function zeichneFragen() {
+  const k = document.getElementById("fragen-kasten"), f = document.getElementById("fragen");
+  f.replaceChildren();
+  k.hidden = zustand.questions.length === 0;
+  for (const q of zustand.questions) {
+    const d = el("div", "frage");
+    d.append(el("span", "wer", (q.strand || "") + (q.id ? " · Frage " + q.id : "")), el("span", "was", String(q.question || "").replace(/\\n/g, " ")));
+    if (q.recommendation) { const e = el("div", "empf"); e.append(el("b", null, "Empfehlung: ")); e.append(gliedere(q.recommendation)); d.append(e); }
+    if (q.background) { const h = el("details", "mehr"); h.open = true; h.append(el("summary", null, "Hintergrund und M\u00f6glichkeiten"), gliedere(q.background)); d.append(h); }
+    d.append(antwortKasten("questions/" + q.docId, q));
+    f.append(d);
+  }
+}
+function kachel(s) {
+  const k = el("article", "kachel " + (KLASSE[s.state] || "s-wartet") + (s.stalled === true ? " s-haengt" : ""));
+  const n = el("div", "name"); n.append(el("b", null, key(s)));
+  const marken = el("span", "marken"); marken.append(el("span", "marke", STATUS[s.state] || s.state || ""));
+  if (s.stalled === true) marken.append(el("span", "marke haengt", "h\u00e4ngt"));
+  n.append(marken); k.append(n);
+  if (s.topic) k.append(el("div", "thema", s.topic));
+  if (s.text) k.append(el("div", "schritt", s.text));
+  if (Array.isArray(s.waiting_for) && s.waiting_for.length) {
+    const z = el("div", "bezug"); z.append("wartet auf:");
+    for (const w of s.waiting_for) { const ziel = zustand.strands.find((x) => key(x) === w || x.strand === w); const fertig = ziel && ziel.state === "done"; z.append(el("span", "chip " + (fertig ? "erledigt" : "offen"), w)); }
+    k.append(z);
+  }
+  const warten = zustand.strands.filter((x) => x.state !== "done" && Array.isArray(x.waiting_for) && (x.waiting_for.includes(key(s)) || x.waiting_for.includes(s.strand)));
+  if (warten.length && s.state !== "done") { const z = el("div", "bezug"); z.append("darauf warten:"); for (const w of warten) z.append(el("span", "chip", key(w))); k.append(z); }
+  const helfer = Number(s.helpers) > 0 ? Number(s.helpers) : 0;
+  if (s.model || helfer) {
+    const m = el("div", "modell");
+    if (s.model) { const a = el("span"); a.append("Modell: ", el("b", null, s.model)); m.append(a); }
+    if (helfer) m.append(el("span", null, "Hilfsagenten: " + helfer));
+    k.append(m);
+  }
+  if (typeof s.progress === "number") { const b = el("div", "balken"); const i = el("i"); i.style.width = Math.max(0, Math.min(100, s.progress)) + "%"; b.append(i); b.title = s.progress + " %"; k.append(b); }
+  const f = el("div", "fuss"); f.append(el("span", null, s.branch || ""), el("span", null, (s.usd != null && s.usd !== "" ? usd(s.usd) + " · " : "") + (s.updated ? zeit(s.updated) : ""))); k.append(f);
+  return k;
+}
+function zeichneWellen() {
+  const w = document.getElementById("wellen"); w.replaceChildren();
+  const sicht = zustand.strands.filter(sichtbar);
+  if (!sicht.length) { w.append(el("p", "leer", "Keine laufenden Str\u00e4nge. Noch keine Str\u00e4nge gemeldet oder alle beendet. Der Server schreibt bei seinem n\u00e4chsten Durchgang.")); return; }
+  const gruppen = new Map();
+  for (const s of sicht) { const g = s.wave || "Ohne Welle"; if (!gruppen.has(g)) gruppen.set(g, []); gruppen.get(g).push(s); }
+  const ordnung = (x) => x.order ?? 99;
+  const namen = [...gruppen.keys()].sort((a, b) => ordnung(gruppen.get(a)[0]) - ordnung(gruppen.get(b)[0]) || a.localeCompare(b, "de"));
+  for (const g of namen) {
+    const liste = gruppen.get(g).sort((a, b) => key(a).localeCompare(key(b), "de"));
+    const sec = el("section", "welle");
+    const kopf = el("div", "welle-kopf"); kopf.append(el("h2", null, g));
+    const fertig = liste.filter((x) => x.state === "done").length;
+    kopf.append(el("small", null, fertig + " von " + liste.length + " fertig")); sec.append(kopf);
+    const r = el("div", "kacheln"); liste.forEach((s) => r.append(kachel(s))); sec.append(r); w.append(sec);
+  }
+}
+function zeichneEreignisse() {
+  const e = document.getElementById("ereignisse"); e.replaceChildren();
+  if (!zustand.events.length) e.append(el("p", "leer", "Noch keine Ereignisse."));
+  for (const x of zustand.events.slice(0, 30)) { const d = el("div", "ereignis"); const t = el("time", null, zeit(x.time)); t.dateTime = x.time || ""; d.append(t, el("span", null, x.text || "")); e.append(d); }
+  const c = zustand.state && zustand.state.cost, k = document.getElementById("kosten");
+  const teile = [];
+  if (c && c.usd_today != null && c.usd_today !== "") teile.push("Kosten heute: " + usd(c.usd_today));
+  if (c && c.opus_usd != null && c.opus_usd !== "") teile.push("davon Opus: " + usd(c.opus_usd));
+  k.textContent = teile.join(" · ");
+}
+function antwortKasten(pfad, x) {
+  const box = el("div", "antwort");
+  if (x.answer) { box.append(el("span", "gesendet", "Deine Antwort ist angekommen: „" + x.answer + "“ – der Server gibt sie beim n\u00e4chsten Durchgang weiter.")); return box; }
+  if (!kannSchreiben()) { box.append(el("span", "warum", "Antworten kannst du hier, wenn du die Seite angemeldet bei claude.ai \u00f6ffnest.")); return box; }
+  const id = "antwort-" + pfad.replace(/[^a-z0-9]/gi, "-");
+  const lab = el("label", null, "Deine Antwort"); lab.htmlFor = id;
+  const ta = el("textarea"); ta.id = id; ta.placeholder = "Kurz antworten, z. B. „ja“, „nein“ oder deine Entscheidung …";
+  ta.value = lies(id) || "";
+  ta.addEventListener("input", () => merke(id, ta.value));
+  const kn = el("div", "knoepfe");
+  const senden = async (text) => {
+    const wert = (text ?? ta.value).trim(); if (!wert) { ta.focus(); return; }
+    knopf.disabled = true;
+    try { await dbRef.doc(pfad).update({ answer: wert, answered_at: new Date().toISOString() }); merke(id, null); }
+    catch { knopf.disabled = false; knopf.textContent = "Nicht gesendet – erneut senden"; }
+  };
+  const knopf = el("button", "senden", "Antwort senden"); knopf.type = "button"; knopf.addEventListener("click", () => senden());
+  kn.append(knopf);
+  if (x.recommendation) { const v = el("button", "vorschlag", "Empfehlung \u00fcbernehmen"); v.type = "button"; v.addEventListener("click", () => senden("Einverstanden mit der Empfehlung: " + x.recommendation)); kn.append(v); }
+  box.append(lab, ta, kn);
+  return box;
+}
+function zeichneMorgen() {
+  const k = document.getElementById("morgen-kasten"), u = document.getElementById("morgen");
+  const m = zustand.tomorrow; u.replaceChildren();
+  if (!m || !Array.isArray(m.lines) || !m.lines.length) { k.hidden = true; return; }
+  const alt = (Date.now() - new Date(m.time)) / 3600000 > 20;
+  k.hidden = alt;
+  document.getElementById("morgen-titel").textContent = "\u00dcber Nacht · " + (isNaN(new Date(m.time)) ? "" : new Date(m.time).toLocaleDateString("de-DE", { weekday: "long", day: "2-digit", month: "2-digit" }));
+  for (const z of m.lines) u.append(el("li", null, z));
+}
+// Bildpr\u00fcfung: Anmerkungen je Bild werden lokal gesammelt (Entwurf je Projekt, Strang, Runde) und mit einer Entscheidung gesendet.
+const entwurfKey = (r) => "pruefung-" + key(r).replace(/[^a-z0-9]/gi, "-") + "-" + r.round;
+function ladeEntwurf(r) {
+  try { const d = JSON.parse(lies(entwurfKey(r)) || "null"); if (d && typeof d === "object") return { general: String(d.general || ""), images: d.images && typeof d.images === "object" ? d.images : {} }; } catch {}
+  return { general: "", images: {} };
+}
+const speichereEntwurf = (r, d) => merke(entwurfKey(r), JSON.stringify(d));
+const entwurfLeer = (d) => !d.general.trim() && !Object.values(d.images).some((t) => String(t).trim());
+const entschieden = (r) => !!(r.decision && r.decision.round === r.round) || lokalGesendet.has(entwurfKey(r));
+const bildUrl = (b) => (b.asset_id ? "/_blob/" + b.asset_id : "");
+function oeffneGross(r, i) {
+  const b = r.images[i];
+  const g = document.getElementById("gross"); const img = document.getElementById("gross-bild");
+  img.src = bildUrl(b); img.alt = b.caption || b.name || "";
+  document.getElementById("gross-titel").textContent = key(r) + " · " + (b.name || "") + (b.caption ? " – " + b.caption : "");
+  const anm = document.getElementById("gross-anm"); anm.replaceChildren();
+  if (kannSchreiben() && !entschieden(r)) {
+    const d = ladeEntwurf(r);
+    const ta = el("textarea"); ta.id = "anm-text"; ta.placeholder = "Anmerkung zu diesem Bild …"; ta.value = d.images[b.name] || "";
+    const lab = el("label", "hinweis", "Anmerkung"); lab.htmlFor = "anm-text";
+    const kn = el("button", "senden", "Anmerkung speichern"); kn.type = "button";
+    kn.addEventListener("click", () => {
+      const neu = ladeEntwurf(r); const text = ta.value.trim();
+      if (text) neu.images[b.name] = text; else delete neu.images[b.name];
+      speichereEntwurf(r, neu); kn.textContent = "Gespeichert"; alles();
+    });
+    anm.append(lab, ta, kn);
+  }
+  g.hidden = false; document.getElementById("gross-zu").focus();
+}
+function schliesseGross() { document.getElementById("gross").hidden = true; }
+document.getElementById("gross-zu").addEventListener("click", schliesseGross);
+document.getElementById("gross").addEventListener("click", (e) => { if (e.target.id === "gross") schliesseGross(); });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !document.getElementById("gross").hidden) schliesseGross(); });
+async function entscheide(r, decision, knopf) {
+  knopf.disabled = true;
+  try { await dbRef.doc("reviews/" + r.docId).update({ decision }); lokalGesendet.add(entwurfKey(r)); merke(entwurfKey(r), null); alles(); }
+  catch { knopf.disabled = false; knopf.textContent = "Nicht gesendet – erneut"; }
+}
+function zeichneReviews() {
+  const k = document.getElementById("reviews-kasten"), w = document.getElementById("reviews"); w.replaceChildren();
+  const offen = offeneReviews();
+  k.hidden = !offen.length;
+  for (const r of offen) {
+    const images = Array.isArray(r.images) ? r.images : [];
+    const d = ladeEntwurf(r);
+    const s = el("div", "pruefung");
+    const kopf = el("div", "pruefung-kopf"); kopf.append(el("span", "titel", key(r) + (r.title ? " – " + r.title : "") + (r.round ? " · Runde " + r.round : "")));
+    s.append(kopf);
+    const gal = el("div", "galerie");
+    images.forEach((b, i) => {
+      const kc = el("div", "bildkachel");
+      const vb = el("button", "vorschau"); vb.type = "button"; vb.setAttribute("aria-label", "Vergr\u00f6\u00dfern: " + (b.caption || b.name || "Bild " + (i + 1)));
+      if (bildUrl(b)) { const im = el("img"); im.src = bildUrl(b); im.alt = b.caption || b.name || ""; im.loading = "lazy"; vb.append(im); }
+      else vb.append(el("div", "platz", "Bild wird geladen …"));
+      vb.addEventListener("click", () => oeffneGross(r, i));
+      kc.append(vb, el("span", "bt", b.caption || b.name || ""));
+      if (String(d.images[b.name] || "").trim()) kc.append(el("span", "anm", "Anmerkung vorgemerkt"));
+      gal.append(kc);
+    });
+    s.append(gal);
+    if (entschieden(r)) {
+      const angenommen = r.decision && r.decision.status === "accepted";
+      s.append(el("p", "hinweis", angenommen ? "Gesendet – die Bilder sind abgenommen." : "Gesendet – der Strang korrigiert und legt neue Bilder vor."));
+    } else if (kannSchreiben()) {
+      const box = el("div", "antwort");
+      const gid = "allg-" + entwurfKey(r);
+      const lab = el("label", null, "Allgemeine Anmerkungen zu dieser Runde"); lab.htmlFor = gid;
+      const ta = el("textarea"); ta.id = gid; ta.value = d.general; ta.placeholder = "Optional …";
+      const kn = el("div", "knoepfe");
+      const senden = el("button", "senden", "Anmerkungen senden"); senden.type = "button"; senden.disabled = entwurfLeer(d);
+      const passt = el("button", "erledigt-knopf", "Passt so"); passt.type = "button"; passt.style.gridRow = "auto"; passt.style.gridColumn = "auto";
+      ta.addEventListener("input", () => { const n = ladeEntwurf(r); n.general = ta.value; speichereEntwurf(r, n); senden.disabled = entwurfLeer(n); });
+      senden.addEventListener("click", () => {
+        const n = ladeEntwurf(r); n.general = ta.value;
+        const imgs = {}; for (const [name, text] of Object.entries(n.images)) if (String(text).trim()) imgs[name] = String(text).trim();
+        entscheide(r, { round: r.round, status: "remarks", general: n.general.trim(), images: imgs, at: new Date().toISOString() }, senden);
+      });
+      passt.addEventListener("click", () => entscheide(r, { round: r.round, status: "accepted", at: new Date().toISOString() }, passt));
+      kn.append(senden, passt); box.append(lab, ta, kn); s.append(box);
+    }
+    w.append(s);
+  }
+}
+function zeichneFreigaben() {
+  const k = document.getElementById("freigaben-kasten"), w = document.getElementById("freigaben"); w.replaceChildren();
+  k.hidden = !zustand.approvals.length;
+  for (const a of zustand.approvals) {
+    const d = el("div", "freigabe");
+    d.append(el("span", "wer", (a.short || a.docId) + (a.strand ? " · " + a.strand : "")));
+    if (a.text) d.append(gliedere(a.text));
+    const merkId = "freigabe-" + String(a.docId).replace(/[^a-z0-9]/gi, "-");
+    if (lokalGesendet.has(merkId) || a.decision) { d.append(el("span", "gesendet", "Gesendet – der Server gibt die Entscheidung weiter.")); w.append(d); continue; }
+    if (!kannSchreiben()) { d.append(el("span", "hinweis", "Entscheiden kannst du hier, wenn du die Seite angemeldet bei claude.ai \u00f6ffnest.")); w.append(d); continue; }
+    const box = el("div", "antwort");
+    const id = "grund-" + merkId;
+    const lab = el("label", null, "Grund (n\u00f6tig beim Ablehnen)"); lab.htmlFor = id;
+    const ta = el("textarea"); ta.id = id; ta.value = lies(id) || "";
+    ta.addEventListener("input", () => merke(id, ta.value));
+    const kn = el("div", "knoepfe");
+    const ja = el("button", "senden", "Freigeben"); ja.type = "button";
+    const nein = el("button", "vorschlag", "Ablehnen"); nein.type = "button";
+    const sende = async (decision, knopf) => {
+      ja.disabled = nein.disabled = true;
+      try { await dbRef.doc("approvals/" + a.docId).update({ decision }); lokalGesendet.add(merkId); merke(id, null); alles(); }
+      catch { ja.disabled = nein.disabled = false; knopf.textContent = "Nicht gesendet – erneut"; }
+    };
+    ja.addEventListener("click", () => { if (confirm("Freigeben?")) sende({ value: "approved", at: new Date().toISOString() }, ja); });
+    nein.addEventListener("click", () => { const text = ta.value.trim(); if (!text) { ta.focus(); return; } sende({ value: "rejected", text, at: new Date().toISOString() }, nein); });
+    kn.append(ja, nein); box.append(lab, ta, kn); d.append(box); w.append(d);
+  }
+}
+function zeichneAufgaben() {
+  const a = document.getElementById("tasks"); a.replaceChildren();
+  if (!zustand.tasks.length) { a.append(el("p", "leer", "Nichts zu tun – alles l\u00e4uft ohne dich.")); return; }
+  const liste = [...zustand.tasks].sort((x, y) => (PRIO[x.priority] ?? 1) - (PRIO[y.priority] ?? 1) || String(x.created || "").localeCompare(String(y.created || "")));
+  for (const x of liste) {
+    const d = el("div", "aufgabe");
+    const kopf = el("div"); kopf.append(el("div", "prio" + (x.priority === "low" ? " spaeter" : ""), PRIO_TEXT[x.priority] || PRIO_TEXT.normal), el("span", "titel", x.title || ""));
+    d.append(kopf);
+    if (x.why) { const w = gliedere(x.why); w.classList.add("warum"); d.append(w); }
+    if (x.link && /^https:\/\//.test(x.link)) { const l = el("a", null, x.link_text || "\u00d6ffnen"); l.href = x.link; l.target = "_blank"; l.rel = "noopener"; const s = el("span", "warum"); s.append(l); d.append(s); }
+    if (kannSchreiben()) {
+      const b = el("button", "erledigt-knopf", "Erledigt"); b.type = "button"; b.id = "erledigt-" + x.docId;
+      b.addEventListener("click", async () => { b.disabled = true; try { await dbRef.doc("tasks/" + x.docId).update({ done: true, done_at: new Date().toISOString() }); } catch { b.disabled = false; b.textContent = "Nicht gespeichert"; } });
+      d.append(b);
+    }
+    a.append(d);
+  }
+}
+function zeichneNotices() {
+  const m = document.getElementById("notices"); m.replaceChildren();
+  const liste = zustand.notices.filter((x) => !x.dismissed && !lokalWeg.has(x.docId)).sort((a, b) => String(b.time || "").localeCompare(String(a.time || ""))).slice(0, 15);
+  if (!liste.length) { m.append(el("p", "leer", "Noch keine Mitteilungen.")); return; }
+  for (const x of liste) {
+    const d = el("div", "mitteilung");
+    const k = el("div", "kopfzeile");
+    const datum = new Date(x.time);
+    const t = el("time", null, isNaN(datum) ? "" : datum.toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit" }) + " " + zeit(x.time)); t.dateTime = x.time || "";
+    k.append(t, el("span", "marke art-" + (LEVEL[x.level] ? x.level : "info"), LEVEL[x.level] || "Info"));
+    d.append(k, el("span", "titel", x.title || ""));
+    if (x.text) { const w = gliedere(x.text); w.classList.add("text"); d.append(w); }
+    if (x.project || x.strand) d.append(el("span", "wo", key(x)));
+    if (kannSchreiben()) {
+      const b = el("button", "vorschlag wegklicken", x.level === "approval" ? "Umgesetzt" : "Wegklicken"); b.type = "button";
+      b.addEventListener("click", async () => {
+        b.disabled = true;
+        try { await dbRef.doc("notices/" + x.docId).update({ dismissed: true, dismissed_at: new Date().toISOString() }); lokalWeg.add(x.docId); alles(); }
+        catch { b.disabled = false; b.textContent = "Nicht gespeichert"; }
+      });
+      d.append(b);
+    }
+    m.append(d);
+  }
+}
+function alles() { zeichnePuls(); zeichneZaehler(); zeichneMorgen(); zeichneReviews(); zeichneFragen(); zeichneFreigaben(); zeichneAufgaben(); zeichneNotices(); zeichneWellen(); zeichneEreignisse(); }
+alles();
+setInterval(zeichnePuls, 60000);
+document.getElementById("entscheid").addEventListener("click", () => { const k = document.getElementById("fragen-kasten"); if (!k.hidden) k.scrollIntoView({ behavior: "smooth", block: "start" }); });
+
+(async () => {
+  let claude = window.claude;
+  for (let i = 0; i < 20 && !(claude && typeof claude.use === "function"); i++) { await new Promise((r) => setTimeout(r, 250)); claude = window.claude; }
+  if (!claude || typeof claude.use !== "function") { document.getElementById("puls-text").textContent = "Nur auf claude.ai mit Daten – hier ohne Verbindung."; return; }
+  const db = await claude.use("db");
+  if (!db) { document.getElementById("puls-text").textContent = "Daten nicht erreichbar – bitte bei claude.ai angemeldet \u00f6ffnen."; return; }
+  const zeitlimit = setTimeout(() => { if (!zustand.state) document.getElementById("puls-text").textContent = "Daten noch nicht erreichbar …"; }, 10000);
+  const fehler = () => { document.getElementById("puls-text").textContent = "Verbindung zu den Daten unterbrochen – Seite sp\u00e4ter neu \u00f6ffnen."; };
+  const abo = (name, query) => query.onSnapshot((q) => { zustand[name] = q.docs.map((d) => ({ ...d.data(), docId: d.id })); alles(); }, fehler);
+  db.doc("board/state").onSnapshot((s) => { clearTimeout(zeitlimit); zustand.state = s.exists ? s.data() : null; zustand.events = zustand.state && Array.isArray(zustand.state.events) ? zustand.state.events : []; alles(); }, fehler);
+  abo("strands", db.collection("strands"));
+  dbRef = db;
+  try { const user = await claude.use("user"); darfSchreiben = !!(user && (user.isOwner() || user.can("data.write"))); } catch { darfSchreiben = false; }
+  abo("reviews", db.collection("reviews").where("open", "==", true));
+  db.doc("board/tomorrow").onSnapshot((s) => { zustand.tomorrow = s.exists ? s.data() : null; alles(); }, fehler);
+  abo("tasks", db.collection("tasks").where("open", "==", true));
+  abo("notices", db.collection("notices"));
+  abo("questions", db.collection("questions").where("open", "==", true));
+  abo("approvals", db.collection("approvals").where("open", "==", true));
+})();
+</script>
+</body>
+</html>

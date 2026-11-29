@@ -164,6 +164,7 @@ def test_init_new_page_prints_slug_and_command(env, fake_claude, capsys):
 def test_init_template_in_plugin_exists():
     from sf_status import page
     assert page.TEMPLATE == Path(page.__file__).resolve().parents[3] / "templates" / "page" / "index.html"
+    assert page.TEMPLATE.is_file()
 
 
 def test_init_without_template_fails_cleanly(env, fake_claude, capsys, monkeypatch):

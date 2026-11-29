@@ -1,0 +1,46 @@
+import re
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+HTML = (ROOT / "templates" / "page" / "index.html").read_text(encoding="utf-8")
+
+
+def test_template_uses_only_schema_collections():
+    used = set(re.findall(r'(?:collection|doc)\("([a-z]+)(?:/[a-z]*)?"', HTML))
+    assert used == {"board", "strands", "questions", "tasks", "notices", "reviews", "approvals"}
+
+
+def test_template_writes_only_page_fields():
+    written = set(re.findall(r"\.update\(\{\s*([a-z_]+)", HTML))
+    assert written == {"answer", "done", "dismissed", "decision"}
+
+
+def test_template_has_no_source_names():
+    # source schema terms only; real names are caught by scripts/blocklist_check.py
+    for word in ("straenge", "aufgaben", "abnahme", "mitteilungen"):
+        assert word not in HTML, word
+
+
+def test_template_is_self_contained_and_https_only():
+    assert "<script src" not in HTML and '<link rel="stylesheet"' not in HTML and "http://" not in HTML
+    assert 'lang="de"' in HTML and "<title>Software Factory</title>" in HTML
+
+
+def test_template_filters_open_and_shows_decision_buttons():
+    for needle in ('where("open", "==", true)', "Freigeben", "Ablehnen", "Passt so",
+                   "Anmerkungen senden", "Wegklicken", "Erledigt"):
+        assert needle in HTML
+    assert HTML.count('where("open", "==", true)') == 4
+
+
+def test_template_german_ui_texts_are_escaped_not_literal():
+    # umlauts are written as entities / \u escapes (tracked-file rule); the rendered text is German
+    assert not re.search(r"[\u00e4\u00f6\u00fc\u00c4\u00d6\u00dc\u00df]", HTML)
+    for needle in ("Nur auf claude.ai mit Daten", "Bild wird geladen", "Gesendet \u2013 der Strang korrigiert",
+                   "h\\u00e4ngt", "sp\\u00e4ter", "Hilfsagenten: "):
+        assert needle in HTML, needle
+
+
+def test_template_reads_page_fields_only():
+    for needle in ("board/state", "board/tomorrow", "waiting_for", "link_text", "asset_id", "/_blob/"):
+        assert needle in HTML, needle
