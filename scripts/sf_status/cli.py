@@ -1076,18 +1076,17 @@ def _run_run(args) -> int:
             _log(state_dir, f"dry run: would raise {len(triggers)} triggers: {', '.join(triggers) or 'none'}")
             return 0
         wake.commit_triggers(state_dir, triggers, now)
-        _page_step(state_dir, "write", lambda c, sd, *a: page.write_step(c, sd, *a), items, state, now)
         open_count = _open_triggers(state_dir)
-        if not cfg.supervisor:
-            return 0
-        if (state_dir / "supervisor" / "pause").exists():
+        if cfg.supervisor and (state_dir / "supervisor" / "pause").exists():
             _log(state_dir, f"supervisor paused, {open_count} triggers open")
-        elif open_count:
+        elif cfg.supervisor and open_count:
             argv = [sys.executable, "-m", "sf_status", "supervise"]
             if effects.spawn_detached(argv, str(Path(__file__).resolve().parent.parent), dict(os.environ)):
                 _log(state_dir, f"supervisor started, {open_count} triggers open")
             else:
                 _log(state_dir, f"supervisor not started, {open_count} triggers open")
+        # last: a slow page write must not delay the supervisor start
+        _page_step(state_dir, "write", lambda c, sd, *a: page.write_step(c, sd, *a), items, state, now)
     except Exception as e:
         if state_dir is None:  # config failed: only a sure absolute default can take the line
             default = os.path.expanduser(DEFAULT_STATE_DIR)

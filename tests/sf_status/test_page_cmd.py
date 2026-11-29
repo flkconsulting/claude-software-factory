@@ -93,6 +93,23 @@ def test_run_reads_before_triggers_and_writes_after(env, fake_claude):
     assert "page read: 1 recorded" in log and "page write:" in log
 
 
+def test_supervisor_starts_before_the_write_step(env, fake_claude, monkeypatch):
+    order = []
+    folder = json.loads((env.state / "projects.json").read_text())["projects"][0]["folder"]
+    (env.state / "projects.json").write_text(json.dumps({"projects": [
+        Project(name="alpha", title="Alpha", folder=folder, supervisor=True).__dict__]}))
+    env.configure({"slug": SLUG})
+    data = json.loads(env.cfg_path.read_text())
+    data["server"]["supervisor"] = True
+    env.cfg_path.write_text(json.dumps(data))
+    ask(env)
+    monkeypatch.setattr(effects, "spawn_detached", lambda argv, cwd, e: order.append("supervisor") or True)
+    real = claude_mod.invoke
+    monkeypatch.setattr(claude_mod, "invoke", lambda prompt, **kw: order.append(kw["mode"]) or real(prompt, **kw))
+    assert cli.main(["run"]) == 0
+    assert order.index("read") < order.index("supervisor") < order.index("write")
+
+
 def test_dry_run_makes_no_claude_call(env, fake_claude):
     env.configure({"slug": SLUG})
     assert cli.main(["run", "--dry-run"]) == 0

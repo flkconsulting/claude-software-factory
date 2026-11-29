@@ -354,7 +354,7 @@ The event files stay the source of truth. A page answer is recorded only if its 
 
 ### Latency
 
-After a Watcher or terminal action, the page shows the change after the next `run`, at most about 3 minutes (cron interval). A phone answer becomes an event at most `read_minutes` plus about 3 minutes after you send it (the check runs inside the next `run`).
+After a Watcher or terminal action, the page shows the change after the next `run`, at most about 3 minutes (cron interval). A phone answer becomes an event at most `read_minutes` plus about 3 minutes after you send it (the check runs inside the next `run`). Run time: the read step runs before the triggers are collected (so a page answer wakes the supervisor in the same run) and can take up to 240 s; the write step runs last, after the supervisor has been started, so it does not delay it. With the page on, one `run` can take several minutes in the worst case (read 240 s, then an upload of 120 s and write calls of 120 s each, every write call with one retry). Runs stay under `flock`, so a cron start that finds the previous run still busy does nothing, and the latencies above grow by that time.
 
 ### Requirements
 
