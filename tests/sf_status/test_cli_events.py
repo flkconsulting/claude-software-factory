@@ -671,3 +671,15 @@ def test_follow_up_with_nudge_and_duplicate(env, tmp_path):
         "follow_up", "fu-1", "done", "supervisor", "step-a", "s1")
     assert cli.main(_t3_fu()) == 1
     assert _kinds(env).count("follow_up") == 1
+
+
+def test_follow_up_step_is_free_text(env, tmp_path, capsys):
+    import json as _json
+    (tmp_path / ".claude" / "software-factory.json").write_text(_json.dumps({"server": {"nudge": True}}))
+    step = "check the deploy on server-a"
+    assert cli.main(["follow-up", "--project", "p", "--strand", "s1", "--id", "fu-1", "--on", "done",
+                     "--who", "human", step]) == 0
+    assert _t3_evs(env)[-1]["step"] == step
+    for bad in ("x" * 201, "a\nb", "  "):
+        assert cli.main(["follow-up", "--project", "p", "--strand", "s1", "--id", "fu-2", "--on", "done",
+                         "--who", "human", bad]) == 2

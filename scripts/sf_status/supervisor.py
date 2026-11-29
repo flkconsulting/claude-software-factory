@@ -19,7 +19,7 @@ from . import effects, events
 from .config import ServerConfig
 from . import projects
 
-TRIGGER_RE = re.compile(r"^[a-z]+(:[a-z0-9-]+)*$")
+TRIGGER_RE = re.compile(r"^[a-z]+(-[a-z]+)*(:[a-z0-9-]+)*$")
 TIME_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 RETRY = "retry"
 NOTICE_STRAND = "supervisor"

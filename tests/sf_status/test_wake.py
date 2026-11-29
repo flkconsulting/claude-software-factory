@@ -334,3 +334,14 @@ def test_rejected_approval_wakes_supervisor_project_only(tmp_path, proj):
     events.append(tmp_path, "beta", {"kind": "approval", "strand": "server", "short": "row-a", "decision": "rejected",
                                      "text": "no"}, T0)
     assert "rejected:row-a" not in wake.collect_triggers(cfg, [other], tmp_path, T0)
+
+
+def test_rejected_approval_with_unusable_short_raises_notice(tmp_path, proj):
+    cfg = ServerConfig(enabled=True, state_dir=tmp_path, usage_report=False)
+    events.append(tmp_path, "alpha", {"kind": "approval", "strand": "server", "short": "W1.2", "decision": "rejected",
+                                      "text": "no"}, T0)
+    t = wake.collect_triggers(cfg, [proj], tmp_path, T0)
+    assert not any(x.startswith("rejected:") for x in t)
+    wake.commit_triggers(tmp_path, t, T0)
+    notes = [e for e in events.read(tmp_path, "alpha")[0] if e["kind"] == "notice"]
+    assert len(notes) == 1 and "W1.2" in notes[0]["text"] and "rejection" in notes[0]["text"]

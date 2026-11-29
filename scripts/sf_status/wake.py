@@ -113,9 +113,12 @@ def collect_triggers(cfg: ServerConfig, projects: list[Project], state_dir: Path
             elif (kind == "review" and e.get("status") == "accepted" and events.valid_id(strand)
                   and isinstance(e.get("round"), int)):
                 add(f"review:{strand}:{e['round']}", False)
-            elif (kind == "approval" and e.get("decision") == "rejected" and isinstance(e.get("short"), str)
-                  and events.valid_id(e["short"].lower())):
-                add(f"rejected:{e['short'].lower()}", False)
+            elif kind == "approval" and e.get("decision") == "rejected" and isinstance(e.get("short"), str):
+                if events.valid_id(e["short"].lower()):
+                    add(f"rejected:{e['short'].lower()}", False)
+                else:
+                    found.notices.append((project.name, re.sub(r"[^A-Za-z0-9 _.-]", "?", e["short"])[:40],
+                                          "The rejection of the row"))
             elif kind == "stall" and events.valid_id(strand):
                 add(f"stall:{strand}", True)
         due = train.check(project, train_marks, now)
@@ -142,7 +145,8 @@ def collect_triggers(cfg: ServerConfig, projects: list[Project], state_dir: Path
                 add(f"approved:{short.lower()}", False)
             else:  # remembered with False so the warning comes once per row hash
                 rows[key] = False
-                found.notices.append((project.name, re.sub(r"[^A-Za-z0-9 _.-]", "?", short)[:40]))
+                found.notices.append((project.name, re.sub(r"[^A-Za-z0-9 _.-]", "?", short)[:40],
+                                      "The approval of the row"))
 
     last = _parse(stored.get("last_safety"))
     last_safety = stored.get("last_safety") if last else None
@@ -175,10 +179,10 @@ def commit_triggers(state_dir: Path, triggers: Triggers, now: datetime | None = 
         data.setdefault("parked", [])
         data.setdefault("last_run", None)
         _atomic(path, data)
-    for project, short in triggers.notices:
+    for project, short, what in triggers.notices:
         events.append(state_dir, project, {
             "kind": "notice", "strand": "server", "level": "warning", "title": "wave plan row skipped",
-            "text": f"Approved row with short {short!r} has no valid id (a-z, 0-9, hyphens) and starts nothing."}, when)
+            "text": f"{what} with short {short!r} has no valid id (a-z, 0-9, hyphens) and starts nothing."}, when)
     for project, level, title, text in triggers.train_notices:
         events.append(state_dir, project, {"kind": "notice", "strand": "server", "level": level,
                                            "title": title, "text": text}, when)

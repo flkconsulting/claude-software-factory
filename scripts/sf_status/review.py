@@ -41,6 +41,7 @@ def clean(text) -> str:
     t = _CONTROL.sub("", str(text))
     while "<<<" in t or ">>>" in t:
         t = t.replace("<<<", "").replace(">>>", "")
+    t = re.sub(r"(?m)^([ \t]*)#", r"\1\\#", t)  # a heading line must not look like a follow-up heading
     return t[:REMARK_MAX]
 
 
@@ -189,6 +190,14 @@ def _notice(state_dir: Path, project: str, strand: str, now: datetime) -> None:
         pass
 
 
+def _undelivered(state_dir: Path, project: str, strand: str) -> int:
+    try:
+        return sum(1 for e in events.read(state_dir, project)[0]
+                   if e.get("kind") == "undelivered" and e.get("strand") == strand)
+    except (OSError, ValueError):
+        return 0
+
+
 def process(cfg: ServerConfig, items: list[Project], state_dir: Path, now: datetime) -> None:
     """Deliver the remarks of every decided round to its strand, once; never raises."""
     try:
@@ -208,6 +217,7 @@ def process(cfg: ServerConfig, items: list[Project], state_dir: Path, now: datet
                 entry = marker.get(key) if isinstance(marker.get(key), dict) else {"tries": 0, "done": False}
                 if entry.get("done"):
                     continue
+                before = _undelivered(state_dir, project.name, strand)
                 try:
                     remarks = json.loads((round_dir(state_dir, project.name, strand, round_)
                                           / "remarks.json").read_text(encoding="utf-8"))
@@ -215,6 +225,10 @@ def process(cfg: ServerConfig, items: list[Project], state_dir: Path, now: datet
                 except Exception:
                     ok = False
                 if ok:
+                    entry["done"] = True
+                elif _undelivered(state_dir, project.name, strand) > before:
+                    # The follow-up was appended and its pointer sent, only the confirmation is missing.
+                    # Another follow-up would repeat the remarks; `nudge` resends the pointer (server.nudge).
                     entry["done"] = True
                 else:
                     entry["tries"] = int(entry.get("tries", 0)) + 1

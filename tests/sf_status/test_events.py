@@ -289,3 +289,12 @@ def test_existing_kinds_unchanged(state):
     with pytest.raises(ValueError):
         events.append(state, "p", {"kind": "answer", "strand": "s1", "question_id": "s1-1", "text": "x",
                                    "extra": 1})
+
+
+def test_follow_up_step_free_text_bounded(state):
+    events.append(state, "p", {"kind": "follow_up", "strand": "s1", "id": "f1", "on": "done", "who": "human",
+                               "step": "check the deploy on server-a"})
+    for bad in ("", "a\nb", "x" * 201, 5):
+        with pytest.raises(ValueError):
+            events.append(state, "p", {"kind": "follow_up", "strand": "s1", "id": "f2", "on": "done",
+                                       "who": "human", "step": bad})

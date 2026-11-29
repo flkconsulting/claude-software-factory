@@ -368,3 +368,10 @@ def test_triggers_lock_free_during_claude_run(env, monkeypatch):
     monkeypatch.setattr(effects, "run_claude", probe)
     assert supervisor.run_once(env.cfg, env.state, NOW) == "ok"
     assert seen == ["free"]  # cron can adopt new triggers while the supervisor works
+
+
+def test_follow_up_trigger_is_run(env):
+    env.set([("follow-up:fu-1", 0)])
+    assert supervisor.run_once(env.cfg, env.state, NOW) == "ok"
+    assert "follow-up:fu-1" in env.calls[0]["prompt"]
+    assert env.triggers()["open"] == []

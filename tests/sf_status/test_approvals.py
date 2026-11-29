@@ -150,13 +150,13 @@ def test_cli_decide_flow(env, capsys):
 def test_cli_decide_refusals(env, monkeypatch):
     base = ["approval", "decide", "--project", "proj-a", "--short", "a"]
     assert cli.main([*base, "--decision", "rejected"]) == 2  # text needed
-    assert cli.main([*base, "--decision", "rejected", "x" * 2001]) == 2
+    assert cli.main([*base, "--decision", "rejected", "x" * 3001]) == 2
     assert cli.main([*base, "--decision", "approved", "--by", "x|y"]) == 2
     monkeypatch.setenv("SF_SOURCE", "supervisor")
     assert cli.main([*base, "--decision", "approved"]) == 2
     assert cli.main(["approval", "request", "--project", "proj-a", "--strand", "s1", "--short", "a", "w"]) == 0
     monkeypatch.delenv("SF_SOURCE")
-    assert cli.main([*base, "--decision", "rejected", "--by", "Frank K.", "'; rm -rf $(x) `y`"]) == 0
+    assert cli.main([*base, "--decision", "rejected", "--by", "Person A.", "'; rm -rf $(x) `y`"]) == 0
     assert cli.main([*base, "--decision", "rejected", "again"]) == 1  # no longer open
 
 
@@ -174,3 +174,8 @@ def test_reject_already_decided_is_ignored(env):
     assert cli.main([*base, "--short", "b", "first"]) == 0  # requested by the cell
     assert cli.main([*base, "--short", "b", "second"]) == 1
     assert [i["target"] for i in evs(state, "ignored")] == ["approval:b"]
+
+
+def test_cli_reject_text_limited_in_bytes(env):
+    base = ["approval", "decide", "--project", "proj-a", "--short", "a", "--decision", "rejected"]
+    assert cli.main([*base, "\u00fc" * 1501]) == 2  # 3002 bytes

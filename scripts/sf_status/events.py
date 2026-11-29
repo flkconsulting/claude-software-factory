@@ -199,8 +199,10 @@ def _validate_new_kinds(kind: str, event: dict) -> None:
     elif kind == "follow_up":
         if event["on"] not in FOLLOW_UP_ON:
             raise ValueError(f"invalid follow-up trigger: {event['on']!r}")
-        if not valid_id(event["step"]):
-            raise ValueError(f"invalid step: {event['step']!r}")
+        step = event["step"]
+        if not (isinstance(step, str) and step.strip() and len(step) <= 200
+                and not any(c in step for c in "\r\n\x00") and step.isprintable()):
+            raise ValueError("step must be a single line of text, at most 200 characters")
         if event["who"] not in FOLLOW_UP_WHO:
             raise ValueError(f"invalid follow-up target: {event['who']!r}")
     elif kind == "nudge":

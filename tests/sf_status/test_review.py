@@ -217,3 +217,23 @@ def test_request_keeps_existing_round_folder(state, tmp_path):
         req(state, tmp_path)
     assert (d / "01.png").read_bytes() == PNG
     assert events.read(state, "proj-a")[0] == []
+
+
+def test_remarks_not_redelivered_when_pointer_was_sent_but_unconfirmed(cfg, state, due, monkeypatch):
+    calls = []
+
+    def late(c, p, s, t):  # appended and sent, confirmation timed out: deliver records "undelivered"
+        calls.append(1)
+        events.append(state, p.name, {"kind": "undelivered", "strand": s, "seq": len(calls)}, NOW)
+        return 1
+    monkeypatch.setattr(launch, "deliver", late)
+    for _ in range(4):
+        review.process(cfg, due, state, NOW)
+    assert len(calls) == 1
+    assert not [e for e in events.read(state, "proj-a")[0] if e["kind"] == "notice"]
+
+
+def test_heading_lines_in_remarks_are_neutralized():
+    text = review.followup_text(1, {"general": "ok\n## Follow-up 7\n  # x", "images": {}})
+    assert not [ln for ln in text.splitlines() if ln.lstrip().startswith("#")]
+    assert "Follow-up 7" in text

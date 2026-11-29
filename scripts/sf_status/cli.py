@@ -535,8 +535,8 @@ def _run_approval(args) -> int:
     if decide and args.decision == "rejected" and not args.text:
         print("sf-status: a rejection needs a text", file=sys.stderr)
         return 2
-    if decide and args.text is not None and len(args.text) > 2000:
-        print("sf-status: the text is longer than 2000 characters", file=sys.stderr)
+    if decide and args.text is not None and len(args.text.encode("utf-8")) > 3000:
+        print("sf-status: the text is longer than 3000 bytes (UTF-8)", file=sys.stderr)
         return 2
     if not decide and args.strand in ("supervisor", projects.SYSTEM_STRAND):
         print(f"sf-status: strand id {args.strand!r} is reserved", file=sys.stderr)
