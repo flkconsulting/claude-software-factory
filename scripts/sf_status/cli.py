@@ -610,10 +610,14 @@ def _add_watch(sub) -> None:
     wsub.add_parser("show", help="print the snapshot as text (never marks anything as seen)")
     ac = wsub.add_parser("act", help="send one action of the watcher to its server (answer, approve, ...)")
     ac.add_argument("--key", required=True, help="key of the item in the snapshot")
-    ac.add_argument("--action", required=True, choices=["answer", "approve", "suspend", "done", "dismiss"])
+    ac.add_argument("--action", required=True, choices=["answer", "approve", "suspend", "done", "dismiss", "accept",
+                                                        "remarks", "grant", "reject", "note"])
     val = ac.add_mutually_exclusive_group()
-    val.add_argument("--value", help="answer text or train version")
+    val.add_argument("--value", help="answer text, train version, remarks JSON, rejection text or note")
     val.add_argument("--value-stdin", action="store_true", help="read the value from stdin (UTF-8)")
+    im = wsub.add_parser("image", help="fetch one image of an image review (cached); prints JSON")
+    im.add_argument("--key", required=True, help="key of the review item in the snapshot")
+    im.add_argument("--name", required=True, help="image name, e.g. 01.png")
 
 
 def _run_watch_data(args) -> int:
@@ -644,7 +648,7 @@ def _watch_now() -> datetime:
 
 
 def _watch_snapshot(mark: bool) -> dict | None:
-    from .watch import act, config as wconfig, local, model, remote, seen
+    from .watch import act, config as wconfig, images, local, model, remote, seen
 
     try:
         home = Path.home()
@@ -663,11 +667,15 @@ def _watch_snapshot(mark: bool) -> dict | None:
         pruned = act.prune_pending(pending, act.items_by_key(first), servers, now)
         if pruned != pending:
             try:
-                act.save_pending(cfg, pruned)
+                pruned = act.save_pruned(cfg, pending, pruned)
             except OSError:
                 pass
         pending = pruned
     snap = model.build(cfg, servers, chats, reminders, agent, now, pending)
+    try:
+        images.prune(cfg, {i["key"] for i in act.items_by_key(snap).values() if i["kind"] == "review"}, now)
+    except Exception:
+        pass
     return seen.mark(snap, Path(cfg.state_dir) / "seen.json", save=mark)
 
 
@@ -708,9 +716,26 @@ def _run_watch_act(args) -> int:
     return 0
 
 
+def _run_watch_image(args) -> int:
+    from .watch import act, config as wconfig, images
+
+    try:
+        home = Path.home()
+    except (RuntimeError, KeyError):
+        print("sf-status: home folder unknown", file=sys.stderr)
+        return 1
+    cfg = wconfig.load_watch_config(home)
+    now = _watch_now()
+    item = act.build_items(cfg, act.cached_states(cfg), now).get(args.key)
+    result = (images.fetch(cfg, item, args.name, now) if item is not None
+              else {"ok": False, "message": act.STALE})
+    print(json.dumps(result, ensure_ascii=False))
+    return 0
+
+
 WATCH_COMMANDS: dict[str, Callable[[argparse.Namespace], int]] = {
     "data": _run_watch_data, "snapshot": _run_watch_snapshot, "show": _run_watch_show,
-    "act": _run_watch_act}
+    "act": _run_watch_act, "image": _run_watch_image}
 
 
 def _run_watch(args) -> int:

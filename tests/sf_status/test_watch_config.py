@@ -68,3 +68,13 @@ def test_section_not_an_object_and_garbage_file(tmp_path):
     assert c.interval_seconds == 120 and len(c.problems) == 1
     (tmp_path / ".claude" / "software-factory.json").write_text("{nope", encoding="utf-8")
     assert load_watch_config(tmp_path).problems == ()
+
+
+def test_person_default_valid_and_invalid(tmp_path):
+    assert load_watch_config(tmp_path).person == "human"
+    _write(tmp_path, {"watcher": {"person": "Frank K."}})
+    assert load_watch_config(tmp_path).person == "Frank K."
+    for bad in ("-x", "a\nb", 5, "x" * 41, ""):
+        _write(tmp_path, {"watcher": {"person": bad}})
+        c = load_watch_config(tmp_path)
+        assert c.person == "human" and any("watcher.person" in p for p in c.problems)

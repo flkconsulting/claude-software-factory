@@ -154,7 +154,7 @@ def test_only_configured_projects():
 
 def test_configured_project_without_data_listed_empty():
     snap = _snap(_data())
-    assert _proj(snap) == {"name": "p", "running": [], "yours": [], "done": []}
+    assert _proj(snap) == {"name": "p", "running": [], "yours": [], "done": [], "info": []}
 
 
 def test_unreachable_server_without_cache():
@@ -162,7 +162,7 @@ def test_unreachable_server_without_cache():
     snap = build(_cfg(), [st], [], [], False, NOW)
     assert snap["servers"] == [{"name": "s", "ok": False, "format": None, "fetched": None,
                                 "age_seconds": None, "stale": True, "error": "Connection refused"}]
-    assert _proj(snap) == {"name": "p", "running": [], "yours": [], "done": []}
+    assert _proj(snap) == {"name": "p", "running": [], "yours": [], "done": [], "info": []}
 
 
 def test_attention_format_strands():
@@ -340,3 +340,88 @@ def test_old_server_items_without_new_fields():
 
 def test_ssh_timeout_in_snapshot():
     assert _snap(_data())["ssh_timeout_seconds"] == _cfg().ssh_timeout_seconds
+
+
+def _extra(**kw):
+    d = _data()
+    d.update(kw)
+    return d
+
+
+def test_review_item_with_actions():
+    rev = {"project": "p", "strand": "s1", "round": 2, "title": "Startseite", "since": "2026-11-28T10:00:00Z",
+           "images": [{"name": "01.png", "caption": "Kopf"}, {"name": "../x.png", "caption": "bad"}]}
+    it = _proj(_snap(_extra(reviews=[rev])))["yours"][0]
+    assert it["key"] == "s/p/review/s1/2" and it["kind"] == "review" and it["group"] == "yours"
+    assert it["title"] == "Abnahme s1: Startseite"
+    assert it["actions"] == ["accept", "remarks"]
+    assert it["images"] == [{"name": "01.png", "caption": "Kopf"}]
+    assert it["ref"] == {"server": "s", "project": "p", "strand": "s1", "round": 2, "names": ["01.png"]}
+
+
+def test_approval_item_and_bad_short_has_no_actions():
+    ap = [{"project": "p", "short": "w2-a", "strand": "s1", "why": "Plan pruefen", "since": "2026-11-28T10:00:00Z"},
+          {"project": "p", "short": "-x", "strand": "s2", "why": "", "since": ""}]
+    y = {i["key"]: i for i in _proj(_snap(_extra(approvals=ap)))["yours"]}
+    ok = y["s/p/approval/w2-a"]
+    assert (ok["kind"], ok["title"], ok["detail"], ok["actions"]) == (
+        "approval", "Freigabe w2-a: s1", "Plan pruefen", ["grant", "reject"])
+    assert ok["ref"] == {"server": "s", "project": "p", "short": "w2-a"}
+    assert y["s/p/approval/-x"]["actions"] == []
+
+
+def test_supervisor_item_only_with_supervisor():
+    runs = [{"start": "2026-11-28T08:00:00Z", "end": "x", "result": "alt"},
+            {"start": "2026-11-28T09:30:00Z", "end": "x", "result": "ok"}]
+    projects = [{"project": "p", "supervisor": True, "budget_usd_day": 5, "usd_today": 1.5}]
+    it = _proj(_snap(_extra(runs=runs, projects=projects)))["running"][0]
+    assert (it["key"], it["kind"], it["title"], it["actions"]) == ("s/p/supervisor", "supervisor", "Supervisor", ["note"])
+    assert it["detail"] == "ok \u00b7 09:30" and it["ref"] == {"server": "s", "project": "p"}
+    off = [{"project": "p", "supervisor": False}]
+    assert _proj(_snap(_extra(runs=runs, projects=off)))["running"] == []
+
+
+def test_strand_facts_and_task_extras_and_info():
+    st = _strand(text="baut", wave=2, order=1, model="sonnet", progress=40, usd=1.2, topic="t")
+    att = {"questions": [], "tasks": [{"project": "p", "id": "t1", "title": "Mach"}], "notices": [], "strands": []}
+    d = _extra(strands=[st], attention=att,
+               tasks=[{"project": "p", "id": "t1", "why": "w", "priority": "high",
+                       "link": "https://example.org/a", "link_text": "Doku"},
+                      {"project": "p", "id": "t2", "why": "w", "priority": "normal", "link": "http://x", "link_text": ""}],
+               info=[{"project": "p", "kind": "ignored", "time": "2026-11-28T10:00:00Z", "strand": "s1", "text": "q1: doppelt (page)"},
+                     {"project": "p", "kind": "nudge", "time": "2026-11-28T10:05:00Z", "strand": None, "text": "angestossen"}])
+    p = _proj(_snap(d))
+    assert p["running"][0]["facts"] == ["Welle 2", "Reihenfolge 1", "Modell sonnet", "40 %", "1.20 USD"]
+    t = p["yours"][0]
+    assert (t["priority"], t["link"], t["link_text"]) == ("high", "https://example.org/a", "Doku")
+    assert [i["key"] for i in p["info"]] == ["s/p/info/2026-11-28T10:00:00Z/ignored/s1",
+                                              "s/p/info/2026-11-28T10:05:00Z/nudge/"]
+    assert all(i["actions"] == [] and i["group"] == "info" for i in p["info"])
+
+
+def test_http_link_is_dropped():
+    att = {"questions": [], "tasks": [{"project": "p", "id": "t1", "title": "Mach"}], "notices": [], "strands": []}
+    d = _extra(attention=att, tasks=[{"project": "p", "id": "t1", "link": "http://x", "link_text": "x"}])
+    t = _proj(_snap(d))["yours"][0]
+    assert "link" not in t
+
+
+def test_board_cost_and_server_cost():
+    d = _extra(board=[{"project": "p", "note": "n", "note_time": "t", "quota": "q", "tomorrow": ["a", "b"]}],
+               projects=[{"project": "p", "supervisor": False, "budget_usd_day": 5, "usd_today": 1.5}],
+               cost={"usd_today": 3.0, "opus_usd": 1.0})
+    snap = _snap(d)
+    p = _proj(snap)
+    assert p["board"] == {"note": "n", "quota": "q", "tomorrow": ["a", "b"]}
+    assert p["cost"] == {"usd_today": 1.5, "budget_usd_day": 5}
+    assert snap["servers"][0]["cost"] == {"usd_today": 3.0, "opus_usd": 1.0}
+
+
+def test_old_server_without_new_fields():
+    snap = _snap(_data([_strand(text="baut")]))
+    p = _proj(snap)
+    assert set(p) == {"name", "running", "yours", "done", "info"}
+    assert "facts" not in p["running"][0] and "cost" not in snap["servers"][0]
+    garbage = _extra(reviews="x", approvals=[1, {"short": 3}], board=None, info=[None], runs="r",
+                     projects=[{"project": "p", "supervisor": True}], cost=5)
+    _snap(garbage)  # must not raise

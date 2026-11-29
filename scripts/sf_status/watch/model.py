@@ -9,6 +9,7 @@ import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from sf_status.events import IMAGE_NAME_RE, SHORT_RE
 from sf_status.render import _line
 from sf_status.watch.config import WatchConfig
 from sf_status.watch.remote import ServerState
@@ -67,7 +68,34 @@ def _dicts(value) -> list[dict]:
     return [d for d in value if isinstance(d, dict)] if isinstance(value, list) else []
 
 
+def _number(value) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _facts(s: dict) -> list[str]:
+    """German one-liners for the strand fields a newer server sends; only present values."""
+    out: list[str] = []
+    for key, label in (("wave", "Welle"), ("order", "Reihenfolge"), ("model", "Modell")):
+        v = s.get(key)
+        if (_number(v) or (isinstance(v, str) and v.strip())):
+            out.append(f"{label} {_text(v)}")
+    if _number(s.get("progress")):
+        out.append(f"{s['progress']} %")
+    if _number(s.get("usd")):
+        out.append(f"{s['usd']:.2f} USD")
+    return out
+
+
 def _strand_item(srv: str, s: dict, now: datetime) -> dict | None:
+    it = _strand_base(srv, s, now)
+    if it is not None:
+        facts = _facts(s)
+        if facts:
+            it["facts"] = facts
+    return it
+
+
+def _strand_base(srv: str, s: dict, now: datetime) -> dict | None:
     p, name, state = s.get("project"), s.get("strand"), s.get("state")
     base = f"{srv}/{p}/strand/{name}/{state}"
     since = s.get("since")
@@ -133,7 +161,14 @@ def _server_items(srv: str, st: ServerState, now: datetime) -> list[dict]:
         it = _item(f"{srv}/{p}/task/{t.get('id')}", p, "yours", "task", t.get("title"), "", None, srv)
         it["ref"] = {"server": srv, "project": p, "id": str(t.get("id"))}
         it["actions"] = ["done"]
-        it["commands"] = _commands(tdetails.get((p, str(t.get("id"))), {}).get("why"))
+        d = tdetails.get((p, str(t.get("id"))), {})
+        it["commands"] = _commands(d.get("why"))
+        if isinstance(d.get("priority"), str) and d["priority"]:
+            it["priority"] = _text(d["priority"])
+        link = d.get("link")
+        if isinstance(link, str) and link.startswith("https://") and not any(c.isspace() for c in link):
+            it["link"] = link
+            it["link_text"] = _text(d.get("link_text"))
         out.append(it)
     for n in _dicts(att.get("notices")):
         p = n.get("project")
@@ -152,7 +187,95 @@ def _server_items(srv: str, st: ServerState, now: datetime) -> list[dict]:
         out.append(_item(f"{srv}/{p}/local/{loc.get('id')}", p, "yours", "local",
                          f"Lokaler Schritt {loc.get('step')}", f"{loc.get('branch')} @ {commit}",
                          loc.get("since"), srv))
+    out += _review_items(srv, data) + _approval_items(srv, data) + _supervisor_items(srv, data)
+    out += _info_items(srv, data)
     return [i for i in out if i is not None]
+
+
+def _review_items(srv: str, data: dict) -> list[dict]:
+    out = []
+    for r in _dicts(data.get("reviews")):
+        p, strand, rnd = r.get("project"), r.get("strand"), r.get("round")
+        if not (isinstance(rnd, int) and not isinstance(rnd, bool) and rnd >= 1 and isinstance(strand, str)):
+            continue
+        images = [{"name": i["name"], "caption": _text(i.get("caption"))} for i in _dicts(r.get("images"))
+                  if isinstance(i.get("name"), str) and IMAGE_NAME_RE.fullmatch(i["name"])]
+        it = _item(f"{srv}/{p}/review/{strand}/{rnd}", p, "yours", "review",
+                   f"Abnahme {strand}: {_text(r.get('title'))}", "", r.get("since"), srv)
+        it["images"] = images
+        it["actions"] = ["accept", "remarks"]
+        it["ref"] = {"server": srv, "project": p, "strand": strand, "round": rnd,
+                     "names": [i["name"] for i in images]}
+        out.append(it)
+    return out
+
+
+def _approval_items(srv: str, data: dict) -> list[dict]:
+    out = []
+    for a in _dicts(data.get("approvals")):
+        p, short, strand = a.get("project"), a.get("short"), str(a.get("strand") or "")
+        title = f"Freigabe {short}: {strand}" if strand else f"Freigabe {short}"
+        it = _item(f"{srv}/{p}/approval/{short}", p, "yours", "approval", title, a.get("why"),
+                   a.get("since") or None, srv)
+        it["ref"] = {"server": srv, "project": p, "short": short}
+        if isinstance(short, str) and SHORT_RE.fullmatch(short):
+            it["actions"] = ["grant", "reject"]
+        out.append(it)
+    return out
+
+
+def _latest_run(data: dict) -> dict | None:
+    runs = [r for r in _dicts(data.get("runs")) if isinstance(r.get("start"), str)]
+    return max(runs, key=lambda r: r["start"]) if runs else None
+
+
+def _supervisor_items(srv: str, data: dict) -> list[dict]:
+    run = _latest_run(data)
+    detail = ""
+    if run is not None:
+        at = _parse(run["start"])
+        hhmm = at.astimezone(timezone.utc).strftime("%H:%M") if at is not None else ""
+        detail = " \u00b7 ".join(x for x in (_text(run.get("result")), hhmm) if x)
+    out = []
+    for pr in _dicts(data.get("projects")):
+        p = pr.get("project")
+        if pr.get("supervisor") is not True or not isinstance(p, str):
+            continue
+        it = _item(f"{srv}/{p}/supervisor", p, "running", "supervisor", "Supervisor", detail,
+                   run["start"] if run else None, srv)
+        it["ref"] = {"server": srv, "project": p}
+        it["actions"] = ["note"]
+        out.append(it)
+    return out
+
+
+def _info_items(srv: str, data: dict) -> list[dict]:
+    out = []
+    for i in _dicts(data.get("info")):
+        kind, p = i.get("kind"), i.get("project")
+        if kind not in ("ignored", "nudge"):
+            continue
+        out.append(_item(f"{srv}/{p}/info/{i.get('time')}/{kind}/{i.get('strand') or ''}", p, "info",
+                         kind, i.get("text"), "", i.get("time"), srv))
+    return out
+
+
+def _project_extras(data: dict) -> dict[str, dict]:
+    """Per project the board lines and the cost a newer server sends."""
+    out: dict[str, dict] = {}
+    for b in _dicts(data.get("board")):
+        tomorrow = b.get("tomorrow")
+        out.setdefault(b.get("project"), {})["board"] = {
+            "note": _text(b.get("note")) if b.get("note") else None,
+            "quota": _text(b.get("quota")) if b.get("quota") else None,
+            "tomorrow": [_text(x) for x in tomorrow if isinstance(x, str)] if isinstance(tomorrow, list) else []}
+    for pr in _dicts(data.get("projects")):
+        usd, budget = pr.get("usd_today"), pr.get("budget_usd_day")
+        if _number(usd) or _number(budget):
+            out.setdefault(pr.get("project"), {})["cost"] = {
+                "usd_today": usd if _number(usd) else None,
+                "budget_usd_day": budget if _number(budget) else None}
+    return out
 
 
 def _chat_project(cfg: WatchConfig, chat: dict) -> str:
@@ -182,21 +305,26 @@ def _server_view(st: ServerState, interval: int, now: datetime) -> dict:
     at = _parse(st.fetched)
     age = int((now - at).total_seconds()) if at is not None else None
     stale = (not st.ok) or st.fetched is None or age is None or age > 2 * interval
-    return {"name": st.name, "ok": st.ok, "format": st.format, "fetched": st.fetched,
+    view = {"name": st.name, "ok": st.ok, "format": st.format, "fetched": st.fetched,
             "age_seconds": age, "stale": stale, "error": st.error}
+    cost = st.data.get("cost") if isinstance(st.data, dict) else None
+    if isinstance(cost, dict) and _number(cost.get("usd_today")):
+        view["cost"] = {"usd_today": cost["usd_today"],
+                        "opus_usd": cost["opus_usd"] if _number(cost.get("opus_usd")) else 0}
+    return view
 
 
 def build(cfg: WatchConfig, servers: list[ServerState], chats: list[dict], reminders: list[dict],
           agent_installed: bool, now: datetime, pending: dict[str, dict] | None = None) -> dict:
     pending = pending or {}
-    groups: dict[str, dict] = {p.name: {"name": p.name, "running": [], "yours": [], "done": []}
+    groups: dict[str, dict] = {p.name: {"name": p.name, "running": [], "yours": [], "done": [], "info": []}
                                for p in cfg.projects}
 
     def add(it: dict) -> None:
         if it["key"] in pending:
             it["pending"] = True
             it["actions"] = []
-        g = groups.setdefault(it["project"], {"name": it["project"], "running": [], "yours": [], "done": []})
+        g = groups.setdefault(it["project"], {"name": it["project"], "running": [], "yours": [], "done": [], "info": []})
         g[it["group"]].append(it)
 
     by_server = {s.name: s for s in servers}
@@ -205,6 +333,9 @@ def build(cfg: WatchConfig, servers: list[ServerState], chats: list[dict], remin
         for it in _server_items(srv_name, st, now):
             if it["project"] in mine:
                 add(it)
+        for name, extra in _project_extras(st.data if isinstance(st.data, dict) else {}).items():
+            if name in mine and name in groups:
+                groups[name].update(extra)
     for c in chats:
         project = _chat_project(cfg, c)
         it = _chat_item(project, c)

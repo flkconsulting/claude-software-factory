@@ -19,7 +19,7 @@ def _keys(snapshot: dict) -> list[str]:
 
 
 def _pending(snapshot: dict) -> set[str]:
-    return {i["key"] for p in snapshot.get("projects", []) for g in ("running", "yours", "done")
+    return {i["key"] for p in snapshot.get("projects", []) for g in ("running", "yours", "done", "info")
             for i in p.get(g, []) if i.get("pending")}
 
 

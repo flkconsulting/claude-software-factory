@@ -144,3 +144,10 @@ def test_act_cli_value_stdin(env, capsys, monkeypatch):
 def test_act_cli_unknown_key_exits_zero(env, capsys):
     assert cli.main(["watch", "act", "--key", "x", "--action", "done"]) == 0
     assert json.loads(capsys.readouterr().out)["ok"] is False
+
+
+def test_watch_image_unknown_key(env, capsys):
+    _settings(env)
+    assert cli.main(["watch", "image", "--key", "vm/p/review/s1/1", "--name", "01.png"]) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["ok"] is False and out["message"]

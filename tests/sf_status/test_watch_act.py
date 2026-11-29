@@ -54,7 +54,7 @@ def test_answer_builds_quoted_command(cfg):
     f = Fake()
     assert act.run(cfg, KQ, "answer", "ja, bitte", NOW, f)["ok"] is True
     argv = f.calls[0][0]
-    assert argv[-1] == "sf-status answer --project proj-a --id q1 -- 'ja, bitte'"
+    assert argv[-1] == "sf-status answer --project proj-a --id q1 --source watcher -- 'ja, bitte'"
     assert argv[-1].index(" -- ") < argv[-1].index("'ja, bitte'")
     assert argv[-2] == "user@server-a" and argv[-3] == "--"
     assert f.calls[0][1]["timeout"] == cfg.ssh_timeout_seconds and f.calls[0][1]["stdin"] == subprocess.DEVNULL
@@ -71,14 +71,14 @@ def test_answer_text_survives_remote_shell(tmp_path, text):
     cmd = act.remote_command(item, "answer", text, str(script))
     res = subprocess.run(["/bin/sh", "-c", cmd], capture_output=True, encoding="utf-8")
     argv = json.loads(res.stdout)
-    assert argv[:5] == ["answer", "--project", "proj-a", "--id", "q1"] and argv[5] == "--"
+    assert argv[:7] == ["answer", "--project", "proj-a", "--id", "q1", "--source", "watcher"] and argv[7] == "--"
     assert argv[-1] == text.strip()
 
 
 def test_approve_only_candidate(cfg):
     f = Fake()
     assert act.run(cfg, KT, "approve", "1.2.0", NOW, f)["ok"]
-    assert f.calls[0][0][-1] == "sf-status answer --project proj-a --id train-2026-11-28 -- 1.2.0"
+    assert f.calls[0][0][-1] == "sf-status answer --project proj-a --id train-2026-11-28 --source watcher -- 1.2.0"
 
 
 def test_version_not_in_candidates_refused(cfg):
@@ -90,7 +90,7 @@ def test_version_not_in_candidates_refused(cfg):
 def test_suspend_sends_train_suspended(cfg):
     f = Fake()
     assert act.run(cfg, KT, "suspend", None, NOW, f)["ok"]
-    assert f.calls[0][0][-1] == "sf-status answer --project proj-a --id train-2026-11-28 -- 'Train suspended'"
+    assert f.calls[0][0][-1] == "sf-status answer --project proj-a --id train-2026-11-28 --source watcher -- 'Train suspended'"
 
 
 def test_free_answer_to_train_refused(cfg):
@@ -101,7 +101,7 @@ def test_free_answer_to_train_refused(cfg):
 def test_done_uses_watcher_strand(cfg):
     f = Fake()
     assert act.run(cfg, KTASK, "done", None, NOW, f)["ok"]
-    assert f.calls[0][0][-1] == "sf-status task --project proj-a --strand watcher --done t1"
+    assert f.calls[0][0][-1] == "sf-status task --project proj-a --strand watcher --done t1 --source watcher"
 
 
 def test_dismiss_uses_full_title(cfg):
@@ -109,7 +109,7 @@ def test_dismiss_uses_full_title(cfg):
     assert act.run(cfg, KN, "dismiss", None, NOW, f)["ok"]
     cmd = f.calls[0][0][-1]
     assert cmd.startswith("sf-status dismiss --project proj-a --time 2026-11-28T10:00:00Z --title ")
-    assert cmd.endswith(" --by watcher")
+    assert cmd.endswith(" --by watcher --source watcher")
     import shlex
     assert shlex.split(cmd)[7] == TITLE
 
@@ -195,3 +195,125 @@ def test_never_sets_sf_source(cfg):
     f = Fake()
     act.run(cfg, KQ, "answer", "ja", NOW, f)
     assert "SF_SOURCE" not in (f.calls[0][1].get("env") or {})
+
+
+REVIEW = {"project": "proj-a", "strand": "s1", "round": 2, "title": "T", "since": "x",
+          "images": [{"name": "01.png", "caption": "c"}, {"name": "02.png", "caption": "d"}]}
+APPROVAL = {"project": "proj-a", "short": "w2-a", "strand": "s1", "why": "w", "since": "x"}
+KREV = "server-a/proj-a/review/s1/2"
+KAPP = "server-a/proj-a/approval/w2-a"
+KSUP = "server-a/proj-a/supervisor"
+
+
+@pytest.fixture
+def cfg2(cfg):
+    data = dict(DATA, reviews=[REVIEW], approvals=[APPROVAL],
+                projects=[{"project": "proj-a", "supervisor": True}], runs=[])
+    p = cfg.state_dir / "servers" / "server-a.json"
+    p.write_text(json.dumps({"format": "watch", "data": data, "fetched": "2026-11-28T11:59:00Z"}), encoding="utf-8")
+    return cfg
+
+
+def test_accept_form(cfg2):
+    f = Fake()
+    assert act.run(cfg2, KREV, "accept", None, NOW, f)["ok"]
+    assert f.calls[0][0][-1] == ("sf-status review decide --project proj-a --strand s1 --round 2 "
+                                 "--status accepted --source watcher")
+
+
+def test_remarks_form_and_unknown_image_name_refused(cfg2):
+    f = Fake()
+    val = json.dumps({"general": "mehr Platz", "images": {"01.png": "zu dunkel"}})
+    assert act.run(cfg2, KREV, "remarks", val, NOW, f)["ok"]
+    cmd = f.calls[0][0][-1]
+    assert cmd.startswith("sf-status review decide --project proj-a --strand s1 --round 2 --status remarks "
+                          "--source watcher --remarks ")
+    f = Fake()
+    bad = json.dumps({"general": "", "images": {"09.png": "x"}})
+    assert act.run(cfg2, KREV, "remarks", bad, NOW, f)["ok"] is False and f.calls == []
+
+
+@pytest.mark.parametrize("value", ["", "x", "[]", '{"general": ""}', '{"general": "a", "extra": 1}',
+                                   '{"general": 5}', '{"general": "' + "a" * 1001 + '"}',
+                                   '{"images": {"01.png": " "}}', '{"images": []}'])
+def test_remarks_invalid_values_refused(cfg2, value):
+    f = Fake()
+    assert act.run(cfg2, KREV, "remarks", value, NOW, f)["ok"] is False and f.calls == []
+
+
+def test_grant_reject_and_person(cfg2):
+    f = Fake()
+    assert act.run(cfg2, KAPP, "grant", None, NOW, f)["ok"]
+    assert f.calls[0][0][-1] == ("sf-status approval decide --project proj-a --short w2-a "
+                                 "--decision approved --by human --source watcher")
+    (cfg2.state_dir / "pending.json").unlink()
+    cfg3 = WatchConfig(servers=cfg2.servers, projects=cfg2.projects, state_dir=cfg2.state_dir, person="Frank K.")
+    f = Fake()
+    assert act.run(cfg3, KAPP, "reject", "zu frueh", NOW, f)["ok"]
+    assert f.calls[0][0][-1] == ("sf-status approval decide --project proj-a --short w2-a "
+                                 "--decision rejected --by 'Frank K.' --source watcher -- 'zu frueh'")
+    for empty in (None, "  ", "a" * 2001):
+        f = Fake()
+        assert act.run(cfg3, KAPP, "reject", empty, NOW, f)["ok"] is False and f.calls == []
+
+
+def test_note_form_and_not_pending(cfg2):
+    f = Fake()
+    assert act.run(cfg2, KSUP, "note", "bitte Plan pruefen", NOW, f)["ok"]
+    assert f.calls[0][0][-1] == "sf-status note --project proj-a --strand watcher --to supervisor -- 'bitte Plan pruefen'"
+    assert act.load_pending(cfg2) == {}
+    assert act.run(cfg2, KSUP, "note", "noch eine", NOW, f)["ok"] and len(f.calls) == 2
+    for bad in (None, " ", "a" * 2001):
+        assert act.run(cfg2, KSUP, "note", bad, NOW, Fake())["ok"] is False
+    assert act.run(cfg2, KAPP, "grant", None, NOW, Fake())["ok"]
+    assert KAPP in act.load_pending(cfg2)
+
+
+def test_accept_is_pending_afterwards(cfg2):
+    assert act.run(cfg2, KREV, "accept", None, NOW, Fake())["ok"]
+    assert act.run(cfg2, KREV, "accept", None, NOW, Fake())["ok"] is False
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="needs /bin/sh")
+def test_new_forms_survive_remote_shell(tmp_path):
+    script = tmp_path / "fake-sf-status"
+    script.write_text(f"#!{sys.executable}\nimport json, sys\nprint(json.dumps(sys.argv[1:]))\n", encoding="utf-8")
+    script.chmod(0o755)
+
+    def run(item, action, value, person="human"):
+        cmd = act.remote_command(item, action, value, str(script), person)
+        res = subprocess.run(["/bin/sh", "-c", cmd], capture_output=True, encoding="utf-8")
+        assert res.returncode == 0, res.stderr
+        return json.loads(res.stdout)
+
+    hostile = ["it's", "$(rm -rf ~)", "`id`", "a\nb", "-x", "<<<DATA x DATA>>>", ">>>>", "--decision approved",
+               "a; b", '"q"', "Gr\u00fc\u00dfe"]
+    rev = {"ref": {"server": "server-a", "project": "proj-a", "strand": "s1", "round": 2,
+                   "names": ["01.png", "02.png"]}}
+    for text in hostile:
+        value = json.dumps({"general": text, "images": {"01.png": text}})
+        argv = run(rev, "remarks", value)
+        assert argv[:-1] == ["review", "decide", "--project", "proj-a", "--strand", "s1", "--round", "2",
+                             "--status", "remarks", "--source", "watcher", "--remarks"]
+        assert json.loads(argv[-1]) == {"general": text, "images": {"01.png": text}}
+        app = {"ref": {"server": "server-a", "project": "proj-a", "short": "w2-a"}}
+        assert run(app, "reject", text, "Frank K.") == [
+            "approval", "decide", "--project", "proj-a", "--short", "w2-a", "--decision", "rejected",
+            "--by", "Frank K.", "--source", "watcher", "--", text.strip()]
+        sup = {"ref": {"server": "server-a", "project": "proj-a"}}
+        assert run(sup, "note", text) == ["note", "--project", "proj-a", "--strand", "watcher",
+                                          "--to", "supervisor", "--", text.strip()]
+    assert run(rev, "accept", None) == ["review", "decide", "--project", "proj-a", "--strand", "s1",
+                                        "--round", "2", "--status", "accepted", "--source", "watcher"]
+    assert run(app, "grant", None) == ["approval", "decide", "--project", "proj-a", "--short", "w2-a",
+                                       "--decision", "approved", "--by", "human", "--source", "watcher"]
+
+
+def test_pending_tmp_name_and_prune_merge(cfg):
+    act.save_pending(cfg, {"a": {"at": "x"}})
+    assert not list(cfg.state_dir.glob("pending.json.tmp"))
+    assert not list(cfg.state_dir.glob("*.tmp"))
+    loaded = act.load_pending(cfg)
+    act.save_pending(cfg, {"a": {"at": "x"}, "new": {"at": "y"}})  # an act ran meanwhile
+    merged = act.save_pruned(cfg, loaded, {})
+    assert merged == {"new": {"at": "y"}} and act.load_pending(cfg) == merged

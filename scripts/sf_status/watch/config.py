@@ -16,6 +16,8 @@ DEFAULT_INTERVAL = 120
 DEFAULT_SSH = "ssh"
 DEFAULT_SSH_TIMEOUT = 90
 DEFAULT_REMOTE = "sf-status"
+DEFAULT_PERSON = "human"
+PERSON_RE = re.compile(r"^[A-Za-z][A-Za-z .-]{0,39}$")  # same as `--by` of the server CLI
 REMOTE_RE = re.compile(r"^[A-Za-z0-9_./~-]+$")
 
 
@@ -42,6 +44,7 @@ class WatchConfig:
     projects: tuple[WatchProject, ...] = ()
     state_dir: Path = Path.home() / ".claude" / "software-factory" / "watcher"
     problems: tuple[str, ...] = ()
+    person: str = DEFAULT_PERSON
 
 
 def _id(value) -> bool:
@@ -156,4 +159,8 @@ def load_watch_config(home: Path | None = None) -> WatchConfig:
         ssh = DEFAULT_SSH
     servers = _servers(section.get("servers"), problems)
     projects = _projects(section.get("projects"), servers, home_dir, problems)
-    return WatchConfig(interval, ssh, timeout, servers, projects, state_dir, tuple(problems))
+    person = section.get("person", DEFAULT_PERSON)
+    if not (isinstance(person, str) and PERSON_RE.fullmatch(person)):
+        problems.append(f"watcher.person: ung\u00fcltig, Standard '{DEFAULT_PERSON}' verwendet")
+        person = DEFAULT_PERSON
+    return WatchConfig(interval, ssh, timeout, servers, projects, state_dir, tuple(problems), person)

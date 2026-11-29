@@ -1,8 +1,9 @@
 """Software-Factory-Watcher: the write actions of the buttons, sent to one server over ssh.
 
-Standard library only. Exactly four remote command forms exist (answer, task --done,
-dismiss; train approval and suspension are `answer`). Every value is shlex-quoted; the
-core never sets SF_SOURCE, so train answers count as the human's. `run` never raises.
+Standard library only. Exactly these remote command forms exist: answer, task --done, dismiss (train approval
+and suspension are `answer`), review decide, approval decide and note. Every value is
+shlex-quoted; the core never sets SF_SOURCE, so train answers count as the human's.
+`run` never raises.
 """
 from __future__ import annotations
 
@@ -13,7 +14,7 @@ import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
 
-from sf_status import train
+from sf_status import events, train
 from sf_status.watch import model, remote
 from sf_status.watch.config import WatchConfig
 from sf_status.watch.remote import ServerState
@@ -21,6 +22,8 @@ from sf_status.watch.remote import ServerState
 ANSWER_MAX = 2000
 SUSPEND_TEXT = "Train suspended"
 ACT_STRAND = "watcher"
+REMARK_MAX = 1000
+SOURCE = "--source watcher"
 PENDING_MAX_AGE = 3600
 STALE = "Eintrag nicht mehr aktuell, bitte aktualisieren"
 NOT_POSSIBLE = "Aktion f\u00fcr diesen Eintrag nicht m\u00f6glich"
@@ -36,20 +39,47 @@ def _need_no_value(value: str | None) -> None:
         raise ActError(NOT_POSSIBLE)
 
 
+def _free_text(value: str | None, what: str) -> str:
+    text = (value or "").strip()
+    if not text:
+        raise ActError(f"{what} ist leer")
+    if len(text) > ANSWER_MAX:
+        raise ActError(f"{what} ist zu lang (h\u00f6chstens {ANSWER_MAX} Zeichen)")
+    if "\x00" in text:
+        raise ActError(f"{what} enth\u00e4lt ein ung\u00fcltiges Zeichen")
+    return text
+
+
+def _remarks_json(ref: dict, value: str | None) -> str:
+    """The remarks the app sends ({"general": str, "images": {name: str}}), checked, as one JSON line."""
+    try:
+        raw = json.loads(value or "")
+    except ValueError:
+        raise ActError("Anmerkungen sind ung\u00fcltig") from None
+    if not isinstance(raw, dict) or set(raw) - {"general", "images"}:
+        raise ActError("Anmerkungen sind ung\u00fcltig")
+    general, images = raw.get("general", ""), raw.get("images", {})
+    if not isinstance(general, str) or not isinstance(images, dict):
+        raise ActError("Anmerkungen sind ung\u00fcltig")
+    names = ref.get("names") or []
+    for name, text in images.items():
+        if name not in names or not isinstance(text, str):
+            raise ActError("Anmerkung zu einem unbekannten Bild")
+    texts = [general, *images.values()]
+    if any(len(t) > REMARK_MAX or "\x00" in t for t in texts):
+        raise ActError(f"Eine Anmerkung ist zu lang (h\u00f6chstens {REMARK_MAX} Zeichen)")
+    if not any(t.strip() for t in texts):
+        raise ActError("Anmerkungen sind leer")
+    return json.dumps({"general": general, "images": dict(sorted(images.items()))}, ensure_ascii=True)
+
+
 def _text_for(item: dict, action: str, value: str | None) -> str | None:
-    """Validate the value of an action; return the answer text (answer/approve/suspend) or None."""
+    """Validate the value of an action; return the free text of answer/approve/suspend/reject/note, else None."""
     ref = item["ref"]
     if action == "answer":
-        text = (value or "").strip()
-        if not text:
-            raise ActError("Antwort ist leer")
-        if len(text) > ANSWER_MAX:
-            raise ActError(f"Antwort ist zu lang (h\u00f6chstens {ANSWER_MAX} Zeichen)")
-        if "\x00" in text:
-            raise ActError("Antwort enth\u00e4lt ein ung\u00fcltiges Zeichen")
         if train.QID_RE.match(str(ref.get("id"))):
             raise ActError(NOT_POSSIBLE)
-        return text
+        return _free_text(value, "Antwort")
     if action == "approve":
         cands = ref.get("candidates") or []
         if value not in cands or train.decide(value, cands) != ("approve", value):
@@ -60,23 +90,48 @@ def _text_for(item: dict, action: str, value: str | None) -> str | None:
         if train.decide(SUSPEND_TEXT, ref.get("candidates") or []) != ("skip", None):
             raise ActError(NOT_POSSIBLE)
         return SUSPEND_TEXT
-    if action in ("done", "dismiss"):
+    if action == "reject":
+        return _free_text(value, "Begr\u00fcndung")
+    if action == "note":
+        return _free_text(value, "Notiz")
+    if action in ("done", "dismiss", "accept", "grant"):
         _need_no_value(value)
         return None
+    if action == "remarks":
+        return _remarks_json(ref, value)
     raise ActError(NOT_POSSIBLE)
 
 
-def remote_command(item: dict, action: str, value: str | None, remote: str) -> str:
+def remote_command(item: dict, action: str, value: str | None, remote: str, person: str = "human") -> str:
     q = shlex.quote
     ref = item["ref"]
     text = _text_for(item, action, value)
     p = q(str(ref.get("project")))
-    if text is not None:
-        return f"{remote} answer --project {p} --id {q(str(ref.get('id')))} -- {q(text)}"
+    if action in ("answer", "approve", "suspend"):
+        return f"{remote} answer --project {p} --id {q(str(ref.get('id')))} {SOURCE} -- {q(text)}"
     if action == "done":
-        return f"{remote} task --project {p} --strand {ACT_STRAND} --done {q(str(ref.get('id')))}"
-    return (f"{remote} dismiss --project {p} --time {q(str(ref.get('time')))} "
-            f"--title {q(str(ref.get('title')))} --by watcher")
+        return (f"{remote} task --project {p} --strand {ACT_STRAND} --done {q(str(ref.get('id')))} "
+                f"{SOURCE}")
+    if action == "dismiss":
+        return (f"{remote} dismiss --project {p} --time {q(str(ref.get('time')))} "
+                f"--title {q(str(ref.get('title')))} --by watcher {SOURCE}")
+    if action in ("accept", "remarks"):
+        rnd, strand = ref.get("round"), ref.get("strand")
+        if not (isinstance(rnd, int) and not isinstance(rnd, bool) and rnd >= 1 and events.valid_id(strand)):
+            raise ActError(NOT_POSSIBLE)
+        status = "accepted" if action == "accept" else "remarks"
+        cmd = (f"{remote} review decide --project {p} --strand {q(strand)} --round {rnd} "
+               f"--status {status} {SOURCE}")
+        return cmd if text is None else f"{cmd} --remarks {q(text)}"
+    if action in ("grant", "reject"):
+        short = ref.get("short")
+        if not (isinstance(short, str) and events.SHORT_RE.fullmatch(short)):
+            raise ActError(NOT_POSSIBLE)
+        decision = "approved" if action == "grant" else "rejected"
+        cmd = (f"{remote} approval decide --project {p} --short {q(short)} --decision {decision} "
+               f"--by {q(person)} {SOURCE}")
+        return cmd if text is None else f"{cmd} -- {q(text)}"
+    return f"{remote} note --project {p} --strand {ACT_STRAND} --to supervisor -- {q(text)}"
 
 
 def _pending_path(cfg: WatchConfig) -> Path:
@@ -96,9 +151,18 @@ def load_pending(cfg: WatchConfig) -> dict[str, dict]:
 def save_pending(cfg: WatchConfig, pending: dict[str, dict]) -> None:
     path = _pending_path(cfg)
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
     tmp.write_text(json.dumps(pending, sort_keys=True, ensure_ascii=False), encoding="utf-8")
     os.replace(tmp, path)
+
+
+def save_pruned(cfg: WatchConfig, loaded: dict[str, dict], pruned: dict[str, dict]) -> dict[str, dict]:
+    """Save `pruned`, keeping entries another process (an act) added since `loaded` was read."""
+    fresh = load_pending(cfg)
+    merged = dict(pruned)
+    merged.update({k: v for k, v in fresh.items() if k not in loaded})
+    save_pending(cfg, merged)
+    return merged
 
 
 def _parse(value) -> datetime | None:
@@ -140,7 +204,7 @@ def cached_states(cfg: WatchConfig) -> list[ServerState]:
 
 
 def items_by_key(snap: dict) -> dict[str, dict]:
-    return {i["key"]: i for g in snap["projects"] for grp in ("running", "yours", "done") for i in g[grp]}
+    return {i["key"]: i for g in snap["projects"] for grp in ("running", "yours", "done", "info") for i in g[grp]}
 
 
 def build_items(cfg: WatchConfig, servers: list[ServerState], now: datetime,
@@ -165,7 +229,7 @@ def run(cfg: WatchConfig, key: str, action: str, value: str | None, now: datetim
         server = next((s for s in cfg.servers if s.name == item["ref"].get("server")), None)
         if server is None:
             return _fail(STALE)
-        command = remote_command(item, action, value, server.remote)
+        command = remote_command(item, action, value, server.remote, cfg.person)
         argv = remote._argv(cfg, server, command[len(server.remote) + 1:])
         try:
             res = run(argv, capture_output=True, encoding="utf-8", errors="replace",
@@ -176,12 +240,13 @@ def run(cfg: WatchConfig, key: str, action: str, value: str | None, now: datetim
             return _fail(f"ssh nicht startbar: {exc}")
         if res.returncode != 0:
             return _fail("Server: " + remote._last_line(res.stderr, f"Exit-Code {res.returncode}"))
-        pending[key] = {"at": now.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-                        "action": action}
-        try:
-            save_pending(cfg, pending)
-        except OSError:
-            pass
+        if action != "note":  # a note can be repeated, nothing becomes "done" for it
+            pending[key] = {"at": now.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                            "action": action}
+            try:
+                save_pending(cfg, pending)
+            except OSError:
+                pass
         return {"ok": True, "message": SUCCESS}
     except ActError as exc:
         return _fail(str(exc))
