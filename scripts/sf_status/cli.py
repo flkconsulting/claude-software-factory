@@ -1256,6 +1256,18 @@ def _run_local(args) -> int:
     return 0
 
 
+def _add_page(sub) -> None:
+    p = sub.add_parser("page", help="phone page (off unless page.slug is set)")
+    psub = p.add_subparsers(dest="page_command", required=True)
+    psub.add_parser("init", help="set the page up")
+    psub.add_parser("baseline", help="record the current page state as the baseline")
+
+
+def _run_page(args) -> int:
+    print("sf-status: not implemented yet", file=sys.stderr)
+    return 2
+
+
 # name -> (function adding the subparser, function running it with parsed args)
 # Later tasks append their own entries here.
 COMMANDS: dict[str, tuple[Callable, Callable[[argparse.Namespace], int]]] = {
@@ -1285,6 +1297,7 @@ COMMANDS: dict[str, tuple[Callable, Callable[[argparse.Namespace], int]]] = {
     "launch": (_add_launch, _run_launch),
     "deliver": (_add_deliver, _run_deliver),
     "local": (_add_local, _run_local),
+    "page": (_add_page, _run_page),
 }
 
 
