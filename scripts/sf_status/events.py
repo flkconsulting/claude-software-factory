@@ -16,24 +16,51 @@ LOCAL_STATES = ("ok", "failed")
 STATES = ("running", "waiting", "blocked", "done")
 LEVELS = ("approval", "decision", "info", "warning")
 
+SOURCES = ("cli", "watcher", "page")
+IMAGE_NAME_RE = re.compile(r"^(0[1-9]|1[0-2])\.png$")
+SHORT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$")  # wave-plan short as used in keys and argv; never starts with "-"
+SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+PRIORITIES = ("high", "normal", "low")
+REVIEW_STATUSES = ("accepted", "remarks")
+DECISIONS = ("approved", "rejected")
+FOLLOW_UP_ON = ("done", "blocked")
+FOLLOW_UP_WHO = ("supervisor", "human")
+NUDGE_CASES = ("hung", "undelivered")
+LINK_MAX = 500
+CAPTION_MAX = 120
+TOMORROW_LINES = 6
+TOMORROW_LINE_MAX = 200
+
 # kind -> (required fields, optional fields); time/project/strand/kind are common
 SCHEMA: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
     "report": (("state", "text"), ("progress", "branch", "waiting_for", "source")),
-    "start": (("topic", "text"), ("wave",)),
+    "start": (("topic", "text"), ("wave", "order", "model")),
     "question": (("id", "question", "background", "recommendation"), ()),
-    "answer": (("question_id", "text"), ()),
-    "task": (("id", "title", "why"), ()),
-    "task_done": (("id",), ()),
+    "answer": (("question_id", "text"), ("source",)),
+    "task": (("id", "title", "why"), ("priority", "link", "link_text")),
+    "task_done": (("id",), ("source",)),
     "notice": (("level", "title", "text"), ()),
-    "dismiss": (("notice_time", "notice_title"), ("by",)),
+    "dismiss": (("notice_time", "notice_title"), ("by", "source")),
     "stall": (("session", "minutes"), ()),
     "local_request": (("id", "step", "branch", "commit"), ("note",)),
     "local_result": (("request_id", "state", "text"), ()),
     "delivered": (("seq",), ()),
     "project_added": ((), ()),
     "project_removed": ((), ()),
+    "review_request": (("round", "title", "images"), ()),
+    "review": (("round", "status"), ("source", "remarks")),
+    "approval_request": (("short", "text"), ()),
+    "approval": (("short", "decision"), ("source", "text", "by")),
+    "ignored": (("target", "reason"), ("source",)),
+    "follow_up": (("id", "on", "step", "who"), ()),
+    "follow_up_due": (("follow_up_id",), ()),
+    "nudge": (("case", "text"), ("delivered",)),
+    "undelivered": (("seq",), ()),
+    "note": (("text",), ("to", "id")),
+    "quota": (("text",), ()),
+    "tomorrow": (("lines",), ()),
 }
-ID_FIELDS = ("id", "question_id", "request_id")
+ID_FIELDS = ("id", "question_id", "request_id", "follow_up_id")
 
 
 def valid_id(value) -> bool:
@@ -85,11 +112,120 @@ def _validate(project: str, event: dict) -> None:
             raise ValueError(f"invalid commit: {event['commit']!r}")
     if kind == "local_result" and event["state"] not in LOCAL_STATES:
         raise ValueError(f"invalid local state: {event['state']!r}")
+    _validate_new_kinds(kind, event)
     progress = event.get("progress")
     if progress is not None and (
         not isinstance(progress, int) or isinstance(progress, bool) or not 0 <= progress <= 100
     ):
         raise ValueError("progress must be an integer from 0 to 100")
+
+
+def _text(event: dict, name: str) -> None:
+    value = event[name]
+    if not isinstance(value, str) or not value:
+        raise ValueError(f"{name} must be a non-empty string")
+
+
+def _round(event: dict) -> None:
+    value = event["round"]
+    if not isinstance(value, int) or isinstance(value, bool) or value < 1:
+        raise ValueError("round must be an integer from 1")
+
+
+def _short(event: dict) -> None:
+    if not (isinstance(event["short"], str) and SHORT_RE.fullmatch(event["short"])):
+        raise ValueError(f"invalid short: {event['short']!r}")
+
+
+def _validate_images(images) -> None:
+    if not isinstance(images, list) or not 1 <= len(images) <= 12:
+        raise ValueError("images must be a list of 1 to 12 entries")
+    for image in images:
+        if not isinstance(image, dict) or set(image) != {"name", "caption", "sha256"}:
+            raise ValueError("each image needs exactly name, caption and sha256")
+        if not (isinstance(image["name"], str) and IMAGE_NAME_RE.fullmatch(image["name"])):
+            raise ValueError(f"invalid image name: {image['name']!r}")
+        if not (isinstance(image["caption"], str) and len(image["caption"]) <= CAPTION_MAX):
+            raise ValueError(f"image caption must be a string of at most {CAPTION_MAX} characters")
+        if not (isinstance(image["sha256"], str) and SHA256_RE.fullmatch(image["sha256"])):
+            raise ValueError("image sha256 must be 64 lowercase hex digits")
+
+
+def _validate_link(link) -> None:
+    if not (isinstance(link, str) and link.startswith("https://") and len(link) <= LINK_MAX
+            and not any(c.isspace() for c in link)):
+        raise ValueError(f"link must start with https://, have no whitespace and be at most {LINK_MAX} characters")
+
+
+def _validate_new_kinds(kind: str, event: dict) -> None:
+    if "source" in event and kind != "report" and event["source"] not in SOURCES:
+        raise ValueError(f"invalid source: {event['source']!r}")
+    if kind == "start":
+        order = event.get("order")
+        if "order" in event and not (isinstance(order, int) and not isinstance(order, bool) and order >= 1):
+            raise ValueError("order must be an integer from 1")
+        if "model" in event:
+            _text(event, "model")
+    elif kind == "task":
+        if "priority" in event and event["priority"] not in PRIORITIES:
+            raise ValueError(f"invalid priority: {event['priority']!r}")
+        if "link" in event:
+            _validate_link(event["link"])
+        if "link_text" in event:
+            _text(event, "link_text")
+    elif kind == "review_request":
+        _round(event)
+        _text(event, "title")
+        _validate_images(event["images"])
+    elif kind == "review":
+        _round(event)
+        if event["status"] not in REVIEW_STATUSES:
+            raise ValueError(f"invalid review status: {event['status']!r}")
+        if "remarks" in event and not isinstance(event["remarks"], bool):
+            raise ValueError("remarks must be true or false")
+    elif kind == "approval_request":
+        _short(event)
+        _text(event, "text")
+    elif kind == "approval":
+        _short(event)
+        if event["decision"] not in DECISIONS:
+            raise ValueError(f"invalid decision: {event['decision']!r}")
+        for name in ("text", "by"):
+            if name in event and not isinstance(event[name], str):
+                raise ValueError(f"{name} must be a string")
+    elif kind == "ignored":
+        _text(event, "target")
+        _text(event, "reason")
+    elif kind == "follow_up":
+        if event["on"] not in FOLLOW_UP_ON:
+            raise ValueError(f"invalid follow-up trigger: {event['on']!r}")
+        if not valid_id(event["step"]):
+            raise ValueError(f"invalid step: {event['step']!r}")
+        if event["who"] not in FOLLOW_UP_WHO:
+            raise ValueError(f"invalid follow-up target: {event['who']!r}")
+    elif kind == "nudge":
+        if event["case"] not in NUDGE_CASES:
+            raise ValueError(f"invalid nudge case: {event['case']!r}")
+        _text(event, "text")
+        if "delivered" in event and not isinstance(event["delivered"], bool):
+            raise ValueError("delivered must be true or false")
+    elif kind == "undelivered":
+        seq = event["seq"]
+        if not isinstance(seq, int) or isinstance(seq, bool) or seq < 1:
+            raise ValueError("seq must be an integer from 1")
+    elif kind == "note":
+        _text(event, "text")
+        if "to" in event and event["to"] != "supervisor":
+            raise ValueError(f"invalid note target: {event['to']!r}")
+    elif kind == "quota":
+        if not isinstance(event["text"], str):
+            raise ValueError("text must be a string (empty clears)")
+    elif kind == "tomorrow":
+        lines = event["lines"]
+        if not isinstance(lines, list) or len(lines) > TOMORROW_LINES or not all(
+                isinstance(x, str) and len(x) <= TOMORROW_LINE_MAX for x in lines):
+            raise ValueError(f"lines must be a list of at most {TOMORROW_LINES} strings of at most "
+                             f"{TOMORROW_LINE_MAX} characters")
 
 
 def append(state_dir: Path, project: str, event: dict, now: datetime | None = None) -> dict:

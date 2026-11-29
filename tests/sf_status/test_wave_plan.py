@@ -1,6 +1,6 @@
 import hashlib
 
-from sf_status.wave_plan import parse_wave_plan
+from sf_status.wave_plan import parse_wave_plan, set_cell
 
 HEADER = ("| short | strand | approval | starts when | branch | migrations | may change |\n"
           "| --- | --- | --- | --- | --- | --- | --- |\n")
@@ -60,3 +60,47 @@ def test_tickets_column_optional():
     assert r.row_hash == hashlib.sha1(row2.encode()).hexdigest()[:12]
     again = parse_wave_plan("# other plan\n\n" + h + row2 + "\n")[0]
     assert again.row_hash == r.row_hash
+
+
+PLAN = ("| short | strand | approval | review | branch |\n| --- | --- | --- | --- | --- |\n"
+        "| A1 | One | requested | yes | feature/a |\n")
+
+
+def test_review_and_requested_columns():
+    (row,) = parse_wave_plan(PLAN)
+    assert row.review and row.requested and not row.approved
+
+
+def test_review_and_requested_default_false():
+    (row,) = parse_wave_plan(HEADER + "| w1 | api | yes | after w0 | feature/api | none | src/api |\n")
+    assert not row.review and not row.requested
+    (row,) = parse_wave_plan(PLAN.replace("requested", "Requested (supervisor)").replace("yes", "no"))
+    assert row.requested and not row.review
+
+
+def test_row_hash_unchanged_by_new_columns():
+    row_text = "| A1 | One | requested | yes | feature/a |"
+    (row,) = parse_wave_plan(PLAN)
+    assert row.row_hash == hashlib.sha1(row_text.encode()).hexdigest()[:12]
+
+
+def test_set_cell_changes_one_cell_only():
+    out = set_cell(PLAN, "A1", "approval", "yes (human, 2026-12-01, watcher)")
+    assert out == PLAN.replace("| requested |", "| yes (human, 2026-12-01, watcher) |")
+    assert set_cell(PLAN, "B9", "approval", "yes") is None
+    assert set_cell(PLAN, "A1", "nope", "yes") is None
+    (row,) = parse_wave_plan(out)
+    assert row.approved and not row.requested
+
+
+def test_set_cell_keeps_line_endings_and_other_rows():
+    plan = PLAN.replace("\n", "\r\n") + "| A2 | Two | requested | no | feature/b |\r\n"
+    out = set_cell(plan, "A2", "approval", "yes")
+    assert out == plan.replace("| A2 | Two | requested |", "| A2 | Two | yes |")
+    assert set_cell(plan, "A1", "approval", "no") == plan.replace("| requested | yes |", "| no | yes |", 1)
+
+
+def test_set_cell_refuses_table_breaking_value():
+    import pytest
+    with pytest.raises(ValueError):
+        set_cell(PLAN, "A1", "approval", "yes | no")

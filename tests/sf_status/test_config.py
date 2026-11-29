@@ -116,3 +116,14 @@ def test_ticket_critical_hours_default_and_validation(monkeypatch, tmp_path, cap
     monkeypatch.setenv("HOME", str(tmp_path))
     assert main(["config", "ticket_critical_hours"]) == 0
     assert capsys.readouterr().out.strip() == "24"
+
+
+def test_nudge_default_false(tmp_path):
+    assert load_server_config(tmp_path).nudge is False
+
+
+def test_nudge_can_be_enabled_and_bad_value_ignored(tmp_path):
+    write_cfg(tmp_path, {"server": {"nudge": True}})
+    assert load_server_config(tmp_path).nudge is True
+    write_cfg(tmp_path, {"server": {"nudge": "yes"}})
+    assert load_server_config(tmp_path).nudge is False

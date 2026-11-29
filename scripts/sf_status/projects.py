@@ -1,5 +1,6 @@
 """Project registry: <state>/projects.json, registration rules, path lookup."""
 import json
+import math
 import os
 import re
 from dataclasses import asdict, dataclass, field, replace
@@ -17,6 +18,8 @@ TRAIN_DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 TRAIN_KEYS = ("train", "train_day", "train_time", "train_tz", "train_skip")
 TIME_RE = re.compile(r"([01][0-9]|2[0-3]):([0-5][0-9])", re.ASCII)  # use fullmatch
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+PORTS_RE = re.compile(r"(\d{1,5})-(\d{1,5})", re.ASCII)  # use fullmatch
+SETTING_KEYS = ("docker_prefix", "ports", "budget_usd_day")
 
 
 class ProjectError(Exception):
@@ -38,6 +41,9 @@ class Project:
     train_time: str = "18:00"
     train_tz: str = "Europe/Berlin"
     train_skip: list[str] = field(default_factory=list)
+    docker_prefix: str = ""
+    ports: str = ""  # "A-B", the port range the project's containers may use
+    budget_usd_day: float | None = None
 
 
 def _file(state_dir: Path) -> Path:
@@ -69,6 +75,12 @@ def _from_dict(d: dict) -> Project:
         raise ValueError("never_touch must be a list")
     if not isinstance(p.train_skip, list) or not all(isinstance(x, str) for x in p.train_skip):
         raise ValueError("train_skip must be a list of strings")
+    for key in ("docker_prefix", "ports"):
+        if not isinstance(getattr(p, key), str):
+            raise ValueError(f"{key} must be a string")
+    if p.budget_usd_day is not None and (
+            not isinstance(p.budget_usd_day, (int, float)) or isinstance(p.budget_usd_day, bool)):
+        raise ValueError("budget_usd_day must be a number")
     return p
 
 
@@ -158,6 +170,54 @@ def check_train(p: Project) -> None:
         raise ProjectError("train on needs supervisor yes (the supervisor asks the train question)")
 
 
+def parse_ports(text: str) -> tuple[int, int]:
+    """'A-B' as (A, B); 1024 <= A <= B <= 65535."""
+    m = PORTS_RE.fullmatch(str(text).strip())
+    if not m:
+        raise ProjectError(f"ports {text!r}: use a range A-B, e.g. 9100-9199")
+    low, high = int(m.group(1)), int(m.group(2))
+    if low < 1024 or high > 65535 or low > high:
+        raise ProjectError(f"ports {text!r}: range invalid (1024 to 65535, A at most B)")
+    return low, high
+
+
+def _prefix_collides(a: str, b: str) -> bool:
+    return a == b or a.startswith(b + "-") or b.startswith(a + "-")
+
+
+def check_settings(p: Project, others: list[Project]) -> None:
+    """Docker prefix, port range and budget of p against the other registered projects."""
+    if p.docker_prefix:
+        if not NAME_RE.match(p.docker_prefix):
+            raise ProjectError("docker prefix: only a-z, 0-9 and single hyphens (not at the start or end)")
+        for o in others:
+            if o.docker_prefix and _prefix_collides(p.docker_prefix, o.docker_prefix):
+                raise ProjectError(f"docker prefix {p.docker_prefix!r} collides with {o.docker_prefix!r} "
+                                   f"of project {o.name!r} (equal, or one starts with the other plus a hyphen)")
+    if p.ports:
+        low, high = parse_ports(p.ports)
+        for o in others:
+            if o.ports:
+                try:
+                    o_low, o_high = parse_ports(o.ports)
+                except ProjectError:
+                    continue
+                if low <= o_high and o_low <= high:
+                    raise ProjectError(f"ports {p.ports} overlap {o.ports} of project {o.name!r}")
+    if p.budget_usd_day is not None and not (math.isfinite(p.budget_usd_day) and p.budget_usd_day > 0):
+        raise ProjectError("budget must be a finite number above 0 (USD per day)")
+
+
+def check_folder_root(folder: Path, root: Path) -> None:
+    """The folder must lie below <root>/<company>, not be the root itself or outside it."""
+    try:
+        rel = Path(folder).relative_to(root)
+    except ValueError:
+        raise ProjectError(f"folder {folder} must lie under {root}/<company>/") from None
+    if not rel.parts:
+        raise ProjectError(f"folder {folder} is the root itself; it must lie under {root}/<company>/")
+
+
 def check(project: Project, existing: list[Project]) -> None:
     if not NAME_RE.match(project.name):
         raise ProjectError("name: only a-z, 0-9 and single hyphens (not at the start or end)")
@@ -180,6 +240,7 @@ def check(project: Project, existing: list[Project]) -> None:
     if project.supervisor and not (project.approval_quote or "").strip():
         raise ProjectError("supervisor yes needs the human approval quoted verbatim (--approval-quote)")
     check_train(project)
+    check_settings(project, existing)
     if not has_gitleaks_pre_push(folder):
         raise ProjectError("the repository has no executable pre-push hook containing gitleaks "
                            "(core.hooksPath or .git/hooks); install scripts/git-hooks/pre-push "
@@ -194,16 +255,17 @@ def add(state_dir: Path, project: Project) -> None:
 
 
 def update(state_dir: Path, name: str, changes: dict) -> Project:
-    """Change the train settings of a registered project."""
+    """Change the train, docker prefix, port range or budget of a registered project."""
     items = load_strict(state_dir)
     old = next((p for p in items if p.name == name), None)
     if old is None:
         raise ProjectError(f"project {name!r} is not registered")
-    extra = set(changes) - set(TRAIN_KEYS)
+    extra = set(changes) - set(TRAIN_KEYS) - set(SETTING_KEYS)
     if extra:
         raise ProjectError(f"cannot change {', '.join(sorted(extra))}")
     new = replace(old, **changes)
     check_train(new)
+    check_settings(new, [p for p in items if p.name != name])
     _save(state_dir, [new if p.name == name else p for p in items])
     return new
 
@@ -226,3 +288,17 @@ def project_for_path(items: list[Project], path: Path) -> str | None:
             if best is None or len(folder) > best[0]:
                 best = (len(folder), p.name)
     return best[1] if best else None
+
+
+def strand_for_path(items: list[Project], path: Path) -> tuple[str, str] | None:
+    """(project, short) when path is '<folder>-<short>' or below it and short is a valid id."""
+    target = str(path).rstrip("/")
+    best: tuple[int, str, str] | None = None
+    for p in items:
+        folder = p.folder.rstrip("/")
+        if not target.startswith(folder + "-"):
+            continue
+        short = target[len(folder) + 1:].split("/", 1)[0]
+        if events.valid_id(short) and (best is None or len(folder) > best[0]):
+            best = (len(folder), p.name, short)
+    return (best[1], best[2]) if best else None

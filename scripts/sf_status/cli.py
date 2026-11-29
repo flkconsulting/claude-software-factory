@@ -523,6 +523,24 @@ def _train_changes(args) -> dict:
     return out
 
 
+def _setting_options(p) -> None:
+    p.add_argument("--docker-prefix", help="prefix of the project's docker containers and networks")
+    p.add_argument("--ports", help="port range A-B for the project's containers")
+    p.add_argument("--budget-usd-day", type=float, help="daily budget in USD")
+
+
+def _setting_changes(args) -> dict:
+    """Only the docker prefix, port range and budget options that were given."""
+    out: dict = {}
+    if args.docker_prefix is not None:
+        out["docker_prefix"] = args.docker_prefix
+    if args.ports is not None:
+        out["ports"] = args.ports
+    if args.budget_usd_day is not None:
+        out["budget_usd_day"] = args.budget_usd_day
+    return out
+
+
 def _add_project(sub) -> None:
     p = sub.add_parser("project", help="register, remove or list projects")
     ps = p.add_subparsers(dest="project_command", required=True)
@@ -535,10 +553,13 @@ def _add_project(sub) -> None:
     a.add_argument("--approval-quote")
     a.add_argument("--wave-plan", default="planning/wave-plan.md")
     a.add_argument("--never-touch", default="")
+    a.add_argument("--folder-root", help="projects root: the folder must lie under <root>/<company>/ (check only, not stored)")
     _train_options(a)
-    st = ps.add_parser("set", help="change the train settings of a project")
+    _setting_options(a)
+    st = ps.add_parser("set", help="change the train, docker prefix, port range or budget of a project")
     st.add_argument("--project", required=True)
     _train_options(st)
+    _setting_options(st)
     r = ps.add_parser("remove", help="unregister a project (its event file stays)")
     r.add_argument("name")
     ps.add_parser("list", help="list registered projects")
@@ -551,17 +572,21 @@ def _run_project(args) -> int:
     state_dir = cfg.state_dir
     try:
         if args.project_command == "add":
+            folder = os.path.realpath(os.path.expanduser(args.folder))
+            if args.folder_root is not None:
+                projects.check_folder_root(Path(folder), Path(os.path.realpath(os.path.expanduser(args.folder_root))))
             projects.add(state_dir, projects.Project(
-                name=args.name, title=args.title, folder=os.path.realpath(os.path.expanduser(args.folder)),
+                name=args.name, title=args.title, folder=folder,
                 main_branch=args.main_branch, supervisor=args.supervisor == "yes",
                 approval_quote=args.approval_quote, wave_plan=args.wave_plan,
                 never_touch=[x.strip() for x in args.never_touch.split(",") if x.strip()],
-                **_train_changes(args)))
+                **_train_changes(args), **_setting_changes(args)))
         elif args.project_command == "set":
-            changes = _train_changes(args)
+            changes = {**_train_changes(args), **_setting_changes(args)}
             if not changes:
                 print("sf-status: project set needs at least one option (--train, --train-day, "
-                      "--train-time, --train-tz, --train-skip)", file=sys.stderr)
+                      "--train-time, --train-tz, --train-skip, --docker-prefix, --ports, --budget-usd-day)",
+                      file=sys.stderr)
                 return 2
             projects.update(state_dir, args.project, changes)
         elif args.project_command == "remove":
@@ -571,6 +596,12 @@ def _run_project(args) -> int:
                 line = f"{p.name}\t{p.title}\t{p.folder}\tsupervisor={'yes' if p.supervisor else 'no'}"
                 if p.train:
                     line += f"\ttrain={p.train_day} {p.train_time} {p.train_tz}"
+                if p.docker_prefix:
+                    line += f"\tdocker={p.docker_prefix}"
+                if p.ports:
+                    line += f"\tports={p.ports}"
+                if p.budget_usd_day is not None:
+                    line += f"\tbudget={p.budget_usd_day:g}"
                 print(line)
     except (projects.ProjectError, OSError, ValueError) as e:
         print(f"sf-status: {e}", file=sys.stderr)

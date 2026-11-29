@@ -340,3 +340,106 @@ def test_from_dict_rejects_wrong_types(env):
         assert projects.load(env) == []
         assert key in (env / "run.log").read_text()
         (env / "run.log").unlink()
+
+
+def _add(env, tmp_path, name, *extra):
+    return cli.main(add_args(make_repo(tmp_path / name), name, *extra))
+
+
+def test_new_fields_default_and_old_registry_loads(env):
+    (env / "projects.json").write_text(json.dumps({"projects": [{"name": "alpha", "title": "A", "folder": "/x"}]}))
+    (p,) = projects.load(env)
+    assert (p.docker_prefix, p.ports, p.budget_usd_day) == ("", "", None)
+
+
+def test_add_with_settings_and_list(env, tmp_path, capsys):
+    assert _add(env, tmp_path, "proj-a", "--docker-prefix", "pa", "--ports", "9100-9199",
+                "--budget-usd-day", "12.5") == 0
+    (p,) = projects.load(env)
+    assert (p.docker_prefix, p.ports, p.budget_usd_day) == ("pa", "9100-9199", 12.5)
+    capsys.readouterr()
+    assert cli.main(["project", "list"]) == 0
+    assert capsys.readouterr().out.rstrip("\n").endswith("docker=pa\tports=9100-9199\tbudget=12.5")
+
+
+def test_list_unchanged_without_settings(env, tmp_path, capsys):
+    assert _add(env, tmp_path, "proj-a") == 0
+    capsys.readouterr()
+    assert cli.main(["project", "list"]) == 0
+    out = capsys.readouterr().out
+    assert "docker=" not in out and "ports=" not in out and "budget=" not in out
+
+
+def test_ports_overlap_refused(env, tmp_path, capsys):
+    assert _add(env, tmp_path, "proj-a", "--ports", "9100-9199") == 0
+    capsys.readouterr()
+    assert _add(env, tmp_path, "proj-b", "--ports", "9150-9250") == 1
+    assert "proj-a" in capsys.readouterr().err
+    assert _add(env, tmp_path, "proj-c", "--ports", "9200-9299") == 0
+
+
+def test_docker_prefix_collision_refused(env, tmp_path, capsys):
+    assert _add(env, tmp_path, "proj-a", "--docker-prefix", "pa") == 0
+    capsys.readouterr()
+    assert _add(env, tmp_path, "proj-b", "--docker-prefix", "pa-web") == 1
+    assert "proj-a" in capsys.readouterr().err
+    assert _add(env, tmp_path, "proj-c", "--docker-prefix", "Bad_Prefix") == 1
+    assert _add(env, tmp_path, "proj-d", "--docker-prefix", "pab") == 0
+
+
+@pytest.mark.parametrize("text", ["9100", "9100-", "a-b", "1023-2000", "9200-9100", "9000-65536", "-5-10"])
+def test_parse_ports_rejects(text):
+    with pytest.raises(ProjectError):
+        projects.parse_ports(text)
+
+
+def test_parse_ports_ok():
+    assert projects.parse_ports("9100-9199") == (9100, 9199)
+    assert projects.parse_ports("1024-1024") == (1024, 1024)
+
+
+@pytest.mark.parametrize("value", ["0", "-3", "nan", "inf"])
+def test_budget_must_be_positive_and_finite(env, tmp_path, capsys, value):
+    assert _add(env, tmp_path, "proj-a", "--budget-usd-day", value) == 1
+    assert projects.load(env) == []
+
+
+def test_set_changes_settings_and_rechecks_others(env, tmp_path, capsys):
+    assert _add(env, tmp_path, "proj-a", "--ports", "9100-9199", "--docker-prefix", "pa") == 0
+    assert _add(env, tmp_path, "proj-b", "--ports", "9200-9299") == 0
+    capsys.readouterr()
+    assert cli.main(["project", "set", "--project", "proj-b", "--ports", "9150-9250"]) == 1
+    assert "proj-a" in capsys.readouterr().err
+    assert cli.main(["project", "set", "--project", "proj-b", "--docker-prefix", "pa-x"]) == 1
+    assert cli.main(["project", "set", "--project", "proj-b", "--docker-prefix", "pb", "--budget-usd-day", "5"]) == 0
+    b = next(p for p in projects.load(env) if p.name == "proj-b")
+    assert (b.docker_prefix, b.ports, b.budget_usd_day) == ("pb", "9200-9299", 5.0)
+    # a project may keep its own values (not compared with itself)
+    assert cli.main(["project", "set", "--project", "proj-a", "--ports", "9100-9199"]) == 0
+
+
+def test_folder_root_needs_company_level(env, tmp_path, capsys):
+    root = tmp_path / "root"
+    with pytest.raises(ProjectError):
+        projects.check_folder_root(root, root)
+    with pytest.raises(ProjectError):
+        projects.check_folder_root(tmp_path / "elsewhere" / "x", root)
+    projects.check_folder_root(root / "firma-a" / "x", root)
+    projects.check_folder_root(root / "firma-a", root)
+    capsys.readouterr()
+    assert cli.main(add_args(make_repo(root / "flat"), "proj-a", "--folder-root", str(root))) == 0
+    assert cli.main(add_args(make_repo(tmp_path / "outside"), "proj-b", "--folder-root", str(root))) == 1
+    assert "root" in capsys.readouterr().err
+    assert [p.name for p in projects.load(env)] == ["proj-a"]
+    assert "\"folder_root\"" not in (env / "projects.json").read_text()
+
+
+def test_strand_for_path(tmp_path):
+    ps = [proj(tmp_path / "app", name="proj-a"), proj(tmp_path / "other", name="proj-b")]
+    assert projects.strand_for_path(ps, tmp_path / "app-s1" / "src") == ("proj-a", "s1")
+    assert projects.strand_for_path(ps, tmp_path / "app-s1") == ("proj-a", "s1")
+    assert projects.strand_for_path(ps, tmp_path / "other-s2") == ("proj-b", "s2")
+    assert projects.strand_for_path(ps, tmp_path / "app") is None
+    assert projects.strand_for_path(ps, tmp_path / "app" / "sub") is None
+    assert projects.strand_for_path(ps, tmp_path / "app-S_1") is None
+    assert projects.strand_for_path(ps, tmp_path / "elsewhere-s1") is None

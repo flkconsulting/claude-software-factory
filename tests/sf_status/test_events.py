@@ -183,3 +183,109 @@ def test_dismiss_event_validated(state):
     assert events.append(state, "p", {**ok, "by": "frank"})["by"] == "frank"
     with pytest.raises(ValueError):
         events.append(state, "p", {**ok, "by": ""})
+
+
+IMG = {"name": "01.png", "caption": "start page", "sha256": "a" * 64}
+
+
+def test_review_request_needs_valid_images(state):
+    events.append(state, "p", {"kind": "review_request", "strand": "s1", "round": 1, "title": "UI", "images": [IMG]})
+    bad_images = ([], [IMG] * 13, [{**IMG, "name": "../x.png"}], [{**IMG, "name": "13.png"}],
+                  [{**IMG, "sha256": "zz"}], [{**IMG, "caption": "x" * 121}], [{"name": "01.png"}], "01.png")
+    for bad in bad_images:
+        with pytest.raises(ValueError):
+            events.append(state, "p", {"kind": "review_request", "strand": "s1", "round": 2, "title": "UI",
+                                       "images": bad})
+    for bad_round in (0, "1", True):
+        with pytest.raises(ValueError):
+            events.append(state, "p", {"kind": "review_request", "strand": "s1", "round": bad_round,
+                                       "title": "UI", "images": [IMG]})
+
+
+def test_review_status_and_round(state):
+    events.append(state, "p", {"kind": "review", "strand": "s1", "round": 1, "status": "remarks",
+                               "remarks": True, "source": "watcher"})
+    for bad in ({"status": "later"}, {"round": 0}, {"remarks": "yes"}):
+        with pytest.raises(ValueError):
+            events.append(state, "p", {"kind": "review", "strand": "s1", "round": 1, "status": "accepted", **bad})
+
+
+@pytest.mark.parametrize("kind, extra", [
+    ("answer", {"question_id": "s1-1", "text": "x"}),
+    ("task_done", {"id": "t1"}),
+    ("dismiss", {"notice_time": "t", "notice_title": "n"}),
+    ("review", {"round": 1, "status": "accepted"}),
+    ("approval", {"short": "A1", "decision": "approved"}),
+    ("ignored", {"target": "t", "reason": "r"}),
+])
+def test_source_must_be_known(state, kind, extra):
+    for good in events.SOURCES:
+        events.append(state, "p", {"kind": kind, "strand": "s1", **extra, "source": good})
+    with pytest.raises(ValueError):
+        events.append(state, "p", {"kind": kind, "strand": "s1", **extra, "source": "mail"})
+
+
+def test_report_source_unchanged(state):
+    events.append(state, "p", {**_report(), "source": "report-file"})
+
+
+def test_task_link_must_be_https(state):
+    base = {"kind": "task", "strand": "s1", "id": "t1", "title": "x", "why": "y"}
+    events.append(state, "p", {**base, "link": "https://example.test/a?b=1", "link_text": "open", "priority": "high"})
+    for bad in ("file:///etc/passwd", "http://example.test", "https://a b", "https://x/" + "a" * 500):
+        with pytest.raises(ValueError):
+            events.append(state, "p", {**base, "link": bad})
+    with pytest.raises(ValueError):
+        events.append(state, "p", {**base, "priority": "urgent"})
+
+
+def test_tomorrow_at_most_six_lines(state):
+    events.append(state, "p", {"kind": "tomorrow", "strand": "supervisor", "lines": ["a"] * 6})
+    for bad in (["a"] * 7, ["x" * 201], "text", [1]):
+        with pytest.raises(ValueError):
+            events.append(state, "p", {"kind": "tomorrow", "strand": "supervisor", "lines": bad})
+
+
+def test_approval_short_and_decision(state):
+    events.append(state, "p", {"kind": "approval_request", "strand": "supervisor", "short": "A1", "text": "go?"})
+    events.append(state, "p", {"kind": "approval", "strand": "supervisor", "short": "A1", "decision": "rejected",
+                               "text": "later", "by": "human"})
+    for bad in ("-rf", "", "a b", "x" * 41):
+        with pytest.raises(ValueError):
+            events.append(state, "p", {"kind": "approval_request", "strand": "supervisor", "short": bad,
+                                       "text": "go?"})
+    with pytest.raises(ValueError):
+        events.append(state, "p", {"kind": "approval", "strand": "supervisor", "short": "A1", "decision": "maybe"})
+
+
+def test_follow_up_and_nudge_and_misc_kinds(state):
+    events.append(state, "p", {"kind": "follow_up", "strand": "s1", "id": "f1", "on": "done", "step": "s1-l1",
+                               "who": "supervisor"})
+    events.append(state, "p", {"kind": "follow_up_due", "strand": "s1", "follow_up_id": "f1"})
+    events.append(state, "p", {"kind": "nudge", "strand": "s1", "case": "hung", "text": "x", "delivered": False})
+    events.append(state, "p", {"kind": "undelivered", "strand": "s1", "seq": 3})
+    events.append(state, "p", {"kind": "note", "strand": "supervisor", "text": "hi", "to": "supervisor", "id": "n1"})
+    events.append(state, "p", {"kind": "quota", "strand": "server", "text": ""})
+    events.append(state, "p", {"kind": "start", "strand": "s1", "topic": "t", "text": "x", "order": 2,
+                               "model": "sonnet"})
+    for bad in ({"kind": "follow_up", "id": "f1", "on": "later", "step": "s1-l1", "who": "human"},
+                {"kind": "follow_up", "id": "f1", "on": "done", "step": "s1-l1", "who": "nobody"},
+                {"kind": "follow_up", "id": "F 1", "on": "done", "step": "s1-l1", "who": "human"},
+                {"kind": "follow_up_due", "follow_up_id": "../x"},
+                {"kind": "nudge", "case": "tired", "text": "x"},
+                {"kind": "nudge", "case": "hung", "text": "x", "delivered": "no"},
+                {"kind": "undelivered", "seq": 0},
+                {"kind": "note", "text": "hi", "to": "human"},
+                {"kind": "note", "text": "hi", "id": "N 1"},
+                {"kind": "quota", "text": None},
+                {"kind": "start", "topic": "t", "text": "x", "order": 0}):
+        with pytest.raises(ValueError):
+            events.append(state, "p", {"strand": "s1", **bad})
+
+
+def test_existing_kinds_unchanged(state):
+    events.append(state, "p", {"kind": "answer", "strand": "s1", "question_id": "s1-1", "text": "x"})
+    events.append(state, "p", {"kind": "task", "strand": "s1", "id": "t1", "title": "x", "why": "y"})
+    with pytest.raises(ValueError):
+        events.append(state, "p", {"kind": "answer", "strand": "s1", "question_id": "s1-1", "text": "x",
+                                   "extra": 1})

@@ -22,6 +22,7 @@ class ServerConfig:
     local_notice_hours: int = 8
     ticket_critical_hours: int = 24
     usage_report: bool = True
+    nudge: bool = False  # the watcher may nudge a hung strand or re-deliver a pointer
     auto_compact_window: int = 200000
     state_dir: Path = Path(DEFAULT_STATE_DIR)
 
