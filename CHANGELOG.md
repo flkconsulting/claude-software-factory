@@ -19,6 +19,7 @@ All notable changes to this project are documented in this file.
 - Watcher app: the core timeout follows `ssh_timeout_seconds`; server lines turn stale with "Stand von HH:MM" when the core fails; autostart on first start only in the packaged app and not when the settings file is unreadable; shown notifications are kept until clicked or closed; notification text names the project.
 
 ### Fixed
+- `deliver`: a follow-up counts as delivered only when its pointer is in the scrollback and no longer in the input field (a dimmed suggestion is not input). A pointer stuck in the field gets one Enter, never a second typing; if it still sits there after the wait, `deliver` exits 1 and appends an `undelivered` event. New `launch.resend` for a repeated pointer.
 - Train answer `Train suspended` now skips the train as documented (skip word `suspended`).
 
 ## [0.8.1]

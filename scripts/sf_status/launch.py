@@ -6,7 +6,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import collect, effects, events, train
+from . import collect, effects, events, pane, train
 from .config import ServerConfig
 from .projects import Project, project_for_path
 
@@ -90,12 +90,32 @@ def deliver(cfg: ServerConfig, project: Project, strand: str, text: str, wait_s:
     pointer = f"Read follow-up {seq} in {start_file}."
     if not effects.tmux_send(session, pointer):
         return _fail(f"cannot send to tmux session {session}")
-    # Poll during the wait: a fast strand answers within seconds and scrolls the pointer out of the
-    # visible pane, so a single look at the end would miss it. The first sighting counts.
+    return _confirm(cfg, project, strand, session, seq, pointer, start_file, wait_s)
+
+
+def _confirm(cfg: ServerConfig, project: Project, strand: str, session: str, seq: int, pointer: str,
+             start_file: Path, wait_s: float) -> int:
+    """Wait until the pointer is in the scrollback and no longer in the input field.
+
+    Poll during the wait: a fast strand answers within seconds and scrolls the pointer out of the visible
+    pane, so a single look at the end would miss it. A pointer stuck in the input field (Enter swallowed)
+    gets one Enter, never a second typing. A dimmed suggestion in the field is not input."""
     wanted = "".join(pointer.split())  # the pane may wrap the line
     deadline = time.monotonic() + wait_s
-    while wanted not in "".join((effects.capture_pane(session) or "").split()):
+    enter_sent = False
+    while True:
+        seen = wanted in "".join((effects.capture_history(session) or "").split())
+        stuck = wanted in "".join(pane.input_field(effects.capture_pane_escapes(session) or "").split())
+        if seen and not stuck:
+            break
+        if stuck and not enter_sent:
+            enter_sent = True
+            effects.send_enter(session)
         if time.monotonic() >= deadline:
+            try:
+                events.append(Path(cfg.state_dir), project.name, {"kind": "undelivered", "strand": strand, "seq": seq})
+            except (OSError, ValueError):
+                pass
             return _fail(f"follow-up {seq} did not arrive in {session}; it stays in {start_file}")
         time.sleep(min(DELIVER_POLL_S, max(deadline - time.monotonic(), 0)))
     try:
@@ -103,3 +123,23 @@ def deliver(cfg: ServerConfig, project: Project, strand: str, text: str, wait_s:
     except (OSError, ValueError) as e:
         return _fail(f"delivered but the event was not written: {e}")
     return 0
+
+
+def resend(cfg: ServerConfig, project: Project, strand: str, seq: int, wait_s: float = 20) -> int:
+    """Send only the pointer of an existing follow-up again, with the same delivery checks."""
+    if not events.valid_id(strand):
+        return _fail(f"invalid strand name {strand!r}")
+    start_file = _start_file(cfg, project, strand)
+    try:
+        body = start_file.read_text(encoding="utf-8")
+    except OSError as e:
+        return _fail(f"cannot read {start_file}: {e}")
+    if not any(line.strip() == f"{FOLLOWUP_HEADING}{seq}" for line in body.splitlines()):
+        return _fail(f"follow-up {seq} does not exist in {start_file}")
+    session = f"{project.name}-{strand}"
+    if session not in [name for name, _ in effects.tmux_sessions()]:
+        return _fail(f"tmux session {session} does not exist")
+    pointer = f"Read follow-up {seq} in {start_file}."
+    if not effects.tmux_send(session, pointer):
+        return _fail(f"cannot send to tmux session {session}")
+    return _confirm(cfg, project, strand, session, seq, pointer, start_file, wait_s)

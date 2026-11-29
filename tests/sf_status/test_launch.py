@@ -14,6 +14,8 @@ class Fake:
         self.sent = []
         self.pane = ""
         self.deliver_ok = True
+        self.field = ""  # capture-pane output with escapes
+        self.enters = []
 
 
 @pytest.fixture
@@ -28,7 +30,9 @@ def fake(monkeypatch):
             f.pane += text + "\n"
         return True
     monkeypatch.setattr(effects, "tmux_send", send)
-    monkeypatch.setattr(effects, "capture_pane", lambda s: f.pane)
+    monkeypatch.setattr(effects, "capture_history", lambda s: f.pane)
+    monkeypatch.setattr(effects, "capture_pane_escapes", lambda s: f.field)
+    monkeypatch.setattr(effects, "send_enter", lambda s: f.enters.append(s) or True)
     return f
 
 
@@ -163,7 +167,7 @@ def test_deliver_unconfirmed_exit_1(cfg, project, worktree, fake, capsys):
     assert launch.deliver(cfg, project, "alpha", "x", wait_s=0) == 1
     err = capsys.readouterr().err
     assert err.count("\n") == 1 and "Traceback" not in err
-    assert events.read(Path(cfg.state_dir), "demo")[0] == []
+    assert [(e["kind"], e["seq"]) for e in events.read(Path(cfg.state_dir), "demo")[0]] == [("undelivered", 1)]
 
 
 class Clock:
@@ -183,7 +187,7 @@ def test_deliver_accepts_pointer_seen_before_it_scrolls_away(cfg, project, workt
     clock = Clock()
     monkeypatch.setattr(launch.time, "monotonic", lambda: clock.now)
     monkeypatch.setattr(launch.time, "sleep", clock.sleep)
-    monkeypatch.setattr(effects, "capture_pane",
+    monkeypatch.setattr(effects, "capture_history",
                         lambda s: f"Read follow-up 1 in {sf}.\n" if clock.now < 5 else "answer text only\n")
     assert launch.deliver(cfg, project, "alpha", "x", wait_s=20) == 0
     evs, _ = events.read(Path(cfg.state_dir), "demo")
@@ -201,7 +205,57 @@ def test_deliver_gives_up_after_wait(cfg, project, worktree, fake, monkeypatch, 
     assert launch.deliver(cfg, project, "alpha", "x", wait_s=20) == 1
     assert "did not arrive" in capsys.readouterr().err
     assert 20 <= sum(clock.slept) <= 22
-    assert events.read(Path(cfg.state_dir), "demo")[0] == []
+    assert [(e["kind"], e["seq"]) for e in events.read(Path(cfg.state_dir), "demo")[0]] == [("undelivered", 1)]
+
+
+SEP = "\u2500" * 20
+
+
+def test_deliver_pointer_stuck_sends_enter_once(cfg, project, worktree, fake, monkeypatch, capsys):
+    sf = start_file(cfg)
+    live(fake, worktree)
+    fake.field = f"{SEP}\n\u276f Read follow-up 1 in {sf}.\n{SEP}\n"
+    clock = Clock()
+    monkeypatch.setattr(launch.time, "monotonic", lambda: clock.now)
+    monkeypatch.setattr(launch.time, "sleep", clock.sleep)
+    assert launch.deliver(cfg, project, "alpha", "x", wait_s=20) == 1
+    assert len(fake.sent) == 1 and fake.enters == ["demo-alpha"]
+    assert "did not arrive" in capsys.readouterr().err
+    evs, _ = events.read(Path(cfg.state_dir), "demo")
+    assert [(e["kind"], e["seq"]) for e in evs] == [("undelivered", 1)]
+
+
+def test_deliver_enter_unsticks_pointer(cfg, project, worktree, fake, monkeypatch):
+    sf = start_file(cfg)
+    live(fake, worktree)
+    stuck = f"{SEP}\n\u276f Read follow-up 1 in {sf}.\n{SEP}\n"
+    fake.field = stuck
+    monkeypatch.setattr(launch.time, "sleep", lambda s: None)
+    monkeypatch.setattr(effects, "send_enter", lambda s: fake.enters.append(s) or setattr(fake, "field", "") or True)
+    assert launch.deliver(cfg, project, "alpha", "x", wait_s=20) == 0
+    assert fake.enters == ["demo-alpha"] and len(fake.sent) == 1
+
+
+def test_deliver_counts_only_sent_pointer(cfg, project, worktree, fake):
+    sf = start_file(cfg)
+    live(fake, worktree)
+    # a dimmed suggestion repeating the pointer is not input
+    fake.field = f"{SEP}\n\u276f \x1b[2mRead follow-up 1 in {sf}.\x1b[0m\n{SEP}\n"
+    assert launch.deliver(cfg, project, "alpha", "x", wait_s=0) == 0
+    assert fake.enters == []
+    evs, _ = events.read(Path(cfg.state_dir), "demo")
+    assert [(e["kind"], e["seq"]) for e in evs] == [("delivered", 1)]
+
+
+def test_resend_sends_only_pointer_of_existing_followup(cfg, project, worktree, fake):
+    sf = start_file(cfg)
+    live(fake, worktree)
+    assert launch.deliver(cfg, project, "alpha", "First", wait_s=0) == 0
+    fake.sent.clear()
+    assert launch.resend(cfg, project, "alpha", 1, wait_s=0) == 0
+    assert fake.sent == [("demo-alpha", f"Read follow-up 1 in {sf}.")]
+    assert sf.read_text(encoding="utf-8").count("## Follow-up") == 1
+    assert launch.resend(cfg, project, "alpha", 2, wait_s=0) == 1
 
 
 def test_deliver_without_session(cfg, project, fake, capsys):

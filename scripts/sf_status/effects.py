@@ -86,6 +86,47 @@ def capture_pane(session: str) -> str | None:
     return r.stdout if r and r.returncode == 0 else None
 
 
+def capture_pane_escapes(session: str) -> str | None:
+    """Visible pane with escape sequences (colours, dimming), lines joined."""
+    r = _run(["tmux", "capture-pane", "-p", "-e", "-J", "-t", f"{session}:"])
+    return r.stdout if r and r.returncode == 0 else None
+
+
+def capture_history(session: str, lines: int = 400) -> str | None:
+    """Visible pane plus the last `lines` lines of scrollback, plain text, lines joined."""
+    r = _run(["tmux", "capture-pane", "-p", "-J", "-S", f"-{int(lines)}", "-t", f"{session}:"])
+    return r.stdout if r and r.returncode == 0 else None
+
+
+def send_enter(session: str) -> bool:
+    r = _run(["tmux", "send-keys", "-t", f"{session}:", "Enter"])
+    return bool(r and r.returncode == 0)
+
+
+def child_process_names(session: str) -> list[str]:
+    """Command names of all processes below the pane processes of a session; [] on any failure."""
+    r = _run(["tmux", "list-panes", "-t", f"{session}:", "-F", "#{pane_pid}"])
+    if r is None or r.returncode != 0:
+        return []
+    roots = {ln.strip() for ln in r.stdout.splitlines() if ln.strip().isdigit()}
+    ps = _run(["ps", "-A", "-o", "pid=,ppid=,comm="])
+    if not roots or ps is None or ps.returncode != 0:
+        return []
+    kids: dict[str, list[tuple[str, str]]] = {}
+    for ln in ps.stdout.splitlines():
+        parts = ln.split(None, 2)
+        if len(parts) == 3:
+            kids.setdefault(parts[1], []).append((parts[0], parts[2].strip()))
+    names, seen, todo = [], set(roots), list(roots)
+    while todo:
+        for pid, comm in kids.get(todo.pop(), []):
+            if pid not in seen:
+                seen.add(pid)
+                names.append(comm)
+                todo.append(pid)
+    return names
+
+
 # Variables that identify the running (outer) session; auth, provider and config variables are not listed.
 SESSION_ENV_NAMES = ("SF_SOURCE", "CLAUDECODE", "CLAUDE_PID", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SESSION_ID",
                      "CLAUDE_CODE_CHILD_SESSION", "CLAUDE_CODE_CHILD_NOTES_DIR", "CLAUDE_CODE_SESSION_ATTENDED",
