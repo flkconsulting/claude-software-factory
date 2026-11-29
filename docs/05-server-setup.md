@@ -277,12 +277,12 @@ Its state is in `<state-dir>/markers/nudge.json`. Without the setting nothing of
 
 ## Notes, quota, tomorrow
 
-- `sf-status note --project <project> [--to supervisor] "<text>"`: a note on the board. With `--to supervisor` (the project needs a supervisor) a note id is printed and the supervisor wakes as `note:<id>`; its text is untrusted data for the supervisor.
-- `sf-status quota --project <project> "<text>"` sets the quota line of the board; `sf-status quota --project <project> --clear` removes it.
-- `sf-status tomorrow --project <project> "<line>" ...` sets 1 to 6 lines for tomorrow (each at most 200 characters).
+- `sf-status note --project <project> --strand <short> [--to supervisor] "<text>"`: a note on the board. With `--to supervisor` (the project needs a supervisor) a note id is printed and the supervisor wakes as `note:<id>`; its text is untrusted data for the supervisor.
+- `sf-status quota --project <project> --strand <short> "<text>"` sets the quota line of the board; `sf-status quota --project <project> --strand <short> --clear` removes it.
+- `sf-status tomorrow --project <project> --strand <short> "<line>" ...` sets 1 to 6 lines for tomorrow (each at most 200 characters).
 - `sf-status task` also takes `--priority high|normal|low`, `--link <https-url>` and `--link-text "<text>"`. The Watcher opens only `https://` links.
 
-All of them show at the project head of the board and in the Watcher.
+`--strand` is required by every event command. A strand passes its own short; a human on the terminal may use any id, for example `human` (the Watcher sends `watcher`). `sf-status task` takes it too. All of them show at the project head of the board and in the Watcher.
 
 ## Project limits
 
