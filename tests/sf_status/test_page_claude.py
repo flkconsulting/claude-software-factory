@@ -101,6 +101,9 @@ def test_instruction_texts_under_1kb_and_name_only_their_tools():
     assert "db_write" not in (PROMPTS / "read.txt").read_text()
     # the read run returns the page times, so answers to an earlier request can be told apart (I2)
     assert "answered_at" in (PROMPTS / "read.txt").read_text() and "done_at" in (PROMPTS / "read.txt").read_text()
+    # notices carry no `open` field: a filter on "open": true would drop every dismissed notice
+    read = (PROMPTS / "read.txt").read_text()
+    assert '"open": true' not in read and '"open": false' in read
 
 
 class _Proc:
