@@ -95,8 +95,13 @@ def _set(text: str, short: str, value: str) -> str:
 
 def reject(state_dir: Path, project: Project, short: str, text: str, by: str, source: str,
            now: datetime) -> str | None:
-    """None on success; "not open" when no approval is open for the short (ignored)."""
+    """None on success; "not open" when a request existed but is decided (ignored).
+
+    ValueError when the row does not exist or was never requested (nothing existed to decide)."""
+    _, row = _row(project, short)
     evs = events.read(Path(state_dir), project.name)[0]
+    if not (row.requested or _about(evs, short, "approval_request") or _about(evs, short, "approval")):
+        raise ValueError(f"approval of row {short!r} was never requested")
     if not any(a["short"] == short for a in open_approvals(project, evs)):
         return "not open"
     event = {"kind": "approval", "strand": SYSTEM_STRAND, "short": short, "decision": "rejected",

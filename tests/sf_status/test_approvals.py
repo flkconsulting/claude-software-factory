@@ -90,7 +90,8 @@ def test_grant_commit_fails_restores_file(project_repo, state, monkeypatch):
 def test_reject_needs_open_request_and_wakes(project_repo, state):
     from sf_status import wake
     project, repo = project_repo
-    assert approvals.reject(state, project, "a", "no", "human", "cli", NOW) == "not open"
+    with pytest.raises(ValueError):  # never requested: an error, not "not open"
+        approvals.reject(state, project, "a", "no", "human", "cli", NOW)
     approvals.request(state, project, "a", "because", "s1", NOW)
     assert approvals.reject(state, project, "a", "too early", "human", "page", NOW) is None
     assert plan(repo).read_text() == PLAN
@@ -157,3 +158,19 @@ def test_cli_decide_refusals(env, monkeypatch):
     monkeypatch.delenv("SF_SOURCE")
     assert cli.main([*base, "--decision", "rejected", "--by", "Frank K.", "'; rm -rf $(x) `y`"]) == 0
     assert cli.main([*base, "--decision", "rejected", "again"]) == 1  # no longer open
+
+
+def test_reject_unknown_or_never_requested_is_error_without_ignored(env):
+    _, _, state = env
+    base = ["approval", "decide", "--project", "proj-a", "--decision", "rejected"]
+    assert cli.main([*base, "--short", "zz", "no"]) == 1  # not in the plan
+    assert cli.main([*base, "--short", "a", "no"]) == 1  # in the plan, never requested
+    assert evs(state) == []
+
+
+def test_reject_already_decided_is_ignored(env):
+    _, _, state = env
+    base = ["approval", "decide", "--project", "proj-a", "--decision", "rejected"]
+    assert cli.main([*base, "--short", "b", "first"]) == 0  # requested by the cell
+    assert cli.main([*base, "--short", "b", "second"]) == 1
+    assert [i["target"] for i in evs(state, "ignored")] == ["approval:b"]
