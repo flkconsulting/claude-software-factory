@@ -220,3 +220,15 @@ def test_run_calls_nudge_between_review_and_wake_but_not_in_dry_run(env, monkeyp
     calls.clear()
     assert cli.main(["run"]) == 0
     assert calls == ["train", "review", "nudge", "wake"]
+
+
+def test_page_off_run_is_unchanged(env, monkeypatch):
+    def boom(*a, **k):
+        raise AssertionError("page code reached with the page off")
+
+    monkeypatch.setattr("sf_status.page.claude.invoke", boom)
+    env.configure(enabled=True)
+    env.register()
+    assert cli.main(["run"]) == 0 and cli.main(["run"]) == 0
+    assert not (env.state / "page").exists()
+    assert not (env.state / "run.log").exists()

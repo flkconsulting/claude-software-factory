@@ -1,0 +1,246 @@
+import json
+from pathlib import Path
+
+import pytest
+
+from sf_status import cli, effects, events
+from sf_status.page import claude as claude_mod
+from sf_status.page.claude import Result
+from sf_status.page import config as page_config
+from sf_status.projects import Project
+
+SLUG = "0123abcd-0123-0123-0123-0123456789ab"
+NEW_SLUG = "89abcdef-0123-4567-89ab-0123456789ab"
+
+
+@pytest.fixture
+def env(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    state = tmp_path / "state"
+    (home / ".claude").mkdir(parents=True)
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setattr(effects, "tmux_sessions", lambda: [])
+    monkeypatch.setattr(effects, "spawn_detached", lambda argv, cwd, env: True)
+    folder = tmp_path / "work" / "alpha"
+    folder.mkdir(parents=True)
+    state.mkdir()
+    (state / "projects.json").write_text(json.dumps({"projects": [
+        Project(name="alpha", title="Alpha", folder=str(folder), supervisor=False).__dict__]}))
+    template = tmp_path / "template" / "index.html"
+    template.parent.mkdir()
+    template.write_text("<html>page</html>")
+    monkeypatch.setattr("sf_status.page.TEMPLATE", template)
+
+    class Env:
+        pass
+
+    e = Env()
+    e.state, e.home, e.template = state, home, template
+    e.cfg_path = home / ".claude" / "software-factory.json"
+
+    def configure(page=None):
+        data = {"server": {"enabled": True, "state_dir": str(state)}}
+        if page is not None:
+            data["page"] = page
+        e.cfg_path.write_text(json.dumps(data))
+
+    e.configure = configure
+    return e
+
+
+def tree(root: Path) -> dict:
+    return {str(p.relative_to(root)): (p.read_text() if p.is_file() else None)
+            for p in sorted(root.rglob("*")) if p.name != "run.log"}
+
+
+def ask(env):
+    events.append(env.state, "alpha", {"kind": "question", "strand": "s1", "question": "Which?",
+                                       "id": "s1-1", "background": "b", "recommendation": "A"},
+                  effects.now())
+
+
+def modes(fake):
+    return [c[0] for c in fake.calls]
+
+
+def test_run_with_page_off_makes_no_call_and_no_page_folder(env, fake_claude):
+    for page in (None, {}, {"slug": ""}, {"slug": 5}):
+        env.configure(page)
+        assert cli.main(["run"]) == 0
+        assert cli.main(["run"]) == 0
+    assert fake_claude.calls == [] and not (env.state / "page").exists()
+
+
+def test_run_with_page_off_leaves_same_files_each_run(env, fake_claude):
+    env.configure(None)
+    cli.main(["run"])
+    first = tree(env.state)
+    cli.main(["run"])
+    assert tree(env.state) == first
+    assert not (env.state / "run.log").exists() and "page" not in " ".join(first)
+
+
+def test_run_reads_before_triggers_and_writes_after(env, fake_claude):
+    env.configure({"slug": SLUG})
+    ask(env)
+    fake_claude.queue(Result({"entries": [{"path": "questions/alpha-s1-1", "updated_at": "x",
+                                           "fields": {"answer": "yes"}}]}, 0))
+    assert cli.main(["run"]) == 0
+    assert modes(fake_claude)[:2] == ["read", "write"]
+    answers = [e for e in events.read(env.state, "alpha")[0] if e["kind"] == "answer"]
+    assert answers and answers[0]["source"] == "page"
+    log = (env.state / "run.log").read_text()
+    assert "page read: 1 recorded" in log and "page write:" in log
+
+
+def test_dry_run_makes_no_claude_call(env, fake_claude):
+    env.configure({"slug": SLUG})
+    assert cli.main(["run", "--dry-run"]) == 0
+    assert fake_claude.calls == [] and not (env.state / "page").exists()
+
+
+def test_page_off_after_on_makes_no_calls(env, fake_claude):
+    env.configure({"slug": SLUG})
+    cli.main(["run"])
+    before = len(fake_claude.calls)
+    assert before > 0 and (env.state / "page" / "state.json").exists()
+    kept = (env.state / "page" / "state.json").read_text()
+    env.configure(None)
+    cli.main(["run"])
+    assert len(fake_claude.calls) == before
+    assert (env.state / "page" / "state.json").read_text() == kept
+
+
+def test_page_steps_raising_never_change_the_exit_code(env, fake_claude, monkeypatch):
+    env.configure({"slug": SLUG})
+
+    def boom(*a, **k):
+        raise RuntimeError("kaputt\nzweite zeile")
+
+    monkeypatch.setattr("sf_status.page.read_step", boom)
+    monkeypatch.setattr("sf_status.page.write_step", boom)
+    assert cli.main(["run"]) == 0
+    lines = [ln for ln in (env.state / "run.log").read_text().splitlines() if "page" in ln]
+    assert len(lines) == 2 and all("RuntimeError: kaputt zweite zeile" in ln for ln in lines)
+    assert not any("run failed" in ln for ln in (env.state / "run.log").read_text().splitlines())
+
+
+def test_failing_claude_gives_notice_after_three_and_exit_0(env, fake_claude, monkeypatch):
+    env.configure({"slug": SLUG, "write_minutes": 1, "read_minutes": 1})
+    calls = {"n": 0}
+
+    def invoke(prompt, *, mode, model, schema, cwd):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise RuntimeError("boom")
+        return Result(None, 0)
+
+    monkeypatch.setattr(claude_mod, "invoke", invoke)
+    for _ in range(4):
+        assert cli.main(["run"]) == 0
+    log = (env.state / "run.log").read_text()
+    assert "RuntimeError: boom" in log
+    assert "page write: failed" in log or "page read: failed" in log
+
+
+# ---- page init ----------------------------------------------------------------
+
+def test_init_new_page_prints_slug_and_command(env, fake_claude, capsys):
+    env.configure(None)
+    before = env.cfg_path.read_text()
+    fake_claude.queue(Result({"result": "ok", "slug": NEW_SLUG}, 0))
+    assert cli.main(["page", "init"]) == 0
+    out = capsys.readouterr().out.splitlines()
+    assert out[0] == f"slug: {NEW_SLUG}"
+    assert out[1] == f'add to ~/.claude/software-factory.json: "page": {{"slug": "{NEW_SLUG}"}}'
+    assert env.cfg_path.read_text() == before
+    mode, prompt, _ = fake_claude.calls[0]
+    assert mode == "init"
+    copied = env.state / "page" / "index.html"
+    assert copied.read_text() == env.template.read_text()
+    assert json.loads(prompt.split("<<<DATEN\n")[1].split("\nDATEN>>>")[0]) == {"file": str(copied)}
+
+
+def test_init_template_in_plugin_exists():
+    from sf_status import page
+    assert page.TEMPLATE == Path(page.__file__).resolve().parents[3] / "templates" / "page" / "index.html"
+
+
+def test_init_without_template_fails_cleanly(env, fake_claude, capsys, monkeypatch):
+    env.configure(None)
+    monkeypatch.setattr("sf_status.page.TEMPLATE", env.template.parent / "missing.html")
+    assert cli.main(["page", "init"]) == 1
+    assert capsys.readouterr().err.strip() and fake_claude.calls == []
+
+
+@pytest.mark.parametrize("answer", [Result(None, 0), Result({"result": "error", "slug": "", "reason": "no"}, 0),
+                                    Result({"result": "ok", "slug": "not a slug"}, 0),
+                                    Result({"result": "ok", "slug": NEW_SLUG}, 2)])
+def test_init_failure_is_stderr_and_exit_1(env, fake_claude, capsys, answer):
+    env.configure(None)
+    fake_claude.queue(answer)
+    assert cli.main(["page", "init"]) == 1
+    cap = capsys.readouterr()
+    assert cap.out == "" and cap.err.strip()
+
+
+def test_init_verify_existing_slug(env, fake_claude, capsys):
+    env.configure(None)
+    fake_claude.queue(Result({"result": "ok", "has_db": True, "has_assets": True}, 0))
+    assert cli.main(["page", "init", "--slug", SLUG]) == 0
+    assert modes(fake_claude) == ["verify"] and SLUG in fake_claude.calls[0][1].split("<<<DATEN")[0]
+    assert capsys.readouterr().out.splitlines()[0] == f"slug: {SLUG}"
+
+
+def test_init_verify_without_database_fails(env, fake_claude, capsys):
+    env.configure(None)
+    fake_claude.queue(Result({"result": "ok", "has_db": False, "has_assets": True}, 0))
+    assert cli.main(["page", "init", "--slug", SLUG]) == 1
+    assert "database" in capsys.readouterr().err
+
+
+def test_init_rejects_malformed_slug(env, fake_claude, capsys):
+    env.configure(None)
+    assert cli.main(["page", "init", "--slug", "nope"]) == 2
+    assert fake_claude.calls == [] and capsys.readouterr().err.strip()
+
+
+def test_init_model_is_passed(env, fake_claude, monkeypatch):
+    env.configure(None)
+    seen = []
+
+    def invoke(prompt, *, mode, model, schema, cwd):
+        seen.append((model, cwd))
+        return Result(None, 0)
+
+    monkeypatch.setattr(claude_mod, "invoke", invoke)
+    cli.main(["page", "init", "--model", "sonnet"])
+    assert seen == [("sonnet", env.state / "page")]
+
+
+# ---- page baseline ------------------------------------------------------------
+
+def test_baseline_requires_enabled_page(env, fake_claude, capsys):
+    env.configure(None)
+    assert cli.main(["page", "baseline"]) == 1
+    assert "no page slug configured" in capsys.readouterr().err
+    assert fake_claude.calls == [] and not (env.state / "page").exists()
+
+
+def test_baseline_failure_exits_1(env, fake_claude, capsys):
+    env.configure({"slug": SLUG})
+    assert cli.main(["page", "baseline"]) == 1
+    assert capsys.readouterr().err.strip()
+
+
+def test_baseline_then_run_does_not_report_old_answers(env, fake_claude, capsys):
+    env.configure({"slug": SLUG})
+    ask(env)
+    old = {"entries": [{"path": "questions/alpha-s1-1", "updated_at": "x", "fields": {"answer": "old"}}]}
+    fake_claude.queue(Result(old, 0))
+    assert cli.main(["page", "baseline"]) == 0
+    assert capsys.readouterr().out.strip() == "baseline: 1 entries marked as seen"
+    assert not [e for e in events.read(env.state, "alpha")[0] if e["kind"] == "answer"]
+    fake_claude.queue(Result(old, 0))
+    assert cli.main(["run"]) == 0
+    assert not [e for e in events.read(env.state, "alpha")[0] if e["kind"] == "answer"]

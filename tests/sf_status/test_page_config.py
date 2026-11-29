@@ -61,9 +61,3 @@ def test_loading_creates_nothing(tmp_path):
     load_page_config(tmp_path)
     assert list(tmp_path.iterdir()) == []
 
-
-@pytest.mark.parametrize("sub", ["init", "baseline"])
-def test_page_commands_not_implemented_yet(sub, capsys):
-    assert main(["page", sub]) == 2
-    err = capsys.readouterr().err
-    assert err == "sf-status: not implemented yet\n"

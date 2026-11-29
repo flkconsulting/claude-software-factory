@@ -10,8 +10,9 @@ from dataclasses import fields
 from pathlib import Path
 from typing import Callable
 
-from . import approvals, budget, checks, collect, effects, events, launch, nudge, planning, projects, render, review, supervisor, train, wake
+from . import approvals, budget, checks, collect, effects, events, launch, nudge, page, planning, projects, render, review, supervisor, train, wake
 from .config import DEFAULT_STATE_DIR, ServerConfig, load_server_config
+from .page.config import PAGE_MODELS, SLUG_RE, load_page_config
 from .planning import load_releases, load_tickets
 
 
@@ -1036,6 +1037,19 @@ def _open_triggers(state_dir: Path) -> int:
         return 0
 
 
+def _page_step(state_dir: Path, name: str, step, *args) -> None:
+    """One phone-page step, wrapped like review.process: never raises, one run.log line."""
+    try:
+        cfg = load_page_config()
+        if not cfg.enabled:
+            return
+        summary = step(cfg, state_dir, *args)
+        if summary:
+            _log(state_dir, summary)
+    except Exception as e:
+        _log(state_dir, f"page {name}: {type(e).__name__}: {_one_line(str(e))}")
+
+
 def _run_run(args) -> int:
     state_dir = None
     try:
@@ -1056,11 +1070,13 @@ def _run_run(args) -> int:
                 _log(state_dir, f"train answers failed: {type(e).__name__}: {_one_line(str(e))}")
             review.process(cfg, items, state_dir, now)  # never raises
             nudge.run(cfg, items, state_dir, now)  # never raises; only with server.nudge
+            _page_step(state_dir, "read", lambda c, sd, *a: page.read_step(c, sd, *a), items, state, now)
         triggers = wake.collect_triggers(cfg, items, state_dir, now)
         if args.dry_run:
             _log(state_dir, f"dry run: would raise {len(triggers)} triggers: {', '.join(triggers) or 'none'}")
             return 0
         wake.commit_triggers(state_dir, triggers, now)
+        _page_step(state_dir, "write", lambda c, sd, *a: page.write_step(c, sd, *a), items, state, now)
         open_count = _open_triggers(state_dir)
         if not cfg.supervisor:
             return 0
@@ -1259,13 +1275,56 @@ def _run_local(args) -> int:
 def _add_page(sub) -> None:
     p = sub.add_parser("page", help="phone page (off unless page.slug is set)")
     psub = p.add_subparsers(dest="page_command", required=True)
-    psub.add_parser("init", help="set the page up")
-    psub.add_parser("baseline", help="record the current page state as the baseline")
+    i = psub.add_parser("init", help="publish a new page, or with --slug check an existing one")
+    i.add_argument("--slug", default=None)
+    i.add_argument("--model", choices=PAGE_MODELS, default="haiku")
+    psub.add_parser("baseline", help="mark everything on the page as seen without recording it")
+
+
+def _page_init(args) -> int:
+    if args.slug is not None and not SLUG_RE.fullmatch(args.slug):
+        print("sf-status: --slug is not a valid artifact slug", file=sys.stderr)
+        return 2
+    state_dir = Path(load_server_config().state_dir)
+    if args.slug is None:
+        ok, value = page.init(args.model, state_dir)
+        slug = value
+    else:
+        ok, value = page.verify(args.slug, args.model, state_dir)
+        slug = args.slug
+    if not ok:
+        print(f"sf-status: page init failed: {_one_line(value)}", file=sys.stderr)
+        return 1
+    print(f"slug: {slug}")
+    print(f'add to ~/.claude/software-factory.json: "page": {{"slug": "{slug}"}}')
+    return 0
+
+
+def _page_baseline(args) -> int:
+    pcfg = load_page_config()
+    if not pcfg.enabled:
+        print("sf-status: no page slug configured", file=sys.stderr)
+        return 1
+    cfg = load_server_config()
+    state_dir = Path(cfg.state_dir)
+    now = effects.now()
+    items = projects.load(state_dir)
+    state = collect.collect(cfg, items, now.timestamp())
+    summary = page.read.baseline(pcfg, state_dir, items, state, now)
+    m = re.fullmatch(r"page read: (\d+) marked as seen", summary)
+    if not m:
+        print(f"sf-status: baseline failed: {_one_line(summary)}", file=sys.stderr)
+        return 1
+    print(f"baseline: {m.group(1)} entries marked as seen")
+    return 0
 
 
 def _run_page(args) -> int:
-    print("sf-status: not implemented yet", file=sys.stderr)
-    return 2
+    try:
+        return _page_init(args) if args.page_command == "init" else _page_baseline(args)
+    except Exception as e:
+        print(f"sf-status: page {args.page_command} failed: {type(e).__name__}: {_one_line(str(e))}", file=sys.stderr)
+        return 1
 
 
 # name -> (function adding the subparser, function running it with parsed args)
