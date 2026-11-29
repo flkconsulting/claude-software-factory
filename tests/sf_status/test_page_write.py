@@ -321,3 +321,19 @@ def test_write_prompt_lists_every_page_of_a_collection():
     from sf_status.page.claude import PROMPTS
     text = (PROMPTS / "write.txt").read_text(encoding="utf-8")
     assert "limit 1000" in text and "nextCursor" in text
+
+
+def test_dropped_open_document_gets_open_false(state, items, fake_claude):
+    first_write(state, items, fake_claude)
+    st = stored(state)
+    st["written"]["questions/proj-a-old"] = {"id": "old", "open": True}
+    st["written"]["notices/20200101-000000-abcdef"] = {"x": 1}
+    (state / "page" / "state.json").write_text(json.dumps(st))
+    fake_claude.queue(ok(3), err("no delete"))  # merges pass, the delete call fails: partial success
+    assert run(CFG, state, items, make_state(text="b"), NOW + MIN).startswith("page write: failed")
+    assert {"op": "merge", "path": "questions/proj-a-old", "data": {"open": False}} in ops_of(fake_claude.calls[1])
+    assert stored(state)["written"]["questions/proj-a-old"]["open"] is False
+    fake_claude.queue(ok(1), ok(1))
+    run(CFG, state, items, make_state(text="b"), NOW + 2 * MIN)
+    assert all(o["path"] != "questions/proj-a-old" for c in fake_claude.calls[3:] for o in ops_of(c))
+    assert "questions/proj-a-old" not in stored(state)["written"]

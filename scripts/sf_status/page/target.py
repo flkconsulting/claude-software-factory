@@ -210,11 +210,16 @@ def _with_volatile(new: Target, path: str) -> dict:
 
 
 def delta(new: Target, written: dict | None, only_heartbeat: bool) -> tuple[dict[str, dict], list[str]]:
-    """(documents to merge, paths to delete). Heartbeat: board/state only. Deletions only under notices/."""
+    """(documents to merge, paths to delete). Heartbeat: board/state only. Deletions only under notices/.
+    A written document that left the target while last written with open true gets {"open": false}."""
     if only_heartbeat:
         return {BOARD_STATE: _with_volatile(new, BOARD_STATE)}, []
     written = written or {}
     to_set = {p: _with_volatile(new, p) for p in sorted(new.docs) if p == BOARD_STATE or new.docs[p] != written.get(p)}
+    for p in sorted(written):  # dropped out while still shown as open (e.g. writes paused): close it once
+        old = written[p]
+        if p not in new.docs and not p.startswith(NOTICES) and isinstance(old, dict) and old.get("open") is True:
+            to_set[p] = {"open": False}
     to_delete = sorted(p for p in written if p.startswith(NOTICES) and p not in new.docs)
     return to_set, to_delete
 

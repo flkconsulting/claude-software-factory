@@ -237,7 +237,8 @@ def run(cfg: PageConfig, state_dir: Path, items: list[Project], state, now: date
             if o["op"] == "delete":
                 kept.pop(o["path"], None)
             elif not heartbeat:
-                kept[o["path"]] = t.docs[o["path"]]
+                p = o["path"]
+                kept[p] = t.docs[p] if p in t.docs else {**kept.get(p, {}), **o["data"]}  # closed drop-out
     else:
         if not heartbeat:
             kept = dict(t.docs)

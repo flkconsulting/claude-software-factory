@@ -208,3 +208,17 @@ def test_since_is_the_latest_request_time(filled, items):
         assert t.docs[path]["since"] == "2026-11-29T11:30:00Z" and t.docs[path]["open"] is True, path
         assert t.index[path][3]["since"] == "2026-11-29T11:30:00Z"
     assert "since" not in PAGE_FIELDS
+
+
+def test_dropped_open_document_is_closed_once(filled, items):
+    new = build(filled, items, make_state(), NOW)
+    written = {**new.docs, "questions/proj-a-old": {"id": "old", "open": True},
+               "approvals/proj-a-c9": {"short": "c9", "open": False}, "strands/proj-a-gone": {"x": 1},
+               "notices/20200101-000000-abcdef": {"title": "t"}}
+    to_set, to_delete = delta(new, written, False)
+    assert to_set["questions/proj-a-old"] == {"open": False}
+    assert "approvals/proj-a-c9" not in to_set and "strands/proj-a-gone" not in to_set
+    assert to_delete == ["notices/20200101-000000-abcdef"]
+    by = {o["path"]: o for o in ops(to_set, to_delete, written)}
+    assert by["questions/proj-a-old"] == {"op": "merge", "path": "questions/proj-a-old", "data": {"open": False}}
+    assert "questions/proj-a-old" not in delta(new, {**written, "questions/proj-a-old": {"open": False}}, False)[0]
