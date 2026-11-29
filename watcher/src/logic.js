@@ -218,5 +218,11 @@ function desktopEntry(exec) {
   return `[Desktop Entry]\nType=Application\nName=${APP}\nExec="${q}"\nX-GNOME-Autostart-enabled=true\n`;
 }
 
-module.exports = { nextDelayMs, desktopEntry, trayCount, trayTooltip, notification, serverLine,
+// True when showing the window opens it (it was hidden or minimized), so the window starts on "Bei dir".
+// A window already in front keeps its tab.
+function opensWindow(state) {
+  return !state.visible || state.minimized;
+}
+
+module.exports = { opensWindow, nextDelayMs, desktopEntry, trayCount, trayTooltip, notification, serverLine,
   coreTimeoutMs, actTimeoutMs, GROUPS, findItem, checkImageRequest, checkLink, titleByKey, checkActRequest, confirmText, serverLines, busyReason, isTrustedFrame };

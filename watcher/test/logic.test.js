@@ -294,3 +294,9 @@ test("window shows the task priority the server sends", () => {
   assert.ok(src.includes('i.priority === "high"'));
   assert.ok(!src.includes('i.priority === "hoch"'));
 });
+
+test("opensWindow is true only when the window was hidden or minimized", () => {
+  assert.strictEqual(logic.opensWindow({ visible: false, minimized: false }), true);
+  assert.strictEqual(logic.opensWindow({ visible: true, minimized: true }), true);
+  assert.strictEqual(logic.opensWindow({ visible: true, minimized: false }), false);
+});

@@ -60,9 +60,10 @@ function setAutostart(on) {
 
 function showWindow() {
   if (!win) createWindow();
+  const opens = logic.opensWindow({ visible: win.isVisible(), minimized: win.isMinimized() });
   win.show();
   win.focus();
-  if (!win.webContents.isLoading()) win.webContents.send("shown");
+  if (opens && !win.webContents.isLoading()) win.webContents.send("shown");
 }
 
 function createWindow() {
