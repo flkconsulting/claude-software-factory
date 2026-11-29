@@ -34,7 +34,10 @@ test("PYTHONPATH set to root/scripts, env preserved", async () => {
   const spawn = fakeSpawn((p) => { p.stdout.write("{}"); p.emit("close", 0); });
   await core.runSnapshot({ python: "py", root: "/r", spawn });
   assert.strictEqual(spawn.calls[0].opts.env.PYTHONPATH, path.join("/r", "scripts"));
-  assert.ok(spawn.calls[0].opts.env.PATH.endsWith(process.env.PATH));
+  const env = spawn.calls[0].opts.env;
+  // Windows keeps the key as "Path"; process.env looks it up case-insensitively, a plain copy does not.
+  const pathKey = Object.keys(env).find((k) => k.toUpperCase() === "PATH");
+  assert.ok(env[pathKey].endsWith(process.env.PATH));
   assert.strictEqual(spawn.calls[0].opts.env.PYTHONUTF8, "1");
 });
 
