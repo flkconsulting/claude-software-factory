@@ -4,7 +4,7 @@ Purpose: the only source of approvals for the supervisor. It starts a strand onl
 
 Approval: the human's words verbatim go into the cell `approval` of the row, for example `yes - "<quote>"`. Without a quote there is no `yes`.
 
-Approval cell: `requested` means the human is asked (the supervisor runs `sf-status approval request`); `yes (<by>, <date>, <channel>)` is written by `sf-status` when the human grants it. Both count as no `yes` until a quote or that entry stands there.
+Approval cell: a cell starting with `requested` means the human is asked (`sf-status approval request` does the same through an event and does not edit this cell); `yes (<by>, <date>, <channel>)` is written by `sf-status` when the human grants it. Both count as no `yes` until a quote or that entry stands there.
 
 Column `review` is optional: `yes` means the strand's result is reviewed as images by the human (`sf-status review request`) and merged only after "accepted"; empty means no review.
 

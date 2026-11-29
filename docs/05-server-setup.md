@@ -259,7 +259,7 @@ A strand whose wave-plan row has `review` `yes` shows its result as images to th
 
 ## Approvals
 
-- The supervisor asks with `sf-status approval request --project <project> --strand <strand> --short <short> "<why>"`; the row's approval cell reads `requested`.
+- The supervisor asks with `sf-status approval request --project <project> --strand <strand> --short <short> "<why>"`; this records an `approval_request` event and leaves the wave plan, including the row's approval cell, unchanged. A row also counts as requested when its approval cell starts with `requested` (set by hand or by the supervisor in the plan). Both ways ask the human.
 - The human decides in the Watcher (`Freigeben`, `Ablehnen` with a reason) or with `sf-status approval decide --project <project> --short <short> --decision approved|rejected [--by <name>] [--source cli|watcher|page] [TEXT]`. `--by` defaults to `human`; the Watcher sends `watcher.person`.
 - A grant writes `yes (<by>, <UTC date>, <channel>)` into the approval cell of the wave plan and commits that one file locally (never pushed). It is refused with the reason (exit 1, file unchanged) while the plan has local changes or the commit fails.
 - A rejection needs a text (at most 3000 bytes of UTF-8, so fewer characters for umlauts; the Watcher checks the same), leaves the wave plan alone and wakes the supervisor as `rejected:<short>`; the supervisor reads the reason from the `approval` event and starts nothing.
@@ -291,7 +291,7 @@ Set per project with `sf-status project add ...` or `sf-status project set --pro
 - `--docker-prefix <prefix>`: prefix of the project's containers and networks (lower case letters, digits and single hyphens); it must not collide with another project's prefix.
 - `--ports A-B`: the port range the project's containers may use (1024 to 65535); ranges of two projects must not overlap.
 - `--folder-root <root>` (only `project add`, checked and not stored): the project folder must lie under `<root>/<company>/`, not be the root itself.
-- `--budget-usd-day <usd>`: daily budget. When the day's cost (UTC) passes it, one notice `cost budget exceeded` appears per project and day, and the Watcher shows the cost line in amber. The cost comes from the usage report, so the budget does nothing while `usage_report` is off.
+- `--budget-usd-day <usd>`: daily budget. When the day's cost (UTC) passes it, one notice `cost budget exceeded` appears per project and day, and the Watcher shows the cost line in amber. The cost comes from the usage report, so the budget does nothing while `usage_report` is off. `--clear-budget` (only `project set`, not together with `--budget-usd-day`) removes it.
 
 A violated rule refuses the command with the reason. Without these options nothing changes.
 
