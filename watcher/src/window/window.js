@@ -215,7 +215,7 @@ function controls(i, off) {
     box.appendChild(cands);
     r.appendChild(go);
   }
-  for (const [act, label, title] of [["reject", "Ablehnen", "Begr\u00fcndung"], ["note", "Senden", "Nachricht an den Supervisor"]]) {
+  for (const [act, label, title] of [["reject", "Ablehnen", "Begr\u00fcndung (nur zum Ablehnen)"], ["note", "Senden", "Nachricht an den Supervisor"]]) {
     if (!acts.includes(act)) continue;
     const d = draft(i.key);
     const ta = field(box, title, i.key, "text", d.text, off, 2000);
