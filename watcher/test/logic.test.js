@@ -146,7 +146,7 @@ test("checkActRequest refuses bad requests", () => {
   bad({ key: "p1", action: "answer", value: "ja" });
   bad({ key: "q1", action: "answer", value: "   " });
   bad({ key: "q1", action: "answer" });
-  bad({ key: "q1", action: "answer", value: "x".repeat(2001) });
+  bad({ key: "q1", action: "answer", value: "x".repeat(3001) });
   bad({ key: "t1", action: "approve", value: "9.9.9" });
   bad({ key: "t1", action: "approve" });
   bad({ key: "k1", action: "done", value: "x" });
@@ -241,7 +241,7 @@ test("checkActRequest accept, grant, reject, note", () => {
   assert.strictEqual(logic.checkActRequest(s, { key: "ap", action: "grant", value: "x" }).ok, false);
   assert.strictEqual(logic.checkActRequest(s, { key: "ap", action: "reject", value: "nein" }).ok, true);
   assert.strictEqual(logic.checkActRequest(s, { key: "ap", action: "reject", value: "  " }).ok, false);
-  assert.strictEqual(logic.checkActRequest(s, { key: "ap", action: "reject", value: "x".repeat(2001) }).ok, false);
+  assert.strictEqual(logic.checkActRequest(s, { key: "ap", action: "reject", value: "x".repeat(3001) }).ok, false);
   assert.strictEqual(logic.checkActRequest(s, { key: "sv", action: "note", value: "x".repeat(2000) }).ok, true);
   assert.strictEqual(logic.checkActRequest(s, { key: "sv", action: "note", value: "" }).ok, false);
 });
@@ -277,4 +277,20 @@ test("checkLink accepts only the item's https link", () => {
   const bad = stage3();
   bad.projects[0].yours[2].link = "http://example.org/t/1";
   assert.strictEqual(logic.checkLink(bad, { key: "tk", url: "http://example.org/t/1" }).ok, false);
+});
+
+test("answer, reject and note are limited in UTF-8 bytes", () => {
+  const s = stage3();
+  const ue = "\u00fc";
+  assert.strictEqual(logic.checkActRequest(s, { key: "ap", action: "reject", value: ue.repeat(1500) }).ok, true);
+  assert.strictEqual(logic.checkActRequest(s, { key: "ap", action: "reject", value: ue.repeat(1501) }).ok, false);
+  assert.strictEqual(logic.checkActRequest(s, { key: "sv", action: "note", value: ue.repeat(1501) }).ok, false);
+  const a = actSnap();
+  assert.strictEqual(logic.checkActRequest(a, { key: "q1", action: "answer", value: ue.repeat(1501) }).ok, false);
+});
+
+test("window shows the task priority the server sends", () => {
+  const src = require("node:fs").readFileSync(require("node:path").join(__dirname, "../src/window/window.js"), "utf8");
+  assert.ok(src.includes('i.priority === "high"'));
+  assert.ok(!src.includes('i.priority === "hoch"'));
 });

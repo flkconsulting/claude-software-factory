@@ -19,7 +19,7 @@ from sf_status.watch import model, remote
 from sf_status.watch.config import WatchConfig
 from sf_status.watch.remote import ServerState
 
-ANSWER_MAX = 2000
+ANSWER_MAX = 3000  # UTF-8 bytes: stays below the 4000-byte event limit
 SUSPEND_TEXT = "Train suspended"
 ACT_STRAND = "watcher"
 REMARK_MAX = 1000
@@ -43,8 +43,8 @@ def _free_text(value: str | None, what: str) -> str:
     text = (value or "").strip()
     if not text:
         raise ActError(f"{what} ist leer")
-    if len(text) > ANSWER_MAX:
-        raise ActError(f"{what} ist zu lang (h\u00f6chstens {ANSWER_MAX} Zeichen)")
+    if len(text.encode("utf-8")) > ANSWER_MAX:
+        raise ActError(f"{what} ist zu lang (h\u00f6chstens {ANSWER_MAX} Byte)")
     if "\x00" in text:
         raise ActError(f"{what} enth\u00e4lt ein ung\u00fcltiges Zeichen")
     return text

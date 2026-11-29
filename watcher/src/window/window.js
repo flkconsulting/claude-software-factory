@@ -211,7 +211,7 @@ function itemList(items) {
   const ul = el("ul");
   for (const i of items) {
     const li = el("li", i.title);
-    if (i.priority === "hoch") li.appendChild(el("span", " hoch", "prio"));
+    if (i.priority === "high") li.appendChild(el("span", " hoch", "prio"));
     if (i.facts && i.facts.length) li.appendChild(el("div", i.facts.join(" \u00b7 "), "detail"));
     if (i.link) {
       const row = el("div");

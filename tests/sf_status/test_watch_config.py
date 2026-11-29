@@ -72,8 +72,8 @@ def test_section_not_an_object_and_garbage_file(tmp_path):
 
 def test_person_default_valid_and_invalid(tmp_path):
     assert load_watch_config(tmp_path).person == "human"
-    _write(tmp_path, {"watcher": {"person": "Frank K."}})
-    assert load_watch_config(tmp_path).person == "Frank K."
+    _write(tmp_path, {"watcher": {"person": "Person A."}})
+    assert load_watch_config(tmp_path).person == "Person A."
     for bad in ("-x", "a\nb", 5, "x" * 41, ""):
         _write(tmp_path, {"watcher": {"person": bad}})
         c = load_watch_config(tmp_path)

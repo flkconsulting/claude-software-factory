@@ -57,9 +57,9 @@ function serverLine(s) {
 }
 
 const SSH_DEFAULT = 90;
-const ANSWER_MAX = 2000; // keep equal to ANSWER_MAX in scripts/sf_status/watch/act.py
+const ANSWER_MAX = 3000; // UTF-8 bytes; keep equal to ANSWER_MAX in scripts/sf_status/watch/act.py
 const REMARK_MAX = 1000; // keep equal to REMARK_MAX in scripts/sf_status/watch/act.py
-const TEXT_MAX = 2000; // reject and note; keep equal to ANSWER_MAX in scripts/sf_status/watch/act.py
+const TEXT_MAX = 3000; // UTF-8 bytes, reject and note; keep equal to ANSWER_MAX in scripts/sf_status/watch/act.py
 const KEY_MAX = 500;
 
 function sshSeconds(snapshot) {
@@ -100,7 +100,7 @@ function checkActRequest(snapshot, req) {
   if (req.action === "answer") {
     const t = typeof req.value === "string" ? req.value.trim() : "";
     if (!t) return no("Antwort ist leer");
-    if (t.length > ANSWER_MAX) return no(`Antwort ist zu lang (h\u00f6chstens ${ANSWER_MAX} Zeichen)`);
+    if (Buffer.byteLength(t, "utf8") > ANSWER_MAX) return no(`Antwort ist zu lang (h\u00f6chstens ${ANSWER_MAX} Byte)`);
   } else if (req.action === "approve") {
     if (typeof req.value !== "string" || !Array.isArray(item.candidates) || !item.candidates.includes(req.value)) {
       return no(stale);
@@ -109,7 +109,7 @@ function checkActRequest(snapshot, req) {
     const t = typeof req.value === "string" ? req.value.trim() : "";
     const what = req.action === "reject" ? "Begr\u00fcndung" : "Notiz";
     if (!t) return no(`${what} ist leer`);
-    if (t.length > TEXT_MAX) return no(`${what} ist zu lang (h\u00f6chstens ${TEXT_MAX} Zeichen)`);
+    if (Buffer.byteLength(t, "utf8") > TEXT_MAX) return no(`${what} ist zu lang (h\u00f6chstens ${TEXT_MAX} Byte)`);
   } else if (req.action === "remarks") {
     const r = parseRemarks(item, req.value);
     if (r.error) return no(r.error);

@@ -79,6 +79,9 @@ def _facts(s: dict) -> list[str]:
         v = s.get(key)
         if (_number(v) or (isinstance(v, str) and v.strip())):
             out.append(f"{label} {_text(v)}")
+    topic = s.get("topic")
+    if isinstance(topic, str) and topic.strip():
+        out.append(f"Thema {_text(topic)}")
     if _number(s.get("progress")):
         out.append(f"{s['progress']} %")
     if _number(s.get("usd")):
@@ -234,7 +237,7 @@ def _supervisor_items(srv: str, data: dict) -> list[dict]:
     detail = ""
     if run is not None:
         at = _parse(run["start"])
-        hhmm = at.astimezone(timezone.utc).strftime("%H:%M") if at is not None else ""
+        hhmm = at.astimezone().strftime("%H:%M") if at is not None else ""
         detail = " \u00b7 ".join(x for x in (_text(run.get("result")), hhmm) if x)
     out = []
     for pr in _dicts(data.get("projects")):

@@ -247,12 +247,12 @@ def test_grant_reject_and_person(cfg2):
     assert f.calls[0][0][-1] == ("sf-status approval decide --project proj-a --short w2-a "
                                  "--decision approved --by human --source watcher")
     (cfg2.state_dir / "pending.json").unlink()
-    cfg3 = WatchConfig(servers=cfg2.servers, projects=cfg2.projects, state_dir=cfg2.state_dir, person="Frank K.")
+    cfg3 = WatchConfig(servers=cfg2.servers, projects=cfg2.projects, state_dir=cfg2.state_dir, person="Person A.")
     f = Fake()
     assert act.run(cfg3, KAPP, "reject", "zu frueh", NOW, f)["ok"]
     assert f.calls[0][0][-1] == ("sf-status approval decide --project proj-a --short w2-a "
-                                 "--decision rejected --by 'Frank K.' --source watcher -- 'zu frueh'")
-    for empty in (None, "  ", "a" * 2001):
+                                 "--decision rejected --by 'Person A.' --source watcher -- 'zu frueh'")
+    for empty in (None, "  ", "a" * 3001):
         f = Fake()
         assert act.run(cfg3, KAPP, "reject", empty, NOW, f)["ok"] is False and f.calls == []
 
@@ -263,7 +263,7 @@ def test_note_form_and_not_pending(cfg2):
     assert f.calls[0][0][-1] == "sf-status note --project proj-a --strand watcher --to supervisor -- 'bitte Plan pruefen'"
     assert act.load_pending(cfg2) == {}
     assert act.run(cfg2, KSUP, "note", "noch eine", NOW, f)["ok"] and len(f.calls) == 2
-    for bad in (None, " ", "a" * 2001):
+    for bad in (None, " ", "a" * 3001):
         assert act.run(cfg2, KSUP, "note", bad, NOW, Fake())["ok"] is False
     assert act.run(cfg2, KAPP, "grant", None, NOW, Fake())["ok"]
     assert KAPP in act.load_pending(cfg2)
@@ -297,9 +297,9 @@ def test_new_forms_survive_remote_shell(tmp_path):
                              "--status", "remarks", "--source", "watcher", "--remarks"]
         assert json.loads(argv[-1]) == {"general": text, "images": {"01.png": text}}
         app = {"ref": {"server": "server-a", "project": "proj-a", "short": "w2-a"}}
-        assert run(app, "reject", text, "Frank K.") == [
+        assert run(app, "reject", text, "Person A.") == [
             "approval", "decide", "--project", "proj-a", "--short", "w2-a", "--decision", "rejected",
-            "--by", "Frank K.", "--source", "watcher", "--", text.strip()]
+            "--by", "Person A.", "--source", "watcher", "--", text.strip()]
         sup = {"ref": {"server": "server-a", "project": "proj-a"}}
         assert run(sup, "note", text) == ["note", "--project", "proj-a", "--strand", "watcher",
                                           "--to", "supervisor", "--", text.strip()]
@@ -317,3 +317,10 @@ def test_pending_tmp_name_and_prune_merge(cfg):
     act.save_pending(cfg, {"a": {"at": "x"}, "new": {"at": "y"}})  # an act ran meanwhile
     merged = act.save_pruned(cfg, loaded, {})
     assert merged == {"new": {"at": "y"}} and act.load_pending(cfg) == merged
+
+
+def test_free_text_limited_in_bytes(cfg2):
+    for action, key in (("reject", KAPP), ("note", KSUP)):
+        assert act.run(cfg2, key, action, "\u00fc" * 1501, NOW, Fake())["ok"] is False
+        assert act.run(cfg2, key, action, "\u00fc" * 1500, NOW, Fake())["ok"] is True
+        (cfg2.state_dir / "pending.json").unlink(missing_ok=True)

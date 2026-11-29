@@ -376,7 +376,7 @@ def test_supervisor_item_only_with_supervisor():
     projects = [{"project": "p", "supervisor": True, "budget_usd_day": 5, "usd_today": 1.5}]
     it = _proj(_snap(_extra(runs=runs, projects=projects)))["running"][0]
     assert (it["key"], it["kind"], it["title"], it["actions"]) == ("s/p/supervisor", "supervisor", "Supervisor", ["note"])
-    assert it["detail"] == "ok \u00b7 09:30" and it["ref"] == {"server": "s", "project": "p"}
+    assert it["detail"] == f"ok \u00b7 {datetime(2026, 11, 28, 9, 30, tzinfo=timezone.utc).astimezone():%H:%M}" and it["ref"] == {"server": "s", "project": "p"}
     off = [{"project": "p", "supervisor": False}]
     assert _proj(_snap(_extra(runs=runs, projects=off)))["running"] == []
 
@@ -391,7 +391,7 @@ def test_strand_facts_and_task_extras_and_info():
                info=[{"project": "p", "kind": "ignored", "time": "2026-11-28T10:00:00Z", "strand": "s1", "text": "q1: doppelt (page)"},
                      {"project": "p", "kind": "nudge", "time": "2026-11-28T10:05:00Z", "strand": None, "text": "angestossen"}])
     p = _proj(_snap(d))
-    assert p["running"][0]["facts"] == ["Welle 2", "Reihenfolge 1", "Modell sonnet", "40 %", "1.20 USD"]
+    assert p["running"][0]["facts"] == ["Welle 2", "Reihenfolge 1", "Modell sonnet", "Thema t", "40 %", "1.20 USD"]
     t = p["yours"][0]
     assert (t["priority"], t["link"], t["link_text"]) == ("high", "https://example.org/a", "Doku")
     assert [i["key"] for i in p["info"]] == ["s/p/info/2026-11-28T10:00:00Z/ignored/s1",
@@ -425,3 +425,16 @@ def test_old_server_without_new_fields():
     garbage = _extra(reviews="x", approvals=[1, {"short": 3}], board=None, info=[None], runs="r",
                      projects=[{"project": "p", "supervisor": True}], cost=5)
     _snap(garbage)  # must not raise
+
+
+def test_supervisor_time_is_local(monkeypatch):
+    import time
+    monkeypatch.setenv("TZ", "Asia/Kolkata")  # UTC+5:30
+    time.tzset()
+    try:
+        runs = [{"start": "2026-11-28T09:30:00Z", "end": "x", "result": "ok"}]
+        it = _proj(_snap(_extra(runs=runs, projects=[{"project": "p", "supervisor": True}])))["running"][0]
+        assert it["detail"] == "ok \u00b7 15:00"
+    finally:
+        monkeypatch.undo()
+        time.tzset()
