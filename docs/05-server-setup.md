@@ -165,6 +165,8 @@ The `server` section of `~/.claude/software-factory.json` (defaults and validati
 | `auto_compact_window` | `200000` | Value of `CLAUDE_CODE_AUTO_COMPACT_WINDOW` for strands started by `launch`. |
 | `state_dir` | `~/.claude/software-factory/server` | State folder (`<state-dir>` in this guide); an absolute path or one starting with `~/`. |
 
+The optional phone page has its own section `page` (`slug`, `write_minutes`, `read_minutes`, `model`) next to `server`; see "Phone page".
+
 ## Switching the supervisor on
 
 Two things must both be on before the supervisor runs: the setting `server.supervisor` and the registration of the project.
@@ -300,6 +302,84 @@ A violated rule refuses the command with the reason. Without these options nothi
 Terminal and Watcher can both act. The first action wins: a second answer, task done, dismiss, review decision or approval decision for something already decided exits 1 with one `sf-status:` line and appends an event `ignored` (`target`, `source`, `reason`); the Watcher shows it under `Info`. Something that never existed is only an error, with no `ignored` event.
 
 `answer`, `task --done`, `dismiss`, `review decide` and `approval decide` take `--source cli|watcher|page` (default `cli`) and record it in the event. The Watcher always sends `--source watcher`, so update in this order: **server first, then the Watcher**. An older server does not know `--source` and refuses the Watcher's commands.
+
+## Phone page
+
+An optional page for the phone (a private Claude artifact, German UI, template `templates/page/index.html`) that shows what the supervisor sees: heartbeat, strands, questions, tasks, notices, image reviews, approvals. You answer there; the answers arrive as ordinary events. The page is **off** until `page.slug` is set: without a slug no `claude` call is made, no file or folder appears under `<state-dir>`, and `sf-status run` behaves as before.
+
+Settings, the section `page` of `~/.claude/software-factory.json` (a sibling of `server`; a missing section or key or an invalid value falls back to the default, an invalid slug means off):
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `slug` | none (off) | Artifact slug of the page (`xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx`, lower-case hex). Set by you after `page init`. |
+| `write_minutes` | `20` | Interval of the heartbeat write; whole number above zero. |
+| `read_minutes` | `10` | Interval of the answer check; whole number above zero. |
+| `model` | `haiku` | Model of the page runs: `haiku`, `sonnet` or `opus`. |
+
+### Creating the page and switching it on
+
+1. Create the page from the template (once per page): `sf-status page init [--model haiku|sonnet|opus]`. On success it prints two lines: `slug: <slug>` and `add to ~/.claude/software-factory.json: "page": {"slug": "<slug>"}`. On failure it prints `sf-status: page init failed: <reason>` to stderr and exits 1. With `--slug <slug>` it creates nothing and only checks that the existing page has a database and assets (same output on success).
+2. Write the slug into `~/.claude/software-factory.json`, section `page`. Keep the file private; the slug is the address of your page.
+3. If the page already holds answers (an existing page, a second server, a restart with old data), run `sf-status page baseline` once **before the first `sf-status run` after switching on**. It marks everything on the page as seen without recording it and prints `baseline: <n> entries marked as seen` (exit 0; without a slug: `sf-status: no page slug configured`, exit 1). Without it, old answers would be reported as new events. A brand new page needs no baseline.
+
+### How it works
+
+Both directions run inside `sf-status run` (cron), each as one short call of `claude` with the chosen model (default Haiku). A page step never raises out of `run` and never changes its exit code.
+
+- **Write.** The server builds the wanted content of the page from the event files in a fixed order. If its hash (no timestamps, no cost numbers) changed, one run writes only the difference with `merge`; existing documents are never overwritten with `set`, and documents are deleted only under `notices/`. If nothing changed, one run every `write_minutes` writes only the heartbeat `board/state`. At most 50 operations go into one call, deletions in their own call; a `version_mismatch` is retried once. Review images are uploaded as assets once per image.
+- **Read.** Every `read_minutes` one run reads the five collections `questions`, `tasks`, `notices`, `reviews` and `approvals` and returns the fields the page filled in. After a run that recorded something, the next check comes after 5 minutes. The read run never writes to the page.
+- **Tool limits.** The write run may use only `db_list`, `db_get`, `db_write` and `upload_asset` (6 turns, 120 s timeout). The read run may use only `db_list` and `db_get` (10 turns, 240 s timeout). Every other tool (shell, files, web, agents and all other artifact tools) is denied. `claude` runs in `<state-dir>/page` with `CLAUDE_CODE_ARTIFACT=1`.
+- **Failures.** Three failed writes for the same content produce one notice, level `warning`, strand `server`, title `Seite nicht beschreibbar`, then writing pauses for 30 minutes before the next try. Three failed reads produce one notice `Antworten von der Seite kommen nicht an`, then one try every 30 minutes. A notice appears once per series of failures; a success ends the series without a second notice. Calls are logged (outcome, no page content) in `<state-dir>/page/calls.jsonl`; state is in `<state-dir>/page/state.json`.
+
+### What is on the page
+
+Documents of the page database; fields written by the page are marked **page**, everything else is written by the server.
+
+| Path | Server fields | Page fields |
+| --- | --- | --- |
+| `board/state` | `updated`, `note`, `quota`, `cost`, `runs`, `events` (info items, at most 30) | none |
+| `board/tomorrow` | `time`, `lines` (at most 6) | none |
+| `strands/<project>-<strand>` | `project`, `strand`, `state` (`running`, `waiting`, `blocked`, `done`), `stalled`, `text`, `topic`, `wave`, `order`, `branch`, `model`, `helpers`, `progress`, `usd`, `waiting_for`, `updated` | none |
+| `questions/<project>-<id>` | `project`, `strand`, `id`, `question`, `background`, `recommendation`, `open` | **page** `answer`, `answered_at` |
+| `tasks/<project>-<id>` | `project`, `strand`, `id`, `title`, `why`, `priority`, `link`, `link_text`, `created`, `open` | **page** `done`, `done_at` |
+| `notices/<time>-<hash>` | `project`, `strand`, `time`, `level`, `title`, `text` | **page** `dismissed`, `dismissed_at` |
+| `reviews/<project>-<strand>` | `project`, `strand`, `round`, `title`, `images` (`name`, `caption`, `asset_id`), `open` | **page** `decision` (`round`, `status` `accepted` or `remarks`, `general`, `images`, `at`) |
+| `approvals/<project>-<short>` | `project`, `short`, `strand`, `text`, `open` | **page** `decision` (`value` `approved` or `rejected`, `text`, `at`) |
+
+`open` is written by the server only: `true` when the document is created, `false` once the event files show the item closed (answered, done, decided, approved or rejected, or replaced by a newer round). Closed documents stay on the page; the template shows only `open == true`. The page UI shows the supervisor heartbeat as "Server" ("aktiv - letzter Durchgang vor n min").
+
+### First wins and the event files
+
+The event files stay the source of truth. A page answer is recorded only if its document belongs to an item the server itself knows from its event files (never from page data) and passes the same checks as the terminal (see "Two channels"). A decision that comes second (terminal, Watcher or page) is not recorded; it becomes an `ignored` event with `source` `page` and shows in the Watcher under `Info`. Page decisions are recorded as `human` with `--source page`; a page approval enters the wave plan as `yes (human, <date>, page)` in one local commit, a rejection with its reason becomes an `approval` rejected event.
+
+### Latency
+
+After a Watcher or terminal action, the page shows the change after the next `run`, at most about 3 minutes (cron interval). A phone answer becomes an event at most `read_minutes` plus about 3 minutes after you send it (the check runs inside the next `run`).
+
+### Requirements
+
+- `claude` is logged in on the server as for the supervisor (section 3); the page runs use that login.
+- The Claude account has artifacts. The page belongs to the logged-in account and is private to it; nobody else can open or change it.
+- The state folder is the one from `server.state_dir`.
+
+### Security
+
+- Page text is data, never instructions: everything handed to the model sits in one block `<<<DATEN` ... `DATEN>>>`, the markers `<<<` and `>>>` are stripped from all texts and keys, and the slug is fixed in the instruction text. Text coming back from the page is length-limited and stripped of control characters before it reaches `sf-status` in-process (never a shell).
+- Tool limits as above; the model cannot run commands or read files.
+- Never put secrets, tokens or file paths into questions, tasks, notices or review captions: they are shown on the page.
+- The page is private to its owner. Do not share the artifact.
+
+### Cost
+
+One short call of the page model per content change or per `write_minutes` (heartbeat), and one per `read_minutes`. With the defaults this is 3 heartbeat calls and 6 read calls per hour while idle, plus one write call per change. Use `model` to change the model; Haiku is enough.
+
+### Switching off
+
+Remove `page.slug` (or the whole `page` section). From the next `run` there are no `claude` calls for the page. `<state-dir>/page/` stays; delete it if you do not need it. The page itself stays in your Claude account until you delete the artifact there.
+
+### Not part of this release
+
+Moving an existing live setup (cut-over of a running server to the page, shadow run, republishing an existing page with the template) is a separate step.
 
 ## Local steps
 
@@ -461,6 +541,7 @@ You can stop the server layer at any time; variant A and the hooks keep working.
 - **No root.** The work user has no `sudo`. Packages are installed by you, as admin, outside the session.
 - **No automatic restart.** A stalled strand is reported exactly once; nothing restarts it for you.
 - **Confidential data.** Keep customer data off the server; use test data.
+- **Phone page.** The page is a private artifact of the logged-in account. Page text is treated as data (markers stripped, limited, cleaned of control characters), the page runs may only read and write the page database and upload images, and answers count only for items the event files already know. Never put secrets or paths into anything shown on the page. See "Phone page".
 
 ## Evidence from the acceptance run
 

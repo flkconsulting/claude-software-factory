@@ -241,6 +241,10 @@ PYTHONPATH=scripts python3 -m sf_status watch act --key "<key from watch snapsho
 
 `--action` is one of `answer`, `approve`, `suspend`, `done`, `dismiss`; `answer` and `approve` take `--value TEXT` or `--value-stdin`, the others take no value. Accepted actions are remembered in `~/.claude/software-factory/watcher/pending.json`.
 
+## Phone page
+
+An optional page for the phone (a private Claude artifact with a German UI) shows strands, questions, tasks, notices, image reviews and approvals of a server and takes your answers. It is off until `page.slug` is set in `~/.claude/software-factory.json`. Create it with `sf-status page init`, write the printed slug into the `page` section and, on a server whose page already holds answers, run `sf-status page baseline` once before the first `run`. Answers become ordinary events (`source: page`); the first decision wins, as in the terminal and the Watcher. Setup, settings, schema, security and cost: [the server setup](docs/05-server-setup.md#phone-page).
+
 ## Documentation
 
 The `docs/` folder explains where the method comes from and how to apply it:

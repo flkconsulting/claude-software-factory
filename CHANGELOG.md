@@ -2,6 +2,11 @@
 
 All notable changes to this project are documented in this file.
 
+## [Unreleased]
+
+### Added
+- Phone page (stage 3b of the Watcher work, off by default): setting section `page` (`slug`, `write_minutes` 20, `read_minutes` 10, `model` haiku) in `~/.claude/software-factory.json`; `sf-status run` writes the state of the supervisor, strands, questions, tasks, notices, image reviews and approvals to a private Claude artifact and reads your answers from it (one short Haiku call per change, per `write_minutes` and per `read_minutes`; tool limits, page text treated as data, failures only as notices). Answers become events with `source: page` under the existing first-wins rules. New commands `sf-status page init [--slug S] [--model M]` and `sf-status page baseline`; template `templates/page/index.html`. Docs: `docs/05-server-setup.md` section "Phone page", README. Without `page.slug` nothing changes.
+
 ## [0.9.2]
 
 ### Fixed
