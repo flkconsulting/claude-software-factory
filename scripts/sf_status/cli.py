@@ -834,10 +834,13 @@ def _train_changes(args) -> dict:
     return out
 
 
-def _setting_options(p) -> None:
+def _setting_options(p, clearable: bool = False) -> None:
     p.add_argument("--docker-prefix", help="prefix of the project's docker containers and networks")
     p.add_argument("--ports", help="port range A-B for the project's containers")
-    p.add_argument("--budget-usd-day", type=float, help="daily budget in USD")
+    group = p.add_mutually_exclusive_group() if clearable else p
+    group.add_argument("--budget-usd-day", type=float, help="daily budget in USD")
+    if clearable:
+        group.add_argument("--clear-budget", action="store_true", help="remove the daily budget")
 
 
 def _setting_changes(args) -> dict:
@@ -849,6 +852,8 @@ def _setting_changes(args) -> dict:
         out["ports"] = args.ports
     if args.budget_usd_day is not None:
         out["budget_usd_day"] = args.budget_usd_day
+    if getattr(args, "clear_budget", False):
+        out["budget_usd_day"] = None
     return out
 
 
@@ -870,7 +875,7 @@ def _add_project(sub) -> None:
     st = ps.add_parser("set", help="change the train, docker prefix, port range or budget of a project")
     st.add_argument("--project", required=True)
     _train_options(st)
-    _setting_options(st)
+    _setting_options(st, clearable=True)
     r = ps.add_parser("remove", help="unregister a project (its event file stays)")
     r.add_argument("name")
     ps.add_parser("list", help="list registered projects")
@@ -896,7 +901,7 @@ def _run_project(args) -> int:
             changes = {**_train_changes(args), **_setting_changes(args)}
             if not changes:
                 print("sf-status: project set needs at least one option (--train, --train-day, "
-                      "--train-time, --train-tz, --train-skip, --docker-prefix, --ports, --budget-usd-day)",
+                      "--train-time, --train-tz, --train-skip, --docker-prefix, --ports, --budget-usd-day, --clear-budget)",
                       file=sys.stderr)
                 return 2
             projects.update(state_dir, args.project, changes)

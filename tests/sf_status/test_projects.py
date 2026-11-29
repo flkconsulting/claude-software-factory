@@ -404,6 +404,24 @@ def test_budget_must_be_positive_and_finite(env, tmp_path, capsys, value):
     assert projects.load(env) == []
 
 
+def test_set_clear_budget(env, tmp_path, capsys):
+    assert _add(env, tmp_path, "proj-a", "--budget-usd-day", "5") == 0
+    capsys.readouterr()
+    assert cli.main(["project", "set", "--project", "proj-a", "--clear-budget"]) == 0
+    (p,) = projects.load(env)
+    assert p.budget_usd_day is None
+    assert cli.main(["project", "list"]) == 0
+    assert "budget=" not in capsys.readouterr().out
+    assert cli.main(["project", "set", "--project", "proj-a", "--clear-budget"]) == 0  # no-op
+    assert projects.load(env)[0].budget_usd_day is None
+
+
+def test_set_clear_budget_excludes_budget_option(env, tmp_path, capsys):
+    assert _add(env, tmp_path, "proj-a", "--budget-usd-day", "5") == 0
+    assert cli.main(["project", "set", "--project", "proj-a", "--clear-budget", "--budget-usd-day", "3"]) == 2
+    assert projects.load(env)[0].budget_usd_day == 5.0
+
+
 def test_set_changes_settings_and_rechecks_others(env, tmp_path, capsys):
     assert _add(env, tmp_path, "proj-a", "--ports", "9100-9199", "--docker-prefix", "pa") == 0
     assert _add(env, tmp_path, "proj-b", "--ports", "9200-9299") == 0
