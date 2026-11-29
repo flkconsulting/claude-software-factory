@@ -220,7 +220,7 @@ The app is not signed. On macOS open it the first time with a right click, then 
 
 Each item can carry buttons. Every button opens a confirmation dialog first (made by the app's main process, not by the page); only "Senden" sends anything (the answer dialog names the project and the question and shows your text as it is sent), and "Abbrechen" sends nothing.
 
-- Antworten: answers an open question with your text (at most 2000 characters). The text reaches the server as one literal argument, so quotes, `$(...)`, umlauts and a leading `-` are harmless.
+- Antworten: answers an open question with your text (at most 3000 bytes of UTF-8). The text reaches the server as one literal argument, so quotes, `$(...)`, umlauts and a leading `-` are harmless.
 - Freigeben and Zug aussetzen: for a release-train question (`train-<date>`). Freigeben approves one of the offered versions; Zug aussetzen answers `Train suspended`, which skips the train. These buttons need a server with this version; an older server shows the hint "Zugfreigabe im Watcher braucht ein aktuelles sf-status auf dem Server" instead.
 - Erledigt: marks a task as done.
 - Bilder laden, Abgenommen, Anmerkungen senden: for an image review (see [the server setup](docs/05-server-setup.md#image-review)). Bilder laden fetches the images read only; remarks per image and in general go to the strand word for word; Abgenommen accepts the round and wakes the supervisor.
