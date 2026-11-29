@@ -2,7 +2,11 @@
 // Renders only with createElement/textContent; server text is never parsed as HTML.
 // Umlauts are \u escapes: source files stay ASCII.
 const root = document.getElementById("root");
+const V = window.WatcherView;
 let last = null;
+let tab = "yours"; // selected tab, see V.TABS
+let project = null; // project filter, null = all
+let fieldNo = 0; // counter for label/textarea ids within one render
 
 function el(tag, text, cls) {
   const e = document.createElement(tag);
@@ -11,7 +15,7 @@ function el(tag, text, cls) {
   return e;
 }
 
-// Per-key UI state that survives re-rendering on a new snapshot.
+// Per-key UI state that survives re-rendering on a new snapshot, tab change and filter.
 const GROUPS = ["running", "yours", "done", "info"]; // keep equal to GROUPS in logic.js
 const drafts = new Map(); // key -> {text, choice, general, images: {name: text}}
 const results = new Map(); // key -> {ok, message}
@@ -83,22 +87,34 @@ async function runAct(key, action, value) {
   render(last);
 }
 
-function button(text, disabled, onClick) {
-  const b = el("button", text);
+function button(text, disabled, onClick, cls) {
+  const b = el("button", text, cls);
+  b.type = "button";
   b.disabled = !!disabled;
   b.addEventListener("click", onClick);
   return b;
 }
 
-function textarea(key, field, value, off, max) {
+// A labelled textarea; dataset.key/field let render() restore focus after a new snapshot.
+function field(box, label, key, name, value, off, max, rows) {
+  const id = `f${++fieldNo}`;
+  const lab = el("label", label, "label");
+  lab.htmlFor = id;
   const ta = el("textarea");
+  ta.id = id;
   ta.maxLength = max;
-  ta.rows = 2;
+  ta.rows = rows || 2;
   ta.value = value;
   ta.disabled = off;
   ta.dataset.key = key;
-  ta.dataset.field = field;
+  ta.dataset.field = name;
+  box.appendChild(lab);
+  box.appendChild(ta);
   return ta;
+}
+
+function row(cls) {
+  return el("div", null, cls || "buttons");
 }
 
 function reviewControls(box, i, off) {
@@ -107,36 +123,40 @@ function reviewControls(box, i, off) {
   const data = imageData.get(i.key) || new Map();
   const loading = imageLoading.has(i.key);
   if (imgs.length && data.size < imgs.length) {
-    box.appendChild(button(loading ? "l\u00e4dt \u2026" : "Bilder laden", off || loading, () => loadImages(i)));
+    const r = row();
+    r.appendChild(button(loading ? "l\u00e4dt \u2026" : "Bilder laden", off || loading, () => loadImages(i)));
+    box.appendChild(r);
   }
   if (imageErrors.has(i.key)) box.appendChild(el("div", imageErrors.get(i.key), "result bad"));
-  const accept = (i.actions || []).includes("accept")
-    ? button("Abgenommen", off, () => runAct(i.key, "accept")) : null;
-  const send = button("Anmerkungen senden", true, () => runAct(i.key, "remarks", remarksValue(d)));
+  const send = button("Anmerkungen senden", true, () => runAct(i.key, "remarks", remarksValue(d)), "primary");
   const sync = () => { send.disabled = off || !hasRemarks(d); };
-  for (const img of imgs) {
-    const row = el("div", null, "shot");
-    row.appendChild(el("div", img.caption || img.name, "detail"));
-    const url = data.get(img.name);
-    if (url) {
-      const th = document.createElement("img");
-      th.src = url;
-      th.className = "thumb";
-      th.alt = img.name;
-      th.addEventListener("click", () => showZoom(url));
-      row.appendChild(th);
+  if (imgs.length) {
+    const gal = el("div", null, "gallery");
+    for (const img of imgs) {
+      const shot = el("div", null, "shot");
+      const title = img.caption || img.name;
+      shot.appendChild(el("div", title, "shot-title"));
+      const url = data.get(img.name);
+      if (url) {
+        const th = document.createElement("img");
+        th.src = url;
+        th.className = "thumb";
+        th.alt = title;
+        th.addEventListener("click", () => showZoom(url));
+        shot.appendChild(th);
+      }
+      const ta = field(shot, `Anmerkung zu ${title}`, i.key, `img:${img.name}`, d.images[img.name] || "", off, 1000);
+      ta.addEventListener("input", () => { d.images[img.name] = ta.value; sync(); });
+      gal.appendChild(shot);
     }
-    const ta = textarea(i.key, `img:${img.name}`, d.images[img.name] || "", off, 1000);
-    ta.addEventListener("input", () => { d.images[img.name] = ta.value; sync(); });
-    row.appendChild(ta);
-    box.appendChild(row);
+    box.appendChild(gal);
   }
-  const gen = textarea(i.key, "general", d.general, off, 1000);
-  gen.placeholder = "Allgemeine Anmerkungen";
+  const gen = field(box, "Allgemeine Anmerkung", i.key, "general", d.general, off, 1000);
   gen.addEventListener("input", () => { d.general = gen.value; sync(); });
-  box.appendChild(gen);
-  if (accept) box.appendChild(accept);
-  box.appendChild(send);
+  const r = row();
+  if ((i.actions || []).includes("accept")) r.appendChild(button("Abgenommen", off, () => runAct(i.key, "accept"), "primary"));
+  r.appendChild(send);
+  box.appendChild(r);
   sync();
 }
 
@@ -155,87 +175,104 @@ function controls(i, off) {
   const acts = i.actions || [];
   if (acts.includes("answer")) {
     const d = draft(i.key);
-    if (i.background || i.recommendation) {
+    if (i.recommendation) {
+      const e = el("div", null, "empf");
+      e.appendChild(el("b", "Empfehlung: "));
+      e.appendChild(document.createTextNode(i.recommendation));
+      box.appendChild(e);
+    }
+    if (i.background) {
       const det = el("details");
-      det.appendChild(el("summary", "Hintergrund und Empfehlung"));
-      if (i.background) det.appendChild(el("div", i.background, "detail"));
-      if (i.recommendation) det.appendChild(el("div", i.recommendation, "detail"));
+      det.appendChild(el("summary", "Hintergrund"));
+      det.appendChild(el("div", i.background, "detail"));
       box.appendChild(det);
     }
-    const ta = el("textarea");
-    ta.maxLength = 2000;
-    ta.rows = 3;
-    ta.value = d.text;
-    ta.disabled = off;
-    ta.dataset.key = i.key;
-    ta.dataset.field = "text";
+    const ta = field(box, "Deine Antwort", i.key, "text", d.text, off, 2000, 3);
     ta.addEventListener("input", () => { d.text = ta.value; });
-    box.appendChild(ta);
-    box.appendChild(button("Antworten", off, () => runAct(i.key, "answer", d.text)));
+    const r = row();
+    r.appendChild(button("Antworten", off, () => runAct(i.key, "answer", d.text), "primary"));
+    box.appendChild(r);
   }
   if (acts.includes("accept") || acts.includes("remarks")) reviewControls(box, i, off);
-  if (acts.includes("grant")) box.appendChild(button("Freigeben", off, () => runAct(i.key, "grant")));
-  for (const [act, label] of [["reject", "Ablehnen"], ["note", "Senden"]]) {
-    if (!acts.includes(act)) continue;
-    const d = draft(i.key);
-    const ta = textarea(i.key, "text", d.text, off, 2000);
-    const go = button(label, off || !d.text.trim(), () => runAct(i.key, act, d.text));
-    ta.addEventListener("input", () => { d.text = ta.value; go.disabled = off || !d.text.trim(); });
-    box.appendChild(ta);
-    box.appendChild(go);
-  }
+  const r = row();
+  if (acts.includes("grant")) r.appendChild(button("Freigeben", off, () => runAct(i.key, "grant"), "primary"));
   if (acts.includes("approve")) {
     const d = draft(i.key);
-    const go = button("Freigeben", off || d.choice === null, () => runAct(i.key, "approve", d.choice));
+    const go = button("Freigeben", off || d.choice === null, () => runAct(i.key, "approve", d.choice), "primary");
+    const cands = el("div", null, "choices");
     for (const c of i.candidates || []) {
       const label = el("label", null, "choice");
-      const r = el("input");
-      r.type = "radio";
-      r.name = `cand-${i.key}`;
-      r.checked = d.choice === c;
-      r.disabled = off;
-      r.addEventListener("change", () => { d.choice = c; go.disabled = off; });
-      label.appendChild(r);
+      const radio = el("input");
+      radio.type = "radio";
+      radio.name = `cand-${i.key}`;
+      radio.checked = d.choice === c;
+      radio.disabled = off;
+      radio.addEventListener("change", () => { d.choice = c; go.disabled = off; });
+      label.appendChild(radio);
       label.appendChild(document.createTextNode(` ${c}`));
-      box.appendChild(label);
+      cands.appendChild(label);
     }
-    box.appendChild(go);
+    box.appendChild(cands);
+    r.appendChild(go);
   }
-  if (acts.includes("suspend")) box.appendChild(button("Zug aussetzen", off, () => runAct(i.key, "suspend")));
-  if (acts.includes("done")) box.appendChild(button("Erledigt", off, () => runAct(i.key, "done")));
-  if (acts.includes("dismiss")) box.appendChild(button("Wegklicken", off, () => runAct(i.key, "dismiss")));
+  for (const [act, label, title] of [["reject", "Ablehnen", "Begr\u00fcndung"], ["note", "Senden", "Nachricht an den Supervisor"]]) {
+    if (!acts.includes(act)) continue;
+    const d = draft(i.key);
+    const ta = field(box, title, i.key, "text", d.text, off, 2000);
+    const go = button(label, off || !d.text.trim(), () => runAct(i.key, act, d.text), act === "note" ? "primary" : "");
+    ta.addEventListener("input", () => { d.text = ta.value; go.disabled = off || !d.text.trim(); });
+    r.appendChild(go);
+  }
+  if (acts.includes("suspend")) r.appendChild(button("Zug aussetzen", off, () => runAct(i.key, "suspend")));
+  if (acts.includes("done")) r.appendChild(button("Erledigt", off, () => runAct(i.key, "done")));
+  if (acts.includes("dismiss")) r.appendChild(button("Wegklicken", off, () => runAct(i.key, "dismiss")));
+  if (r.childNodes.length) box.appendChild(r);
   return box;
 }
 
-function itemList(items) {
-  const ul = el("ul");
-  for (const i of items) {
-    const li = el("li", i.title);
-    if (i.priority === "high") li.appendChild(el("span", " hoch", "prio"));
-    if (i.facts && i.facts.length) li.appendChild(el("div", i.facts.join(" \u00b7 "), "detail"));
-    if (i.link) {
-      const row = el("div");
-      row.appendChild(button("Link \u00f6ffnen", false, () => window.watcher.openLink(i.key, i.link)));
-      if (i.link_text) row.appendChild(el("span", ` ${i.link_text}`, "detail"));
-      li.appendChild(row);
-    }
-    if (i.detail) li.appendChild(el("div", i.detail, "detail"));
-    (i.commands || []).forEach((cmd, index) => {
-      const row = el("div", null, "cmd");
-      row.appendChild(el("code", cmd));
-      row.appendChild(button("Kopieren", false, () => window.watcher.copy(i.key, index)));
-      li.appendChild(row);
-    });
-    if (i.pending) {
-      li.appendChild(el("div", "gesendet, wartet auf Server", "detail"));
-    } else if (i.key && (i.actions || []).length) {
-      li.appendChild(controls(i, busy.has(i.key)));
-    }
-    const res = results.get(i.key);
-    if (res) li.appendChild(el("div", res.message, res.ok ? "result" : "result bad"));
-    ul.appendChild(li);
+function when(iso) {
+  const d = new Date(iso);
+  if (!iso || isNaN(d)) return "";
+  return d.toLocaleString("de-DE", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+}
+
+function card(i) {
+  const c = el("article", null, `card t-${tab}`);
+  const head = el("div", null, "card-head");
+  head.appendChild(el("span", V.kindLabel(i.kind), "badge"));
+  if (i.project) head.appendChild(el("span", i.project, "chip"));
+  const ref = V.refLabel(i);
+  if (ref) head.appendChild(el("span", ref, "ref"));
+  const right = el("span", null, "right");
+  if (i.priority === "high") right.appendChild(el("span", "hoch", "prio"));
+  const t = when(i.since);
+  if (t) right.appendChild(el("time", t));
+  head.appendChild(right);
+  c.appendChild(head);
+  c.appendChild(el("div", i.title, "card-title"));
+  if (i.facts && i.facts.length) c.appendChild(el("div", i.facts.join(" \u00b7 "), "detail"));
+  if (i.link) {
+    const r = row("linkrow");
+    r.appendChild(button("Link \u00f6ffnen", false, () => window.watcher.openLink(i.key, i.link)));
+    if (i.link_text) r.appendChild(el("span", i.link_text, "detail"));
+    c.appendChild(r);
   }
-  return ul;
+  if (i.detail) c.appendChild(el("div", i.detail, "detail"));
+  (i.commands || []).forEach((cmd, index) => {
+    const r = el("div", null, "cmd");
+    r.appendChild(el("code", cmd));
+    r.appendChild(button("Kopieren", false, () => window.watcher.copy(i.key, index)));
+    c.appendChild(r);
+  });
+  if (!i.pending && i.key && (i.actions || []).length) c.appendChild(controls(i, busy.has(i.key)));
+  const res = results.get(i.key);
+  if (i.pending || res) {
+    const foot = el("div", null, "card-foot");
+    if (i.pending) foot.appendChild(el("div", "gesendet, wartet auf Server", "result"));
+    if (res) foot.appendChild(el("div", res.message, res.ok ? "result" : "result bad"));
+    c.appendChild(foot);
+  }
+  return c;
 }
 
 function keysOf(snapshot) {
@@ -243,6 +280,7 @@ function keysOf(snapshot) {
   for (const p of (snapshot && snapshot.projects) || []) {
     for (const g of GROUPS) for (const i of p[g] || []) keys.add(i.key);
   }
+  for (const i of (snapshot && snapshot.reminders) || []) keys.add(i.key);
   return keys;
 }
 
@@ -250,27 +288,19 @@ function usd(v) {
   return Number(v).toFixed(2);
 }
 
-function projectHead(p) {
-  const b = p.board;
-  if (b) {
-    if (b.note) root.appendChild(el("div", b.note, "board"));
-    if (b.quota) root.appendChild(el("div", b.quota, "stale"));
-    for (const t of b.tomorrow || []) root.appendChild(el("div", `Morgen: ${t}`, "detail"));
-  }
+function projectInfo(p) {
+  const box = el("div", null, "pinfo");
+  box.appendChild(el("b", p.name));
   const c = p.cost;
   if (c && typeof c.usd_today === "number") {
     const hasBudget = typeof c.budget_usd_day === "number";
     const text = `Kosten heute ${usd(c.usd_today)} USD` + (hasBudget ? ` von ${usd(c.budget_usd_day)}` : "");
-    root.appendChild(el("div", text, hasBudget && c.usd_today > c.budget_usd_day ? "stale" : "detail"));
+    box.appendChild(el("span", text, hasBudget && c.usd_today > c.budget_usd_day ? "warm" : ""));
   }
-}
-
-function group(label, items) {
-  if (!items || items.length === 0) return null;
-  const box = el("div");
-  box.appendChild(el("h3", `${label} (${items.length})`));
-  box.appendChild(itemList(items));
-  return box;
+  const b = p.board;
+  if (b && b.quota) box.appendChild(el("span", b.quota, "warm"));
+  if (b && b.note) box.appendChild(el("span", b.note, "note"));
+  return box.childNodes.length > 1 ? box : null;
 }
 
 function render(state) {
@@ -293,53 +323,62 @@ function render(state) {
 
 function renderInner(state) {
   root.replaceChildren();
+  fieldNo = 0;
   const { snapshot, error, running, serverLines } = state;
 
-  const top = el("div", null, "row");
-  top.appendChild(el("strong", "Software-Factory-Watcher"));
-  const btn = el("button", running ? "l\u00e4uft \u2026" : "Jetzt aktualisieren");
-  btn.disabled = !!running;
-  btn.addEventListener("click", () => window.watcher.refresh());
-  top.appendChild(btn);
-  root.appendChild(top);
+  const head = el("header", null, "head");
+  const left = el("div", null, "head-left");
+  left.appendChild(el("strong", "Software-Factory-Watcher", "title"));
+  for (const s of serverLines || []) left.appendChild(el("div", s.text, s.stale ? "server stale" : "server"));
+  head.appendChild(left);
+  head.appendChild(button(running ? "l\u00e4uft \u2026" : "Jetzt aktualisieren", !!running, () => window.watcher.refresh()));
+  root.appendChild(head);
 
-  if (error) root.appendChild(el("div", error, "banner"));
+  const alerts = [];
+  if (error) alerts.push(error);
+  for (const t of (snapshot && snapshot.problems) || []) alerts.push(t);
+  if (alerts.length) {
+    const a = el("div", null, "alert");
+    for (const t of alerts) a.appendChild(el("div", t));
+    root.appendChild(a);
+  }
   if (!snapshot) return;
 
-  for (const s of serverLines || []) root.appendChild(el("div", s.text, s.stale ? "server stale" : "server"));
+  project = V.effectiveProject(snapshot, project);
+  const counts = V.tabCounts(snapshot, project);
+  const tabs = el("nav", null, "tabs");
+  tabs.setAttribute("role", "tablist");
+  for (const t of V.TABS) {
+    const b = button(`${t.label} (${counts[t.id]})`, false, () => { tab = t.id; render(last); }, t.id === tab ? "tab on" : "tab");
+    b.setAttribute("role", "tab");
+    b.setAttribute("aria-selected", t.id === tab ? "true" : "false");
+    tabs.appendChild(b);
+  }
+  root.appendChild(tabs);
 
+  const names = V.projectNames(snapshot);
+  const bar = el("div", null, "projects");
+  const chips = el("div", null, "chips");
+  chips.appendChild(button("alle", false, () => { project = null; render(last); }, project === null ? "chip on" : "chip"));
+  for (const n of names) chips.appendChild(button(n, false, () => { project = n; render(last); }, project === n ? "chip on" : "chip"));
+  bar.appendChild(chips);
   for (const p of snapshot.projects || []) {
-    root.appendChild(el("h2", p.name));
-    projectHead(p);
-    const yours = group("bei dir", p.yours);
-    const run = group("l\u00e4uft", p.running);
-    for (const g of [yours, run]) if (g) root.appendChild(g);
-    for (const [g, label] of [["done", "fertig"], ["info", "Info"]]) {
-      if (!p[g] || !p[g].length) continue;
-      const d = el("details");
-      d.appendChild(el("summary", `${label} (${p[g].length})`));
-      d.appendChild(itemList(p[g]));
-      root.appendChild(d);
-    }
+    if (project !== null && p.name !== project) continue;
+    const info = projectInfo(p);
+    if (info) bar.appendChild(info);
   }
+  root.appendChild(bar);
 
-  if (snapshot.reminders && snapshot.reminders.length) {
-    root.appendChild(el("h2", "Termine"));
-    root.appendChild(itemList(snapshot.reminders));
+  const items = V.tabItems(snapshot, tab, project);
+  const list = el("main", null, "cards");
+  if (!items.length) {
+    const label = (V.TABS.find((t) => t.id === tab) || {}).label || "";
+    list.appendChild(el("p", `Nichts in \u201e${label}\u201c.`, "empty"));
   }
-  if (snapshot.problems && snapshot.problems.length) {
-    root.appendChild(el("h2", "Probleme"));
-    const ul = el("ul");
-    for (const t of snapshot.problems) ul.appendChild(el("li", t));
-    root.appendChild(ul);
-  }
-  if (snapshot.notes && snapshot.notes.length) {
-    root.appendChild(el("h2", "Hinweise"));
-    const ul = el("ul");
-    for (const t of snapshot.notes) ul.appendChild(el("li", t, "note"));
-    root.appendChild(ul);
-  }
+  for (const i of items) list.appendChild(card(i));
+  root.appendChild(list);
 }
 
 window.watcher.onState(render);
+window.watcher.onShown(() => { tab = "yours"; if (last) render(last); });
 render({ snapshot: null, error: null, running: true, serverLines: [] });

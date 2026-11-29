@@ -62,12 +62,15 @@ function showWindow() {
   if (!win) createWindow();
   win.show();
   win.focus();
+  if (!win.webContents.isLoading()) win.webContents.send("shown");
 }
 
 function createWindow() {
   win = new BrowserWindow({
-    width: 480,
-    height: 640,
+    width: 1000,
+    height: 760,
+    minWidth: 640,
+    minHeight: 480,
     show: false,
     title: "Software-Factory-Watcher",
     webPreferences: {

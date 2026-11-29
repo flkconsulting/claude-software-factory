@@ -5,6 +5,9 @@ contextBridge.exposeInMainWorld("watcher", {
   onState(cb) {
     ipcRenderer.on("snapshot", (_event, state) => cb(state));
   },
+  onShown(cb) {
+    ipcRenderer.on("shown", () => cb());
+  },
   refresh() {
     ipcRenderer.send("refresh");
   },

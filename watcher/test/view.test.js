@@ -24,7 +24,7 @@ const snap = {
 
 test("tabs in fixed order with German labels", () => {
   assert.deepStrictEqual(view.TABS.map((t) => t.id), ["yours", "running", "done", "info", "reminders"]);
-  assert.deepStrictEqual(view.TABS.map((t) => t.label), ["Bei dir", "Läuft", "Fertig", "Info", "Termine"]);
+  assert.deepStrictEqual(view.TABS.map((t) => t.label), ["Bei dir", "L\u00e4uft", "Fertig", "Info", "Termine"]);
 });
 
 test("yours: high priority first, then oldest, items without time last", () => {

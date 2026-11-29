@@ -8,7 +8,7 @@
 })(typeof self !== "undefined" ? self : this, function () {
   const TABS = [
     { id: "yours", label: "Bei dir" },
-    { id: "running", label: "Läuft" },
+    { id: "running", label: "L\u00e4uft" },
     { id: "done", label: "Fertig" },
     { id: "info", label: "Info" },
     { id: "reminders", label: "Termine" },
