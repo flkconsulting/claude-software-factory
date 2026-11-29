@@ -79,3 +79,9 @@ test("null snapshot gives empty lists", () => {
   assert.deepStrictEqual(view.tabItems(null, "yours", null), []);
   assert.deepStrictEqual(view.projectNames(null), []);
 });
+
+test("tabCounts leaves out pending items like the tray count", () => {
+  const s = { projects: [{ name: "proj-a", yours: [{ key: "x", title: "X" }, { key: "y", title: "Y", pending: true }] }] };
+  assert.strictEqual(view.tabCounts(s, null).yours, 1);
+  assert.strictEqual(view.tabItems(s, "yours", null).length, 2);
+});

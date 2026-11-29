@@ -88,7 +88,8 @@
 
   function tabCounts(snapshot, project) {
     const c = {};
-    for (const t of TABS) c[t.id] = tabItems(snapshot, t.id, project).length;
+    // Like counts.yours on the server: entries already sent and waiting are not counted.
+    for (const t of TABS) c[t.id] = tabItems(snapshot, t.id, project).filter((i) => !i.pending).length;
     return c;
   }
 
