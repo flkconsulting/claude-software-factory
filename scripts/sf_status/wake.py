@@ -106,6 +106,10 @@ def collect_triggers(cfg: ServerConfig, projects: list[Project], state_dir: Path
                 add(f"answer:{qid}", False)
             elif kind == "local_result" and events.valid_id(e.get("request_id")):
                 add(f"local:{e['request_id']}", False)
+            elif kind == "note" and e.get("to") == "supervisor" and events.valid_id(e.get("id")):
+                add(f"note:{e['id']}", False)
+            elif kind == "follow_up_due" and events.valid_id(e.get("follow_up_id")):
+                add(f"follow-up:{e['follow_up_id']}", False)
             elif kind == "stall" and events.valid_id(strand):
                 add(f"stall:{strand}", True)
         due = train.check(project, train_marks, now)

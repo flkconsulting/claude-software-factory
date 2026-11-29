@@ -548,3 +548,48 @@ def test_strand_view_without_start_has_defaults(cfg, state, projects, fake):
     report(state, "s2")
     view = collect.collect(cfg, projects, NOW).strands["alpha/s2"]
     assert (view.topic, view.wave, view.order, view.model, view.progress) == ("", "", "", "", None)
+
+
+def _ago(seconds_ago):
+    from datetime import datetime, timezone
+    return datetime.fromtimestamp(NOW - seconds_ago, timezone.utc)
+
+
+def test_board_latest_note_quota_tomorrow(cfg, state, projects, fake):
+    ev = lambda e, ago: events.append(state, "alpha", {"strand": "watcher", **e}, _ago(ago))
+    ev({"kind": "note", "text": "old"}, 300)
+    ev({"kind": "note", "text": "new"}, 200)
+    ev({"kind": "note", "text": "to sup", "to": "supervisor", "id": "n1"}, 100)
+    ev({"kind": "quota", "text": "50"}, 300)
+    ev({"kind": "quota", "text": "60"}, 200)
+    ev({"kind": "tomorrow", "lines": ["a"]}, 300)
+    ev({"kind": "tomorrow", "lines": ["b", "c"]}, 200)
+    s = collect.collect(cfg, projects, NOW)
+    assert s.board == [{"project": "alpha", "note": "new", "note_time": _ago(200).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                        "quota": "60", "tomorrow": ["b", "c"]}]
+
+
+def test_board_quota_cleared_and_empty_project_omitted(cfg, state, projects, fake):
+    events.append(state, "alpha", {"kind": "quota", "strand": "watcher", "text": "50"}, _ago(200))
+    events.append(state, "alpha", {"kind": "quota", "strand": "watcher", "text": ""}, _ago(100))
+    assert collect.collect(cfg, projects, NOW).board == []
+
+
+def test_info_ignored_and_nudge_last_24h(cfg, state, projects, fake):
+    events.append(state, "alpha", {"kind": "ignored", "strand": "server", "target": "question:a-1",
+                                   "reason": "already answered", "source": "page"}, _ago(200))
+    events.append(state, "alpha", {"kind": "nudge", "strand": "s1", "case": "hung", "text": "nudged s1"}, _ago(100))
+    events.append(state, "alpha", {"kind": "ignored", "strand": "server", "target": "task:t1",
+                                   "reason": "already done", "source": "cli"}, _ago(25 * 3600))
+    got = collect.collect(cfg, projects, NOW).info
+    assert [(i["kind"], i["text"], i["strand"]) for i in got] == [
+        ("nudge", "nudged s1", "s1"), ("ignored", "question:a-1: already answered (page)", "server")]
+    assert got[0]["project"] == "alpha" and got[0]["time"] == _ago(100).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def test_info_at_most_20(cfg, state, projects, fake):
+    for i in range(25):
+        events.append(state, "alpha", {"kind": "nudge", "strand": "s1", "case": "hung", "text": f"n{i}"},
+                      _ago(1000 - i))
+    got = collect.collect(cfg, projects, NOW).info
+    assert len(got) == 20 and got[0]["text"] == "n24"

@@ -421,11 +421,15 @@ def watch_data(state: State, now: datetime, train_marker: dict | None = None,
                        "background": _long(q.get("background")), "recommendation": _long(q.get("recommendation"))}
                       for q in _dicts(state.questions)],
         "tasks": [{"project": t.get("project"), "id": t.get("id"), "strand": t.get("strand"),
-                   "title": _line(t.get("title"), WATCH_TEXT_MAX), "why": _long(t.get("why"))}
+                   "title": _line(t.get("title"), WATCH_TEXT_MAX), "why": _long(t.get("why")),
+                   "priority": t.get("priority") or "normal", "link": t.get("link") or "",
+                   "link_text": _line(t.get("link_text") or "", WATCH_TEXT_MAX)}
                   for t in _dicts(state.tasks)],
         "train": _train_items(state, train_marker),
         "attention": attention(state),
         "projects": _project_items(state, items or []),
+        "board": _dicts(state.board),
+        "info": _dicts(state.info),
         "runs": [{"start": r.get("start"), "end": r.get("end"), "result": r.get("result")}
                  for r in _dicts(state.runs)[:5]],
     }

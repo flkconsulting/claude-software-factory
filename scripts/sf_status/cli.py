@@ -86,6 +86,26 @@ def _finish(result) -> int:
     return result if isinstance(result, int) else 0
 
 
+def _add_source(p) -> None:
+    p.add_argument("--source", choices=events.SOURCES, default="cli",
+                   help="channel of the action (default cli; the watcher sends watcher)")
+
+
+def _with_source(ev: dict, args) -> dict:
+    """Store the channel only when it is not the plain command line."""
+    if args.source != "cli":
+        ev["source"] = args.source
+    return ev
+
+
+def _ignored(args, target: str, source: str, reason: str) -> int:
+    """First action wins: record that a later decision was ignored; always returns 1."""
+    print(f"sf-status: {target}: {reason}; ignored", file=sys.stderr)
+    _emit(args, {"kind": "ignored", "strand": projects.SYSTEM_STRAND, "target": target, "reason": reason,
+                 "source": source}, reserved_check=False)
+    return 1
+
+
 def _add_report(sub) -> None:
     p = sub.add_parser("report", help="report the state of a strand")
     _common(p)
@@ -163,6 +183,7 @@ def _add_answer(sub) -> None:
     p = sub.add_parser("answer", help="answer an open question")
     _common(p, strand_required=False)
     p.add_argument("--id", required=True)
+    _add_source(p)
     _text(p)
 
 
@@ -182,11 +203,13 @@ def _run_answer(args) -> int:
         print("sf-status: answers to train questions come from the human, never from the supervisor", file=sys.stderr)
         return 2
     question = events.open_questions(history).get(args.id)
+    if question is None and any(e.get("kind") == "question" and e.get("id") == args.id for e in history):
+        return _ignored(args, f"question:{args.id}", args.source, "already answered")
     if question is None:
         print(f"sf-status: no open question {args.id!r} in project {args.project!r}", file=sys.stderr)
         return 1
     ev = {"kind": "answer", "strand": question["strand"], "question_id": args.id, "text": args.text}
-    return _finish(_emit(args, ev, reserved_check=False))
+    return _finish(_emit(args, _with_source(ev, args), reserved_check=False))
 
 
 def _add_task(sub) -> None:
@@ -195,17 +218,40 @@ def _add_task(sub) -> None:
     p.add_argument("--id")
     p.add_argument("--why")
     p.add_argument("--done", metavar="ID")
+    p.add_argument("--priority", choices=events.PRIORITIES)
+    p.add_argument("--link", help="https:// link shown with the task")
+    p.add_argument("--link-text", dest="link_text", help="text of the link")
+    _add_source(p)
     _text(p, required=False)
+
+
+def _task_done(history: list[dict], task_id: str) -> bool:
+    """True if the task was recorded and has been marked done since."""
+    done: dict[str, bool] = {}
+    for e in history:
+        if e.get("kind") == "task":
+            done[e.get("id")] = False
+        elif e.get("kind") == "task_done" and e.get("id") in done:
+            done[e["id"]] = True
+    return done.get(task_id, False)
 
 
 def _run_task(args) -> int:
     if args.done is not None:
-        ev = {"kind": "task_done", "strand": args.strand, "id": args.done}
+        got = _local_history(args)
+        if isinstance(got, int):
+            return got
+        if _task_done(got[1], args.done):
+            return _ignored(args, f"task:{args.done}", args.source, "already done")
+        ev = _with_source({"kind": "task_done", "strand": args.strand, "id": args.done}, args)
     else:
         if not (args.id and args.why and args.text):
             print("sf-status: task needs --id, --why and a title (or --done ID)", file=sys.stderr)
             return 2
         ev = {"kind": "task", "strand": args.strand, "id": args.id, "title": args.text, "why": args.why}
+        for name in ("priority", "link", "link_text"):
+            if getattr(args, name) is not None:
+                ev[name] = getattr(args, name)
     return _finish(_emit(args, ev))
 
 
@@ -232,6 +278,7 @@ def _add_dismiss(sub) -> None:
     g.add_argument("--all", action="store_true", help="dismiss all shown notices of the project")
     p.add_argument("--title", help="with --time: title, to tell notices of the same time apart")
     p.add_argument("--by", help="who dismisses (default: $SF_SOURCE, else the login name)")
+    _add_source(p)
 
 
 def _login_name() -> str:
@@ -261,6 +308,9 @@ def _run_dismiss(args) -> int:
     if args.time is not None:
         hits = [n for n in shown if n.get("time") == args.time
                 and (args.title is None or n.get("title") == args.title)]
+        if not hits and any(e.get("kind") == "dismiss" and e.get("notice_time") == args.time
+                            and (args.title is None or e.get("notice_title") == args.title) for e in history):
+            return _ignored(args, f"notice:{args.time}", args.source, "already dismissed")
         if not hits:
             print(f"sf-status: no shown notice at {args.time!r}"
                   + (f" with title {args.title!r}" if args.title else "") + f" in project {args.project!r}",
@@ -281,11 +331,104 @@ def _run_dismiss(args) -> int:
     for n in hits:
         ev = {"kind": "dismiss", "strand": n["strand"], "notice_time": n["time"], "notice_title": n["title"],
               "by": by}
-        result = _emit(args, ev, reserved_check=False)
+        result = _emit(args, _with_source(ev, args), reserved_check=False)
         if isinstance(result, int):
             return result
         print(f"{n['time']} {n['title']}")
     return 0
+
+
+def _add_note(sub) -> None:
+    p = sub.add_parser("note", help="leave a note on the board, or for the supervisor (--to supervisor)")
+    _common(p)
+    p.add_argument("--to", choices=("supervisor",), help="deliver to the supervisor; prints the note id")
+    _text(p)
+
+
+def _note_id(history: list[dict]) -> str:
+    """n<UTC time as YYYYmmddHHMMSS>, with -2, -3 ... when the id is taken."""
+    base = "n" + effects.now().strftime("%Y%m%d%H%M%S")
+    taken = {e.get("id") for e in history if e.get("kind") == "note"}
+    candidate, n = base, 1
+    while candidate in taken:
+        n += 1
+        candidate = f"{base}-{n}"
+    return candidate
+
+
+def _run_note(args) -> int:
+    ev = {"kind": "note", "strand": args.strand, "text": args.text}
+    if args.to is None:
+        return _finish(_emit(args, ev))
+    got = _local_history(args)
+    if isinstance(got, int):
+        return got
+    cfg, history = got
+    project = _project(args.project, Path(cfg.state_dir))
+    if project is None:
+        return 1
+    if not project.supervisor:
+        print(f"sf-status: project {args.project!r} has no supervisor; --to supervisor is refused",
+              file=sys.stderr)
+        return 1
+    ev.update(to=args.to, id=_note_id(history))
+    result = _emit(args, ev)
+    if isinstance(result, int):
+        return result
+    print(ev["id"])
+    return 0
+
+
+def _add_quota(sub) -> None:
+    p = sub.add_parser("quota", help="set the quota line of the board (or clear it)")
+    _common(p)
+    p.add_argument("--clear", action="store_true")
+    p.add_argument("text", nargs="?")
+
+
+def _run_quota(args) -> int:
+    if args.clear == (args.text is not None):
+        print("sf-status: quota needs either TEXT or --clear", file=sys.stderr)
+        return 2
+    return _finish(_emit(args, {"kind": "quota", "strand": args.strand, "text": "" if args.clear else args.text}))
+
+
+def _add_tomorrow(sub) -> None:
+    p = sub.add_parser("tomorrow", help="set the plan lines for tomorrow (1 to 6)")
+    _common(p)
+    p.add_argument("lines", nargs="+", metavar="LINE")
+
+
+def _run_tomorrow(args) -> int:
+    if len(args.lines) > events.TOMORROW_LINES:
+        print(f"sf-status: at most {events.TOMORROW_LINES} lines", file=sys.stderr)
+        return 2
+    return _finish(_emit(args, {"kind": "tomorrow", "strand": args.strand, "lines": list(args.lines)}))
+
+
+def _add_follow_up(sub) -> None:
+    p = sub.add_parser("follow-up", help="register a follow-up step for a strand (needs server.nudge)")
+    _common(p)
+    p.add_argument("--id", required=True)
+    p.add_argument("--on", required=True, choices=events.FOLLOW_UP_ON)
+    p.add_argument("--who", required=True, choices=events.FOLLOW_UP_WHO)
+    p.add_argument("step")
+
+
+def _run_follow_up(args) -> int:
+    got = _local_history(args)
+    if isinstance(got, int):
+        return got
+    cfg, history = got
+    if not cfg.nudge:
+        print("sf-status: follow-ups need server.nudge true", file=sys.stderr)
+        return 1
+    if any(e.get("kind") == "follow_up" and e.get("id") == args.id for e in history):
+        print(f"sf-status: follow-up {args.id!r} already exists in project {args.project!r}", file=sys.stderr)
+        return 1
+    ev = {"kind": "follow_up", "strand": args.strand, "id": args.id, "on": args.on, "step": args.step,
+          "who": args.who}
+    return _finish(_emit(args, ev))
 
 
 def _add_attention(sub) -> None:
@@ -952,6 +1095,10 @@ COMMANDS: dict[str, tuple[Callable, Callable[[argparse.Namespace], int]]] = {
     "task": (_add_task, _run_task),
     "notice": (_add_notice, _run_notice),
     "dismiss": (_add_dismiss, _run_dismiss),
+    "note": (_add_note, _run_note),
+    "quota": (_add_quota, _run_quota),
+    "tomorrow": (_add_tomorrow, _run_tomorrow),
+    "follow-up": (_add_follow_up, _run_follow_up),
     "attention": (_add_attention, _run_attention),
     "watch": (_add_watch, _run_watch),
     "backport": (_add_backport, _run_backport),

@@ -58,6 +58,8 @@ class State:
     local: list[dict] = field(default_factory=list)  # open local step requests, oldest first
     tickets: list[dict] = field(default_factory=list)  # planning.overview per project with a TICKETS.md
     train: list[dict] = field(default_factory=list)  # train.board_entry per project with the train on
+    board: list[dict] = field(default_factory=list)  # per project: latest note, quota, tomorrow lines
+    info: list[dict] = field(default_factory=list)  # ignored and nudge events of the last 24 h, newest first
 
 
 _load_json = events.load_json
@@ -231,6 +233,45 @@ def running_strand_sessions(projects: list[Project], name: str, state_dir: Path,
             continue
         found.append(session)
     return found
+
+
+INFO_HOURS = 24
+INFO_MAX = 20
+
+
+def board_entry(project: str, evs: list[dict]) -> dict | None:
+    """Latest board note (without target), quota text and tomorrow lines of a project, or None if there are none."""
+    note = quota = tomorrow = None
+    for e in evs:  # evs are in board order
+        kind = e.get("kind")
+        if kind == "note" and "to" not in e:
+            note = e
+        elif kind == "quota":
+            quota = e.get("text")
+        elif kind == "tomorrow":
+            tomorrow = e.get("lines")
+    quota = quota if isinstance(quota, str) and quota else None
+    tomorrow = [x for x in tomorrow if isinstance(x, str)] if isinstance(tomorrow, list) else []
+    if note is None and quota is None and not tomorrow:
+        return None
+    return {"project": project, "note": note.get("text") if note else None,
+            "note_time": note.get("time") if note else None, "quota": quota, "tomorrow": tomorrow}
+
+
+def info_items(all_events: list[dict], since: str) -> list[dict]:
+    """ignored and nudge events not older than `since`, newest first, at most INFO_MAX."""
+    out = []
+    for e in reversed(all_events):
+        kind = e.get("kind")
+        if kind not in ("ignored", "nudge") or str(e.get("time", "")) < since:
+            continue
+        text = (f"{e.get('target')}: {e.get('reason')} ({e.get('source', 'cli')})"
+                if kind == "ignored" else str(e.get("text", "")))
+        out.append({"project": e.get("project"), "kind": kind, "time": e.get("time"),
+                    "strand": e.get("strand"), "text": text})
+        if len(out) == INFO_MAX:
+            break
+    return out
 
 
 def collect(cfg: ServerConfig, projects: list[Project], now: float,
@@ -413,6 +454,9 @@ def collect(cfg: ServerConfig, projects: list[Project], now: float,
     result.local = sorted(local, key=lambda r: str(r["since"]))
     result.tickets = overviews
     result.notices = shown_notices(all_events, cutoff)
+    result.board = [b for p in projects if (b := board_entry(p.name, sort_events(
+        [e for e in all_events if e.get("project") == p.name]))) is not None]
+    result.info = info_items(all_events, _iso(now - INFO_HOURS * 3600))
     result.recent = all_events[-MAX_RECENT:]
     result.runs = _runs(state_dir)
     if cfg.usage_report:

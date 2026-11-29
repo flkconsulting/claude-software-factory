@@ -61,7 +61,7 @@ def test_answer_twice_exit_1(env):
     assert cli.main(["answer", "--project", "p", "--id", "a-1", "yes"]) == 0
     assert cli.main(["answer", "--project", "p", "--id", "a-1", "again"]) == 1
     got, _ = events.read(env, "p")
-    assert [e["kind"] for e in got] == ["project_added", "question", "answer"]
+    assert [e["kind"] for e in got] == ["project_added", "question", "answer", "ignored"]
 
 
 def test_report_state_validated(env):
@@ -499,3 +499,175 @@ def test_start_order(env):
     evs = [e for e in events.read(env, "p")[0] if e["kind"] == "start"]
     assert evs[0]["order"] == 2 and "order" not in evs[1]
     assert cli.main(["start", "--project", "p", "--strand", "c", "--topic", "t", "--order", "0", "x"]) == 2
+
+
+# ---- Task 3: small commands, sources, first action wins ----------------------
+
+def _t3_evs(env):
+    return events.read(env, "p")[0]
+
+
+def test_second_answer_ignored(env, capsys):
+    cli.main(_q())
+    assert cli.main(["answer", "--project", "p", "--id", "a-1", "first"]) == 0
+    capsys.readouterr()
+    assert cli.main(["answer", "--project", "p", "--id", "a-1", "--source", "page", "second"]) == 1
+    err = capsys.readouterr().err
+    assert err.startswith("sf-status:") and err.count("\n") == 1
+    got = _t3_evs(env)
+    last = got[-1]
+    assert last["kind"] == "ignored" and last["target"] == "question:a-1" and last["source"] == "page"
+    assert last["reason"] == "already answered" and last["strand"] == "server"
+    assert [e["kind"] for e in got].count("answer") == 1
+
+
+def test_answer_unknown_question_no_ignored(env):
+    assert cli.main(["answer", "--project", "p", "--id", "a-9", "yes"]) == 1
+    assert "ignored" not in _kinds(env)
+
+
+def test_answer_source_stored_only_when_not_cli(env):
+    cli.main(_q())
+    assert cli.main(["answer", "--project", "p", "--id", "a-1", "--source", "watcher", "yes"]) == 0
+    assert _t3_evs(env)[-1]["source"] == "watcher"
+    cli.main(_q(nr="2"))
+    assert cli.main(["answer", "--project", "p", "--id", "a-2", "--source", "cli", "yes"]) == 0
+    assert "source" not in _t3_evs(env)[-1]
+
+
+def test_source_invalid_refused(env):
+    assert cli.main(["answer", "--project", "p", "--id", "a-1", "--source", "web", "x"]) == 2
+
+
+def test_task_done_twice_ignored(env):
+    cli.main(["task", "--project", "p", "--strand", "a", "--id", "t1", "--why", "w", "Title"])
+    assert cli.main(["task", "--project", "p", "--strand", "a", "--done", "t1", "--source", "watcher"]) == 0
+    assert _t3_evs(env)[-1]["source"] == "watcher"
+    assert cli.main(["task", "--project", "p", "--strand", "a", "--done", "t1", "--source", "page"]) == 1
+    last = _t3_evs(env)[-1]
+    assert (last["kind"], last["target"], last["reason"], last["source"]) == (
+        "ignored", "task:t1", "already done", "page")
+
+
+def test_task_done_unknown_id_still_accepted(env):
+    assert cli.main(["task", "--project", "p", "--strand", "a", "--done", "nope"]) == 0
+    assert _t3_evs(env)[-1]["kind"] == "task_done"
+
+
+def test_task_priority_and_link(env):
+    assert cli.main(["task", "--project", "p", "--strand", "a", "--id", "t1", "--why", "w",
+                     "--priority", "high", "--link", "https://example.org/a", "--link-text", "Open", "Title"]) == 0
+    e = _t3_evs(env)[-1]
+    assert (e["priority"], e["link"], e["link_text"]) == ("high", "https://example.org/a", "Open")
+    assert cli.main(["task", "--project", "p", "--strand", "a", "--id", "t2", "--why", "w",
+                     "--link", "http://example.org", "Title"]) == 2
+    assert cli.main(["task", "--project", "p", "--strand", "a", "--id", "t3", "--why", "w",
+                     "--priority", "urgent", "Title"]) == 2
+
+
+def _mk_notice(env, strand="a"):
+    cli.main(["notice", "--project", "p", "--strand", strand, "--level", "info", "--title", "t", "x"])
+    return [e for e in _t3_evs(env) if e["kind"] == "notice"][-1]
+
+
+def test_dismiss_twice_ignored(env):
+    n = _mk_notice(env)
+    args = ["dismiss", "--project", "p", "--time", n["time"], "--title", "t"]
+    assert cli.main(args + ["--source", "watcher"]) == 0
+    assert _t3_evs(env)[-1]["source"] == "watcher"
+    assert cli.main(args + ["--source", "page"]) == 1
+    last = _t3_evs(env)[-1]
+    assert (last["kind"], last["target"], last["reason"], last["source"]) == (
+        "ignored", f"notice:{n['time']}", "already dismissed", "page")
+
+
+def test_dismiss_unknown_time_no_ignored(env):
+    assert cli.main(["dismiss", "--project", "p", "--time", "2020-01-01T00:00:00Z"]) == 1
+    assert "ignored" not in _kinds(env)
+
+
+def test_ignored_helper_appends_and_returns_1(env, capsys):
+    args = cli.build_parser().parse_args(["dismiss", "--project", "p", "--all"])
+    assert cli._ignored(args, "review:s1:2", "page", "already decided") == 1
+    e = _t3_evs(env)[-1]
+    assert (e["kind"], e["strand"], e["target"], e["source"], e["reason"]) == (
+        "ignored", "server", "review:s1:2", "page", "already decided")
+    assert capsys.readouterr().err.startswith("sf-status:")
+
+
+def test_note_board_only(env, capsys):
+    assert cli.main(["note", "--project", "p", "--strand", "watcher", "Remember it"]) == 0
+    e = _t3_evs(env)[-1]
+    assert e["kind"] == "note" and e["text"] == "Remember it" and "to" not in e and "id" not in e
+
+
+def test_note_to_supervisor_prints_id_and_wakes(env, capsys):
+    import re
+    from datetime import datetime, timezone
+    from sf_status import wake
+    from sf_status.config import ServerConfig
+    repo = env.parents[2] / "repo-q"
+    (repo / ".git" / "hooks").mkdir(parents=True)
+    hook = repo / ".git" / "hooks" / "pre-push"
+    hook.write_text("gitleaks\n")
+    hook.chmod(0o755)
+    projects.add(env, projects.Project(name="q", title="Q", folder=str(repo), supervisor=True,
+                                         approval_quote="ok"))
+    argv = ["note", "--project", "q", "--strand", "watcher", "--to", "supervisor", "Please look"]
+    assert cli.main(argv) == 0
+    out1 = capsys.readouterr().out.strip()
+    assert re.fullmatch(r"n\d{14}", out1)
+    assert cli.main(argv) == 0
+    out2 = capsys.readouterr().out.strip()
+    assert out2 == out1 + "-2"
+    got = events.read(env, "q")[0]
+    assert [e["id"] for e in got if e["kind"] == "note"] == [out1, out2]
+    cfg = ServerConfig(enabled=True, state_dir=env, usage_report=False)
+    q = [p for p in projects.load(env) if p.name == "q"]
+    trig = wake.collect_triggers(cfg, q, env, datetime.now(timezone.utc))
+    assert f"note:{out1}" in trig and f"note:{out2}" in trig
+
+
+def test_note_to_supervisor_refused_without_supervisor(env, capsys):
+    assert cli.main(["note", "--project", "p", "--strand", "watcher", "--to", "supervisor", "x"]) == 1
+    assert capsys.readouterr().err.startswith("sf-status:")
+    assert "note" not in _kinds(env)
+
+
+def test_quota_set_and_clear(env):
+    assert cli.main(["quota", "--project", "p", "--strand", "watcher", "70 percent left"]) == 0
+    assert _t3_evs(env)[-1]["text"] == "70 percent left"
+    assert cli.main(["quota", "--project", "p", "--strand", "watcher", "--clear"]) == 0
+    e = _t3_evs(env)[-1]
+    assert e["kind"] == "quota" and e["text"] == ""
+    assert cli.main(["quota", "--project", "p", "--strand", "watcher"]) == 2
+    assert cli.main(["quota", "--project", "p", "--strand", "watcher", "--clear", "x"]) == 2
+
+
+def test_tomorrow_lines(env):
+    assert cli.main(["tomorrow", "--project", "p", "--strand", "watcher", "one", "two"]) == 0
+    assert _t3_evs(env)[-1]["lines"] == ["one", "two"]
+    assert cli.main(["tomorrow", "--project", "p", "--strand", "watcher", *["x"] * 7]) == 2
+    assert cli.main(["tomorrow", "--project", "p", "--strand", "watcher"]) == 2
+
+
+def _t3_fu(extra=()):
+    return ["follow-up", "--project", "p", "--strand", "s1", "--id", "fu-1", "--on", "done",
+            "--who", "supervisor", "step-a", *extra]
+
+
+def test_follow_up_refused_without_nudge(env, capsys):
+    assert cli.main(_t3_fu()) == 1
+    assert "follow-ups need server.nudge true" in capsys.readouterr().err
+    assert "follow_up" not in _kinds(env)
+
+
+def test_follow_up_with_nudge_and_duplicate(env, tmp_path):
+    import json as _json
+    (tmp_path / ".claude" / "software-factory.json").write_text(_json.dumps({"server": {"nudge": True}}))
+    assert cli.main(_t3_fu()) == 0
+    e = _t3_evs(env)[-1]
+    assert (e["kind"], e["id"], e["on"], e["who"], e["step"], e["strand"]) == (
+        "follow_up", "fu-1", "done", "supervisor", "step-a", "s1")
+    assert cli.main(_t3_fu()) == 1
+    assert _kinds(env).count("follow_up") == 1

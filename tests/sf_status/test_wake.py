@@ -285,3 +285,22 @@ def test_answers_of_projects_without_train_unchanged(cfg, state, proj):
     events.append(state, "alpha", {"kind": "answer", "strand": "supervisor", "question_id": "train-2026-12-01",
                                    "text": "x"}, T0)
     assert "answer:train-2026-12-01" in run(cfg, [proj], state, T0)
+
+
+def test_note_to_supervisor_triggers_not_debounced(cfg, state, proj):
+    events.append(state, "alpha", {"kind": "note", "strand": "watcher", "text": "hi", "to": "supervisor",
+                                   "id": "n20261122080000"}, T0)
+    events.append(state, "alpha", {"kind": "note", "strand": "watcher", "text": "board only"}, T0)
+    assert run(cfg, [proj], state, T0) == ["note:n20261122080000", "safety"]
+
+
+def test_note_to_supervisor_ignored_without_supervisor(cfg, state, proj):
+    plain = Project(name="alpha", title="Alpha", folder=proj.folder)
+    events.append(state, "alpha", {"kind": "note", "strand": "watcher", "text": "hi", "to": "supervisor",
+                                   "id": "n1"}, T0)
+    assert run(cfg, [plain], state, T0) == []
+
+
+def test_follow_up_due_trigger(cfg, state, proj):
+    events.append(state, "alpha", {"kind": "follow_up_due", "strand": "s1", "follow_up_id": "fu-1"}, T0)
+    assert run(cfg, [proj], state, T0) == ["follow-up:fu-1", "safety"]

@@ -444,7 +444,28 @@ def test_watch_data_tasks_with_strand_and_why():
     s = make_state()
     s.tasks = [{"id": "t-1", "title": "Do it", "why": "needed\nreally", "project": "alpha", "strand": "watcher"}]
     assert render.watch_data(s, NOW)["tasks"] == [
-        {"project": "alpha", "id": "t-1", "strand": "watcher", "title": "Do it", "why": "needed\nreally"}]
+        {"project": "alpha", "id": "t-1", "strand": "watcher", "title": "Do it", "why": "needed\nreally",
+         "priority": "normal", "link": "", "link_text": ""}]
+
+
+def test_watch_data_task_priority_and_link():
+    s = make_state()
+    s.tasks = [{"id": "t-1", "title": "T", "why": "w", "project": "alpha", "strand": "s1",
+                "priority": "high", "link": "https://example.org/x", "link_text": "Open"}]
+    t = render.watch_data(s, NOW)["tasks"][0]
+    assert (t["priority"], t["link"], t["link_text"]) == ("high", "https://example.org/x", "Open")
+
+
+def test_watch_data_board_and_info():
+    s = make_state()
+    s.board = [{"project": "alpha", "note": "hello", "note_time": "2026-11-22T10:00:00Z",
+                "quota": "50 percent", "tomorrow": ["a", "b"]}]
+    s.info = [{"project": "alpha", "kind": "ignored", "time": "2026-11-22T11:00:00Z", "strand": "server",
+               "text": "question:a-1: already answered (page)"}]
+    got = render.watch_data(s, NOW)
+    assert got["board"] == s.board and got["info"] == s.info
+    empty = render.watch_data(make_state(), NOW)
+    assert empty["board"] == [] and empty["info"] == []
 
 
 def test_watch_data_train_candidates_from_marker():
