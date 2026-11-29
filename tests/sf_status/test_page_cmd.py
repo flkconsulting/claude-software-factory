@@ -146,7 +146,7 @@ def test_failing_claude_gives_notice_after_three_and_exit_0(env, fake_claude, mo
     env.configure({"slug": SLUG, "write_minutes": 1, "read_minutes": 1})
     calls = {"n": 0}
 
-    def invoke(prompt, *, mode, model, schema, cwd):
+    def invoke(prompt, *, mode, model, schema, cwd, read_files=()):
         calls["n"] += 1
         if calls["n"] == 1:
             raise RuntimeError("boom")
@@ -176,6 +176,7 @@ def test_init_new_page_prints_slug_and_command(env, fake_claude, capsys):
     copied = env.state / "page" / "index.html"
     assert copied.read_text() == env.template.read_text()
     assert json.loads(prompt.split("<<<DATEN\n")[1].split("\nDATEN>>>")[0]) == {"file": str(copied)}
+    assert fake_claude.read_files[0] == (str(copied),)  # publish_files attaches only readable files
 
 
 def test_init_template_in_plugin_exists():
@@ -227,7 +228,7 @@ def test_init_model_is_passed(env, fake_claude, monkeypatch):
     env.configure(None)
     seen = []
 
-    def invoke(prompt, *, mode, model, schema, cwd):
+    def invoke(prompt, *, mode, model, schema, cwd, read_files=()):
         seen.append((model, cwd))
         return Result(None, 0)
 

@@ -22,7 +22,8 @@ def init(model: str, state_dir: Path) -> tuple[bool, str]:
     except OSError as e:
         return False, f"template not copied: {e.strerror or e}"
     prompt = claude.build_prompt("init", "", {"file": str(work / "index.html")})
-    res = claude.invoke(prompt, mode="init", model=model, schema=claude.SCHEMA_INIT, cwd=work)
+    res = claude.invoke(prompt, mode="init", model=model, schema=claude.SCHEMA_INIT, cwd=work,
+                        read_files=(str(work / "index.html"),))
     so = res.structured
     if so is None:
         return False, "no usable answer from claude"

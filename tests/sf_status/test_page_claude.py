@@ -35,15 +35,33 @@ def test_upload_argv_only_upload_asset():
 
 @pytest.mark.parametrize("mode", sorted(pc.ALLOWED))
 def test_every_mode_is_tool_locked(mode):
-    # dontAsk: only the --allowedTools entries run, anything else is a permission denial;
+    # Writing modes need "auto": db_write, upload_asset and declare_capabilities are refused under
+    # dontAsk and default without a human (2.1.318); the old page writes under auto. Reading stays dontAsk.
     # No --tools: any value keeps the CLI from starting the artifact server (2.1.318).
     # The built-in tools are removed through --disallowedTools instead.
     argv = build_argv(mode, "haiku", SCHEMA_WRITE)
-    assert argv[argv.index("--permission-mode") + 1] == "dontAsk"
+    expected = "auto" if mode in ("write", "upload", "init") else "dontAsk"
+    assert argv[argv.index("--permission-mode") + 1] == expected
     assert "--tools" not in argv
     denied = set(argv[argv.index("--disallowedTools") + 1].split(","))
     assert {"Bash", "Monitor", "Read", "Write", "WebFetch", "ToolSearch", "Agent", "Task"} <= denied
-    assert "auto" not in argv and "bypassPermissions" not in argv
+    assert "bypassPermissions" not in argv and "--dangerously-skip-permissions" not in argv
+
+
+def test_read_files_allow_only_those_files():
+    # upload_asset and publish_files attach only files the session may read: one Read rule per file
+    # (absolute path as //path), and Read leaves the deny list, since deny rules beat allow rules.
+    argv = build_argv("upload", "haiku", SCHEMA_WRITE, read_files=("/s/r/a.png", "/s/r/b.png"))
+    allowed = argv[argv.index("--allowedTools") + 1].split(",")
+    assert allowed == [ARTIFACT + "upload_asset", "Read(//s/r/a.png)", "Read(//s/r/b.png)"]
+    denied = argv[argv.index("--disallowedTools") + 1].split(",")
+    assert "Read" not in denied and {"Bash", "Write", "Edit", "Glob", "Grep"} <= set(denied)
+
+
+@pytest.mark.parametrize("path", ["rel/a.png", "/s/a,b.png", "/s/a(1).png", "/s/a\nb.png", "/s/*.png"])
+def test_read_files_refuse_unsafe_paths(path):
+    with pytest.raises(ValueError):
+        build_argv("upload", "haiku", SCHEMA_WRITE, read_files=(path,))
 
 
 @pytest.mark.parametrize("mode", sorted(pc.ALLOWED))
@@ -123,6 +141,20 @@ def test_invoke_success_and_denials(monkeypatch, tmp_path):
     assert res == Result({"result": "ok", "written": 2}, 2)
     assert seen["input"] == "p" and seen["timeout"] == 120 and seen["env"]["CLAUDE_CODE_ARTIFACT"] == "1"
     assert (tmp_path / "page").is_dir() and seen["cwd"] == str(tmp_path / "page")
+    assert "Read" in seen["argv"][seen["argv"].index("--disallowedTools") + 1].split(",")
+
+
+def test_invoke_passes_read_files(monkeypatch, tmp_path):
+    seen = {}
+    monkeypatch.setattr(pc.subprocess, "run", lambda argv, **kw: seen.update(argv=argv) or _Proc("{}"))
+    invoke("p", mode="upload", model="haiku", schema=SCHEMA_WRITE, cwd=tmp_path, read_files=("/s/a.png",))
+    assert "Read(//s/a.png)" in seen["argv"][seen["argv"].index("--allowedTools") + 1].split(",")
+
+
+def test_invoke_unsafe_read_file_never_starts_claude(monkeypatch, tmp_path):
+    monkeypatch.setattr(pc.subprocess, "run", lambda *a, **k: pytest.fail("claude started"))
+    res = invoke("p", mode="upload", model="haiku", schema=SCHEMA_WRITE, cwd=tmp_path, read_files=("a,b",))
+    assert res == Result(None, 0)
 
 
 def test_invoke_failure_keeps_denied_count(monkeypatch, tmp_path):

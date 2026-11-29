@@ -250,6 +250,8 @@ def test_upload_phase_stores_ids_and_review_doc_carries_them(state, items, fake_
     run(CFG, state, items, make_state(), NOW)
     assert [c[0] for c in fake_claude.calls] == ["upload", "write"]
     assert block(fake_claude.calls[0][1])["files"][0]["sha256"] == SHA
+    assert fake_claude.read_files[0] == (block(fake_claude.calls[0][1])["files"][0]["path"],)
+    assert fake_claude.read_files[1] == ()  # the write run may read no file
     assert stored(state)["assets"] == {SHA: "asset-1"}
     review_op = next(o for o in ops_of(fake_claude.calls[1]) if o["path"] == "reviews/proj-a-s1")
     assert review_op["data"]["images"][0]["asset_id"] == "asset-1"

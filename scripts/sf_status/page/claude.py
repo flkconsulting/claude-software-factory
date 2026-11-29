@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -18,6 +19,12 @@ ALLOWED = {
     "init": ("publish_files", "declare_capabilities", "read_declaration", "db_list"),
     "verify": ("db_list", "db_get", "read_declaration"),
 }
+# Writing modes run under "auto": db_write, upload_asset and declare_capabilities are refused under dontAsk
+# and default without a human (2.1.318); the earlier page has written under auto for weeks. Reading stays
+# dontAsk: only the --allowedTools entries run, every other call is a permission denial.
+PERMISSION_MODE = {"write": "auto", "upload": "auto", "init": "auto", "read": "dontAsk", "verify": "dontAsk"}
+# A file named in a Read rule: absolute, no rule syntax (comma, brackets, wildcards), no "..".
+_READ_PATH = re.compile(r"^/[A-Za-z0-9._/@+-]+$")
 MAX_TURNS = {"write": 6, "upload": 6, "read": 10, "init": 6, "verify": 4}
 TIMEOUT = {"write": 120, "upload": 120, "read": 240, "init": 240, "verify": 120}
 
@@ -63,15 +70,28 @@ class Result:
     denied: int
 
 
-def build_argv(mode: str, model: str, schema: dict) -> list[str]:
-    """dontAsk: only the --allowedTools entries run, every other call is a permission denial.
-    --disallowedTools removes every other tool (built-in and artifact) from the session.
-    No --tools: with any --tools value the CLI does not start the artifact server at all (2.1.318)."""
+def read_rules(read_files) -> list[str]:
+    """One Read rule per file (absolute path written as //path); anything else is refused."""
+    rules = []
+    for path in read_files:
+        if not isinstance(path, str) or not _READ_PATH.fullmatch(path) or "/../" in path + "/":
+            raise ValueError(f"unsafe file for a Read rule: {path!r}")
+        rules.append(f"Read(/{path})")
+    return rules
+
+
+def build_argv(mode: str, model: str, schema: dict, read_files=()) -> list[str]:
+    """--allowedTools names the artifact tools of the mode plus one Read rule per file in read_files
+    (upload_asset and publish_files attach only files the session may read). --disallowedTools removes
+    every other tool (built-in and artifact); Read leaves it when files are named, since a deny rule
+    beats every allow rule. No --tools: with any value the CLI does not start the artifact server (2.1.318)."""
     allowed = ALLOWED[mode]
-    names = ",".join(ARTIFACT + n for n in allowed)
-    denied = OTHER_DENIED + tuple(ARTIFACT + n for n in ALL_ARTIFACT_TOOLS if n not in allowed)
+    rules = read_rules(read_files)
+    names = ",".join([ARTIFACT + n for n in allowed] + rules)
+    other = tuple(n for n in OTHER_DENIED if not (rules and n == "Read"))
+    denied = other + tuple(ARTIFACT + n for n in ALL_ARTIFACT_TOOLS if n not in allowed)
     return ["claude", "-p", "--model", model, "--output-format", "json",
-            "--permission-mode", "dontAsk",
+            "--permission-mode", PERMISSION_MODE[mode],
             "--json-schema", json.dumps(schema, sort_keys=True),
             "--max-turns", str(MAX_TURNS[mode]),
             "--allowedTools", names,
@@ -96,11 +116,11 @@ def build_prompt(mode: str, slug: str, data: dict) -> str:
     return f"{text}\n<<<DATEN\n{body}\nDATEN>>>\n"
 
 
-def invoke(prompt: str, *, mode: str, model: str, schema: dict, cwd: Path) -> Result:
+def invoke(prompt: str, *, mode: str, model: str, schema: dict, cwd: Path, read_files=()) -> Result:
     """Start `claude -p` with the prompt on stdin. Any failure yields Result(None, denied)."""
     try:
         Path(cwd).mkdir(parents=True, exist_ok=True)
-        r = subprocess.run(build_argv(mode, model, schema), input=prompt, capture_output=True, text=True,
+        r = subprocess.run(build_argv(mode, model, schema, read_files), input=prompt, capture_output=True, text=True,
                            timeout=TIMEOUT[mode], cwd=str(cwd),
                            env={**os.environ, "CLAUDE_CODE_ARTIFACT": "1"})
         d = json.loads(r.stdout)

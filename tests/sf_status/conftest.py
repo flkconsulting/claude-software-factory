@@ -19,18 +19,20 @@ def cfg(tmp_path) -> ServerConfig:
 
 
 class FakeClaude:
-    """Recorder replacing `page.claude.invoke`; `calls` holds (mode, prompt, schema)."""
+    """Recorder replacing `page.claude.invoke`; `calls` holds (mode, prompt, schema), `read_files` per call."""
 
     def __init__(self):
         self.calls: list[tuple] = []
+        self.read_files: list[tuple] = []
         self._queue: list = []
 
     def queue(self, *results) -> None:
         self._queue.extend(results)
 
-    def __call__(self, prompt, *, mode, model, schema, cwd):
+    def __call__(self, prompt, *, mode, model, schema, cwd, read_files=()):
         from sf_status.page.claude import Result
         self.calls.append((mode, prompt, schema))
+        self.read_files.append(tuple(read_files))
         return self._queue.pop(0) if self._queue else Result(None, 0)
 
 
