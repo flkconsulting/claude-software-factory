@@ -2,7 +2,7 @@
 
 All notable changes to this project are documented in this file.
 
-## [Unreleased]
+## [0.9.0]
 
 ### Added
 - Watcher window findings: question and train cards show `Frage <id>` and train cards show the background, notice cards show the level in German (`Freigabe`, `Entscheidung`, `Warnung`, `Info`), a card with a result shows only one sent line, and info-level notices (not dismissed, last 24 hours) are listed in the `Info` tab (`info` list of the watch data; older Watchers ignore the new kind). Question cards with a recommendation get `Empfehlung &uuml;bernehmen`, which sends the recommendation as the answer right away.
