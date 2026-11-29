@@ -29,8 +29,13 @@ ALL_ARTIFACT_TOOLS = (
     "publish_files", "publish_version", "read_artifact", "read_asset", "read_comments", "read_declaration",
     "read_file", "read_shared_artifact", "reply_comment", "reply_shared_comment", "resolve_comment", "unpin_artifact", "unwatch",
     "upload_asset", "watch")
-OTHER_DENIED = ("Bash", "Edit", "Write", "NotebookEdit", "WebFetch", "WebSearch", "Agent",
-                "Read", "Glob", "Grep", "LS", "TodoWrite", "Task", "Skill")
+# Every built-in tool the CLI has offered (2.1.318, some only once others are denied). dontAsk refuses
+# any tool missing here too; the list removes them from the session as well.
+OTHER_DENIED = ("Agent", "Bash", "CronCreate", "CronDelete", "CronList", "DesignSync", "Edit",
+                "EnterWorktree", "ExitWorktree", "Glob", "Grep", "LS", "ListAgents", "Monitor",
+                "NotebookEdit", "PushNotification", "Read", "RemoteTrigger", "ReportFindings",
+                "ScheduleWakeup", "SendMessage", "Skill", "Task", "TaskStop", "TodoWrite", "ToolSearch",
+                "WebFetch", "WebSearch", "Workflow", "Write")
 
 _RESULT = {"enum": ["ok", "error"]}
 _STR = {"type": "string"}
@@ -60,14 +65,13 @@ class Result:
 
 def build_argv(mode: str, model: str, schema: dict) -> list[str]:
     """dontAsk: only the --allowedTools entries run, every other call is a permission denial.
-    --tools: only the mode's artifact tools exist in the session, no built-in tool. The CLI counts the
-    artifact tools among the built-in ones, so an empty --tools would hide them too.
-    The deny list is defence in depth."""
+    --disallowedTools removes every other tool (built-in and artifact) from the session.
+    No --tools: with any --tools value the CLI does not start the artifact server at all (2.1.318)."""
     allowed = ALLOWED[mode]
     names = ",".join(ARTIFACT + n for n in allowed)
     denied = OTHER_DENIED + tuple(ARTIFACT + n for n in ALL_ARTIFACT_TOOLS if n not in allowed)
     return ["claude", "-p", "--model", model, "--output-format", "json",
-            "--permission-mode", "dontAsk", "--tools", names,
+            "--permission-mode", "dontAsk",
             "--json-schema", json.dumps(schema, sort_keys=True),
             "--max-turns", str(MAX_TURNS[mode]),
             "--allowedTools", names,
