@@ -1,0 +1,159 @@
+import subprocess
+from datetime import datetime, timezone
+
+import pytest
+
+from sf_status import approvals, cli, events, plan_edit, projects
+from sf_status.config import ServerConfig
+from sf_status.projects import Project
+
+PLAN = ("| short | strand | approval | starts when | branch |\n"
+        "| --- | --- | --- | --- | --- |\n"
+        "| a | Alpha | no | later | feature/a |\n"
+        "| b | Beta | requested | later | feature/b |\n"
+        "| c | Gamma | yes (human, 2026-11-01, cli) | now | feature/c |\n")
+NOW = datetime(2026, 12, 1, 23, 30, tzinfo=timezone.utc)
+
+
+def git(repo, *args):
+    return subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True, text=True).stdout
+
+
+@pytest.fixture
+def project_repo(tmp_path):
+    repo = tmp_path / "repo"
+    (repo / "planning").mkdir(parents=True)
+    (repo / "planning" / "wave-plan.md").write_text(PLAN)
+    git(repo, "init", "-b", "main")
+    hook = repo / ".git" / "hooks" / "pre-push"
+    hook.write_text("#!/bin/sh\n# gitleaks\n")
+    hook.chmod(0o755)
+    git(repo, "add", ".")
+    git(repo, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-m", "init")
+    return Project(name="proj-a", title="A", folder=str(repo), supervisor=True), repo
+
+
+@pytest.fixture
+def state(tmp_path):
+    d = tmp_path / "state"
+    d.mkdir()
+    return d
+
+
+def plan(repo):
+    return (repo / "planning" / "wave-plan.md")
+
+
+def evs(state, kind=None):
+    return [e for e in events.read(state, "proj-a")[0] if kind in (None, e["kind"])]
+
+
+def test_grant_writes_cell_commits_and_records(project_repo, state):
+    project, repo = project_repo
+    before = int(git(repo, "rev-list", "--count", "HEAD"))
+    assert approvals.grant(state, project, "a", "human", "watcher", NOW) is None
+    assert "| yes (human, 2026-12-01, watcher) |" in plan(repo).read_text()
+    assert int(git(repo, "rev-list", "--count", "HEAD")) == before + 1
+    assert git(repo, "show", "--name-only", "--format=%s", "HEAD").split() == [
+        "chore(planning):", "approve", "a", "planning/wave-plan.md"]
+    [e] = evs(state, "approval")
+    assert (e["short"], e["decision"], e["by"], e["source"]) == ("a", "approved", "human", "watcher")
+
+
+def test_grant_already_approved_ignored(project_repo, state):
+    project, repo = project_repo
+    assert approvals.grant(state, project, "c", "human", "cli", NOW) == "already approved"
+    assert plan(repo).read_text() == PLAN and evs(state) == []
+
+
+def test_grant_unknown_row_is_error(project_repo, state):
+    project, _ = project_repo
+    assert approvals.grant(state, project, "zz", "human", "cli", NOW).startswith("error: no wave plan row")
+
+
+def test_grant_dirty_plan_refused(project_repo, state):
+    project, repo = project_repo
+    plan(repo).write_text(PLAN + "\nnote\n")
+    assert approvals.grant(state, project, "a", "human", "cli", NOW) == "error: wave plan has local changes"
+    assert plan(repo).read_text() == PLAN + "\nnote\n" and evs(state) == []
+
+
+def test_grant_commit_fails_restores_file(project_repo, state, monkeypatch):
+    project, repo = project_repo
+    monkeypatch.setattr(plan_edit.effects, "git_commit_path", lambda *a: False)
+    assert approvals.grant(state, project, "a", "human", "cli", NOW) == "error: commit failed"
+    assert plan(repo).read_text() == PLAN and evs(state) == []
+    monkeypatch.undo()
+    assert approvals.grant(state, project, "a", "human", "cli", NOW) is None
+
+
+def test_reject_needs_open_request_and_wakes(project_repo, state):
+    from sf_status import wake
+    project, repo = project_repo
+    assert approvals.reject(state, project, "a", "no", "human", "cli", NOW) == "not open"
+    approvals.request(state, project, "a", "because", "s1", NOW)
+    assert approvals.reject(state, project, "a", "too early", "human", "page", NOW) is None
+    assert plan(repo).read_text() == PLAN
+    [e] = evs(state, "approval")
+    assert (e["decision"], e["text"], e["source"]) == ("rejected", "too early", "page")
+    assert [a["short"] for a in approvals.open_approvals(project, evs(state))] == ["b"]
+    cfg = ServerConfig(enabled=True, state_dir=state, usage_report=False)
+    assert "rejected:a" in wake.collect_triggers(cfg, [project], state, NOW)
+    approvals.request(state, project, "a", "again", "s1", NOW)  # a new request opens it again
+    assert [a["short"] for a in approvals.open_approvals(project, evs(state))] == ["a", "b"]
+
+
+def test_request_checks_row(project_repo, state):
+    project, _ = project_repo
+    with pytest.raises(ValueError):
+        approvals.request(state, project, "zz", "w", "s1", NOW)
+    with pytest.raises(ValueError):
+        approvals.request(state, project, "c", "w", "s1", NOW)
+    with pytest.raises(ValueError):
+        approvals.request(state, project, "-a", "w", "s1", NOW)
+
+
+def test_open_approvals_from_cell_and_event(project_repo, state):
+    project, _ = project_repo
+    assert approvals.open_approvals(project, evs(state)) == [
+        {"project": "proj-a", "short": "b", "strand": "", "why": "", "since": ""}]
+    approvals.request(state, project, "a", "needed for the release", "s1", NOW)
+    got = approvals.open_approvals(project, evs(state))
+    assert got[0] == {"project": "proj-a", "short": "a", "strand": "s1", "why": "needed for the release",
+                      "since": "2026-12-01T23:30:00Z"}
+    assert [g["short"] for g in got] == ["a", "b"]
+    approvals.grant(state, project, "a", "human", "cli", NOW)
+    assert [g["short"] for g in approvals.open_approvals(project, evs(state))] == ["b"]
+
+
+@pytest.fixture
+def env(project_repo, state, monkeypatch):
+    project, repo = project_repo
+    projects.add(state, Project(name="proj-a", title="A", folder=str(repo)))
+    monkeypatch.setattr(cli, "_config", lambda: ServerConfig(enabled=True, state_dir=state, usage_report=False))
+    monkeypatch.delenv("SF_SOURCE", raising=False)
+    return project, repo, state
+
+
+def test_cli_decide_flow(env, capsys):
+    project, repo, state = env
+    assert cli.main(["approval", "request", "--project", "proj-a", "--strand", "s1", "--short", "a", "why"]) == 0
+    assert cli.main(["approval", "decide", "--project", "proj-a", "--short", "a", "--decision", "approved",
+                     "--source", "watcher"]) == 0
+    assert "yes (human, " in plan(repo).read_text()
+    assert cli.main(["approval", "decide", "--project", "proj-a", "--short", "a", "--decision", "approved"]) == 1
+    [i] = evs(state, "ignored")
+    assert i["target"] == "approval:a" and i["reason"] == "already approved"
+
+
+def test_cli_decide_refusals(env, monkeypatch):
+    base = ["approval", "decide", "--project", "proj-a", "--short", "a"]
+    assert cli.main([*base, "--decision", "rejected"]) == 2  # text needed
+    assert cli.main([*base, "--decision", "rejected", "x" * 2001]) == 2
+    assert cli.main([*base, "--decision", "approved", "--by", "x|y"]) == 2
+    monkeypatch.setenv("SF_SOURCE", "supervisor")
+    assert cli.main([*base, "--decision", "approved"]) == 2
+    assert cli.main(["approval", "request", "--project", "proj-a", "--strand", "s1", "--short", "a", "w"]) == 0
+    monkeypatch.delenv("SF_SOURCE")
+    assert cli.main([*base, "--decision", "rejected", "--by", "Frank K.", "'; rm -rf $(x) `y`"]) == 0
+    assert cli.main([*base, "--decision", "rejected", "again"]) == 1  # no longer open

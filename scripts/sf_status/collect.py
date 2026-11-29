@@ -61,6 +61,7 @@ class State:
     board: list[dict] = field(default_factory=list)  # per project: latest note, quota, tomorrow lines
     info: list[dict] = field(default_factory=list)  # ignored and nudge events of the last 24 h, newest first
     reviews: list[dict] = field(default_factory=list)  # open image review rounds, one per strand
+    approvals: list[dict] = field(default_factory=list)  # open approvals of wave-plan rows (approvals.open_approvals)
 
 
 _load_json = events.load_json
@@ -397,7 +398,7 @@ def collect(cfg: ServerConfig, projects: list[Project], now: float,
             keep.extend(unreachable)
     checks.emit_once(state_dir, found, when, tuple(keep))
 
-    from . import review as review_mod  # review imports launch, which imports collect
+    from . import approvals as approvals_mod, review as review_mod  # review imports launch, which imports collect
 
     # build the view from the events as they are now
     all_events: list[dict] = []
@@ -407,10 +408,12 @@ def collect(cfg: ServerConfig, projects: list[Project], now: float,
     tasks: dict[tuple[str, str], dict] = {}
     local: list[dict] = []
     reviews: list[dict] = []
+    approvals: list[dict] = []
     for p in projects:
         evs = load_events(p.name)
         all_events.extend(evs)
         reviews.extend(review_mod.open_reviews(evs))
+        approvals.extend(approvals_mod.open_approvals(p, evs))
         by_strand: dict[str, list[dict]] = {}
         last_start: dict[str, dict] = {}
         for e in evs:
@@ -459,6 +462,7 @@ def collect(cfg: ServerConfig, projects: list[Project], now: float,
     result.local = sorted(local, key=lambda r: str(r["since"]))
     result.tickets = overviews
     result.reviews = sorted(reviews, key=lambda r: (str(r['since']), str(r['strand'])))
+    result.approvals = sorted(approvals, key=lambda a: (str(a["since"]), str(a["project"]), str(a["short"])))
     result.notices = shown_notices(all_events, cutoff)
     result.board = [b for p in projects if (b := board_entry(p.name, sort_events(
         [e for e in all_events if e.get("project") == p.name]))) is not None]

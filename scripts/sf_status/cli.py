@@ -10,7 +10,7 @@ from dataclasses import fields
 from pathlib import Path
 from typing import Callable
 
-from . import budget, checks, collect, effects, events, launch, planning, projects, render, review, supervisor, train, wake
+from . import approvals, budget, checks, collect, effects, events, launch, planning, projects, render, review, supervisor, train, wake
 from .config import DEFAULT_STATE_DIR, ServerConfig, load_server_config
 from .planning import load_releases, load_tickets
 
@@ -431,6 +431,9 @@ def _run_follow_up(args) -> int:
     return _finish(_emit(args, ev))
 
 
+BY_RE = re.compile(r"^[A-Za-z][A-Za-z .-]{0,39}$")
+
+
 def _add_review(sub) -> None:
     p = sub.add_parser("review", help="image review rounds: request, show an image, decide")
     rsub = p.add_subparsers(dest="review_command", required=True)
@@ -500,6 +503,72 @@ def _run_review(args) -> int:
     if reason is not None:
         return _ignored(args, f"review:{args.strand}:{args.round}", args.source, reason)
     return 0
+
+
+def _add_approval(sub) -> None:
+    p = sub.add_parser("approval", help="approvals of wave-plan rows: ask (supervisor), decide (human)")
+    asub = p.add_subparsers(dest="approval_command", required=True)
+    r = asub.add_parser("request", help="ask the human to approve a wave-plan row; WHY says why")
+    _common(r)
+    r.add_argument("--short", required=True)
+    _text(r)
+    d = asub.add_parser("decide", help="approve or reject a row (human only)")
+    d.add_argument("--project", required=True)
+    d.add_argument("--short", required=True)
+    d.add_argument("--decision", required=True, choices=events.DECISIONS)
+    d.add_argument("--by", default="human", help="who decides (default human)")
+    _add_source(d)
+    _text(d, required=False)
+
+
+def _run_approval(args) -> int:
+    decide = args.approval_command == "decide"
+    if decide and os.environ.get("SF_SOURCE") == "supervisor":
+        print("sf-status: approval decisions come from the human, never from the supervisor", file=sys.stderr)
+        return 2
+    if not events.SHORT_RE.fullmatch(args.short):
+        print(f"sf-status: invalid short: {args.short!r}", file=sys.stderr)
+        return 2
+    if decide and not BY_RE.fullmatch(args.by):
+        print(f"sf-status: invalid --by: {args.by!r}", file=sys.stderr)
+        return 2
+    if decide and args.decision == "rejected" and not args.text:
+        print("sf-status: a rejection needs a text", file=sys.stderr)
+        return 2
+    if decide and args.text is not None and len(args.text) > 2000:
+        print("sf-status: the text is longer than 2000 characters", file=sys.stderr)
+        return 2
+    if not decide and args.strand in ("supervisor", projects.SYSTEM_STRAND):
+        print(f"sf-status: strand id {args.strand!r} is reserved", file=sys.stderr)
+        return 2
+    cfg = _config()
+    if cfg is None:
+        return 1
+    state_dir = Path(cfg.state_dir)
+    project = _project(args.project, state_dir)
+    if project is None:
+        return 1
+    now = datetime.now(timezone.utc)
+    try:
+        if not decide:
+            approvals.request(state_dir, project, args.short, args.text, args.strand, now)
+            return 0
+        if args.decision == "approved":
+            result = approvals.grant(state_dir, project, args.short, args.by, args.source, now)
+        else:
+            result = approvals.reject(state_dir, project, args.short, args.text, args.by, args.source, now)
+    except ValueError as e:
+        print(f"sf-status: {e}", file=sys.stderr)
+        return 1
+    except OSError as e:
+        print(f"sf-status: {e}", file=sys.stderr)
+        return 1
+    if result is None:
+        return 0
+    if result.startswith("error: "):
+        print(f"sf-status: {result[7:]}", file=sys.stderr)
+        return 1
+    return _ignored(args, f"approval:{args.short}", args.source, result)
 
 
 def _add_attention(sub) -> None:
@@ -1172,6 +1241,7 @@ COMMANDS: dict[str, tuple[Callable, Callable[[argparse.Namespace], int]]] = {
     "tomorrow": (_add_tomorrow, _run_tomorrow),
     "follow-up": (_add_follow_up, _run_follow_up),
     "review": (_add_review, _run_review),
+    "approval": (_add_approval, _run_approval),
     "attention": (_add_attention, _run_attention),
     "watch": (_add_watch, _run_watch),
     "backport": (_add_backport, _run_backport),

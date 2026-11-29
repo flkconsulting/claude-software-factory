@@ -13,7 +13,7 @@ from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from . import collect, effects, events, planning, wave_plan
+from . import collect, effects, events, plan_edit, planning, wave_plan
 from .config import ServerConfig
 from .planning import Releases, Version
 from .projects import TIME_RE, TRAIN_DAYS, Project
@@ -348,18 +348,18 @@ def _handle(project: Project, state_dir: Path, now: datetime, entry: dict, q: di
             "short": short, "strand": f"Release train {version}", "approval": f'yes - "{words}"',
             "starts when": "immediately", "branch": f"release/{version}", "base": line,
             "migrations": "none", "may change": f"release/{version}"})
-        try:
-            path.write_bytes(_insert_row(text, row).encode("utf-8"))
-        except OSError:
-            _wait(state_dir, project, now, q, date_, "wave plan cannot be written", f"Cannot write {project.wave_plan}.")
+        reason = plan_edit.write_and_commit(project, _insert_row(text, row), original,
+                                            f"chore(planning): approve train {version}")
+        if reason == plan_edit.UNWRITABLE:
+            _wait(state_dir, project, now, q, date_, reason, f"Cannot write {project.wave_plan}.")
             return
-        if not effects.git_commit_path(Path(project.folder), project.wave_plan, f"chore(planning): approve train {version}"):
-            try:
-                path.write_bytes(original)
-            except OSError:
-                pass
-            _wait(state_dir, project, now, q, date_, "commit failed",
+        if reason == plan_edit.COMMIT_FAILED:
+            _wait(state_dir, project, now, q, date_, reason,
                   f"Train {date_}: the approval row could not be committed; the file was put back and the next run tries again.")
+            return
+        if reason is not None:  # the plan changed between the check above and now
+            _wait(state_dir, project, now, q, date_, reason,
+                  f"Train {date_}: {project.wave_plan} cannot be written now; the row is written on a later run.")
             return
     q["state"] = "approved"
     q["version"] = version

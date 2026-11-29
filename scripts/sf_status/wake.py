@@ -113,6 +113,9 @@ def collect_triggers(cfg: ServerConfig, projects: list[Project], state_dir: Path
             elif (kind == "review" and e.get("status") == "accepted" and events.valid_id(strand)
                   and isinstance(e.get("round"), int)):
                 add(f"review:{strand}:{e['round']}", False)
+            elif (kind == "approval" and e.get("decision") == "rejected" and isinstance(e.get("short"), str)
+                  and events.valid_id(e["short"].lower())):
+                add(f"rejected:{e['short'].lower()}", False)
             elif kind == "stall" and events.valid_id(strand):
                 add(f"stall:{strand}", True)
         due = train.check(project, train_marks, now)

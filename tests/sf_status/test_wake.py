@@ -319,3 +319,18 @@ def test_review_accepted_wakes_supervisor_project_only(tmp_path, proj):
     other = Project(name="beta", title="B", folder=proj.folder)
     events.append(tmp_path, "beta", {"kind": "review", "strand": "s2", "round": 3, "status": "accepted"}, T0)
     assert "review:s2:3" not in wake.collect_triggers(cfg, [other], tmp_path, T0)
+
+
+def test_rejected_approval_wakes_supervisor_project_only(tmp_path, proj):
+    cfg = ServerConfig(enabled=True, state_dir=tmp_path, usage_report=False)
+    events.append(tmp_path, "alpha", {"kind": "approval", "strand": "server", "short": "Row-A", "decision": "rejected",
+                                      "text": "no"}, T0)
+    events.append(tmp_path, "alpha", {"kind": "approval", "strand": "server", "short": "row_b", "decision": "rejected",
+                                      "text": "no"}, T0)
+    events.append(tmp_path, "alpha", {"kind": "approval", "strand": "server", "short": "row-c", "decision": "approved"}, T0)
+    got = wake.collect_triggers(cfg, [proj], tmp_path, T0)
+    assert "rejected:row-a" in got and not any(t.startswith("rejected:row-c") or "row_b" in t for t in got)
+    other = Project(name="beta", title="B", folder=proj.folder)
+    events.append(tmp_path, "beta", {"kind": "approval", "strand": "server", "short": "row-a", "decision": "rejected",
+                                     "text": "no"}, T0)
+    assert "rejected:row-a" not in wake.collect_triggers(cfg, [other], tmp_path, T0)

@@ -531,3 +531,9 @@ def test_watch_data_reviews():
            "images": [{"name": "01.png", "caption": "c"}]}
     assert render.watch_data(make_state(reviews=[rev]), NOW)["reviews"] == [rev]
     assert render.watch_data(make_state(), NOW)["reviews"] == []
+
+
+def test_watch_data_approvals():
+    app = {"project": "alpha", "short": "a", "strand": "s1", "why": "w", "since": "2026-11-22T10:00:00Z"}
+    assert render.watch_data(make_state(approvals=[app]), NOW)["approvals"] == [app]
+    assert render.watch_data(make_state(), NOW)["approvals"] == []
