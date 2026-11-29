@@ -156,7 +156,7 @@ def _fail(cfg: PageConfig, state_dir: Path, items: list[Project], st: dict, h: s
     fail = st.get("write_fail") if isinstance(st.get("write_fail"), dict) else {}
     n = int(_num(fail.get("n"))) + 1 if fail.get("hash") == h else 1
     notified = bool(fail.get("notified"))
-    if n >= FAIL_LIMIT:
+    if n >= FAIL_LIMIT or notified:  # a notified series pauses after every failed try
         st["pause_until"] = (now + PAUSE).timestamp()
         if not notified:
             notify(state_dir, items, NOTICE_TITLE,

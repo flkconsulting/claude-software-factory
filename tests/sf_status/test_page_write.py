@@ -195,6 +195,16 @@ def test_three_failures_notice_once_then_pause(state, items, fake_claude):
     assert len(fake_claude.calls) == 4 and len(notices(state)) == 1
 
 
+def test_failing_page_gets_one_try_per_pause(state, items, fake_claude):
+    for i in range(3):
+        run(CFG, state, items, make_state(), NOW + i * 3 * MIN)
+    assert len(fake_claude.calls) == 3
+    for minute in range(7, 68, 5):  # over an hour of watcher runs, all failing
+        run(CFG, state, items, make_state(), NOW + minute * MIN)
+    assert len(fake_claude.calls) == 5  # one try at +37 and one at +67, nothing in between
+    assert len(notices(state)) == 1
+
+
 def test_success_clears_failure_series(state, items, fake_claude):
     for i in range(3):
         run(CFG, state, items, make_state(), NOW + i * 3 * MIN)
