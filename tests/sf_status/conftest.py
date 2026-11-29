@@ -16,3 +16,42 @@ def state(tmp_path) -> Path:
 @pytest.fixture
 def cfg(tmp_path) -> ServerConfig:
     return ServerConfig(enabled=True, state_dir=tmp_path, usage_report=False)
+
+
+class FakeClaude:
+    """Recorder replacing `page.claude.invoke`; `calls` holds (mode, prompt, schema)."""
+
+    def __init__(self):
+        self.calls: list[tuple] = []
+        self._queue: list = []
+
+    def queue(self, *results) -> None:
+        self._queue.extend(results)
+
+    def __call__(self, prompt, *, mode, model, schema, cwd):
+        from sf_status.page.claude import Result
+        self.calls.append((mode, prompt, schema))
+        return self._queue.pop(0) if self._queue else Result(None, 0)
+
+
+@pytest.fixture
+def fake_claude(monkeypatch) -> FakeClaude:
+    fake = FakeClaude()
+    monkeypatch.setattr("sf_status.page.claude.invoke", fake)
+    return fake
+
+
+@pytest.fixture(autouse=True)
+def _no_real_claude(request, monkeypatch):
+    """Page tests must never start the real `claude` process."""
+    if not request.module.__name__.rsplit(".", 1)[-1].startswith("test_page"):
+        return
+    import subprocess
+    real_run = subprocess.run
+
+    def guard(argv, *args, **kwargs):
+        if argv and Path(str(argv[0])).name == "claude":
+            raise AssertionError("test reached subprocess for `claude`; use fake_claude")
+        return real_run(argv, *args, **kwargs)
+
+    monkeypatch.setattr("sf_status.page.claude.subprocess.run", guard)

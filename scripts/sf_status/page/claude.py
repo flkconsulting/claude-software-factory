@@ -1,0 +1,122 @@
+"""The only place that starts `claude`: argv, instruction texts, data block, marker stripping."""
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+
+ARTIFACT = "mcp__claude-artifacts__"
+PROMPTS = Path(__file__).resolve().parent / "prompts"
+
+ALLOWED = {
+    "write": ("db_list", "db_get", "db_write", "upload_asset"),
+    "upload": ("upload_asset",),
+    "read": ("db_list", "db_get"),
+    "init": ("publish_files", "declare_capabilities", "read_declaration", "db_list"),
+    "verify": ("db_list", "db_get", "read_declaration"),
+}
+MAX_TURNS = {"write": 6, "upload": 6, "read": 10, "init": 6, "verify": 4}
+TIMEOUT = {"write": 120, "upload": 120, "read": 240, "init": 240, "verify": 120}
+
+ALL_ARTIFACT_TOOLS = (
+    "copy_asset", "copy_file", "create_from_type", "db_get", "db_list", "db_profiles", "db_query",
+    "db_rules_get", "db_str_replace", "db_usage", "db_whoami", "db_write", "declare_capabilities",
+    "delete_artifact", "delete_asset", "describe_capabilities", "describe_type", "edit_version",
+    "get_artifact", "guide", "list_artifacts", "list_assets", "list_files", "list_types", "pin_artifact",
+    "publish_files", "publish_version", "read_artifact", "read_asset", "read_comments", "read_declaration",
+    "read_file", "read_shared_artifact", "reply_comment", "reply_shared_comment", "resolve_comment", "unpin_artifact", "unwatch",
+    "upload_asset", "watch")
+OTHER_DENIED = ("Bash", "Edit", "Write", "NotebookEdit", "WebFetch", "WebSearch", "Agent",
+                "Read", "Glob", "Grep", "LS", "TodoWrite", "Task", "Skill")
+
+_RESULT = {"enum": ["ok", "error"]}
+_STR = {"type": "string"}
+SCHEMA_WRITE = {"type": "object", "required": ["result", "written"],
+                "properties": {"result": _RESULT, "written": {"type": "integer"}, "reason": _STR}}
+SCHEMA_UPLOAD = {"type": "object", "required": ["result", "uploaded"],
+                 "properties": {"result": _RESULT, "reason": _STR,
+                                "uploaded": {"type": "array", "items": {
+                                    "type": "object", "required": ["sha256", "opaque_id"],
+                                    "properties": {"sha256": _STR, "opaque_id": _STR}}}}}
+SCHEMA_READ = {"type": "object", "required": ["entries"],
+               "properties": {"entries": {"type": "array", "items": {
+                   "type": "object", "required": ["path", "updated_at", "fields"],
+                   "properties": {"path": _STR, "updated_at": _STR, "fields": {"type": "object"}}}}}}
+SCHEMA_INIT = {"type": "object", "required": ["result", "slug"],
+               "properties": {"result": _RESULT, "slug": _STR, "reason": _STR}}
+SCHEMA_VERIFY = {"type": "object", "required": ["result", "has_db", "has_assets"],
+                 "properties": {"result": _RESULT, "has_db": {"type": "boolean"},
+                                "has_assets": {"type": "boolean"}, "reason": _STR}}
+
+
+@dataclass
+class Result:
+    structured: dict | None
+    denied: int
+
+
+def build_argv(mode: str, model: str, schema: dict) -> list[str]:
+    allowed = ALLOWED[mode]
+    denied = OTHER_DENIED + tuple(ARTIFACT + n for n in ALL_ARTIFACT_TOOLS if n not in allowed)
+    return ["claude", "-p", "--model", model, "--output-format", "json",
+            "--permission-mode", "auto" if mode != "read" else "dontAsk",
+            "--json-schema", json.dumps(schema, sort_keys=True),
+            "--max-turns", str(MAX_TURNS[mode]),
+            "--allowedTools", ",".join(ARTIFACT + n for n in allowed),
+            "--disallowedTools", ",".join(denied)]
+
+
+def strip_markers(x):
+    if isinstance(x, str):
+        while "<<<" in x or ">>>" in x:
+            x = x.replace("<<<", "").replace(">>>", "")
+        return x
+    if isinstance(x, list):
+        return [strip_markers(i) for i in x]
+    if isinstance(x, dict):
+        return {strip_markers(k): strip_markers(v) for k, v in x.items()}
+    return x
+
+
+def build_prompt(mode: str, slug: str, data: dict) -> str:
+    text = (PROMPTS / f"{mode}.txt").read_text(encoding="utf-8").replace("__SLUG__", slug).rstrip()
+    body = json.dumps(strip_markers(data), sort_keys=True, ensure_ascii=False)
+    return f"{text}\n<<<DATEN\n{body}\nDATEN>>>\n"
+
+
+def invoke(prompt: str, *, mode: str, model: str, schema: dict, cwd: Path) -> Result:
+    """Start `claude -p` with the prompt on stdin. Any failure yields Result(None, denied)."""
+    try:
+        Path(cwd).mkdir(parents=True, exist_ok=True)
+        r = subprocess.run(build_argv(mode, model, schema), input=prompt, capture_output=True, text=True,
+                           timeout=TIMEOUT[mode], cwd=str(cwd),
+                           env={**os.environ, "CLAUDE_CODE_ARTIFACT": "1"})
+        d = json.loads(r.stdout)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return Result(None, 0)
+    if not isinstance(d, dict):
+        return Result(None, 0)
+    pd = d.get("permission_denials")
+    denied = len(pd) if isinstance(pd, list) else 0
+    so = d.get("structured_output")
+    if r.returncode != 0 or d.get("is_error") or not isinstance(so, dict):
+        return Result(None, denied)
+    return Result(so, denied)
+
+
+def log_call(state_dir: Path, mode: str, ok: bool, reason: str, denied: int, ops: dict | None = None) -> None:
+    """One JSON line per call to <state-dir>/page/calls.jsonl; never raises."""
+    try:
+        path = Path(state_dir) / "page" / "calls.jsonl"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        line = {"time": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "mode": mode,
+                "ok": bool(ok), "reason": str(reason)[:200], "denied": denied}
+        if ops:
+            line["ops"] = ops
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(json.dumps(line, ensure_ascii=False) + "\n")
+    except Exception:  # noqa: BLE001 - logging must never break a run
+        pass
