@@ -339,7 +339,7 @@ Documents of the page database; fields written by the page are marked **page**, 
 | --- | --- | --- |
 | `board/state` | `updated`, `note`, `quota`, `cost`, `runs`, `events` (info items, at most 30) | none |
 | `board/tomorrow` | `time`, `lines` (at most 6) | none |
-| `strands/<project>-<strand>` | `project`, `strand`, `state` (`running`, `waiting`, `blocked`, `done`), `stalled`, `text`, `topic`, `wave`, `order`, `branch`, `model`, `helpers`, `progress`, `usd`, `waiting_for`, `updated` | none |
+| `strands/<project>-<strand>` | `project`, `strand`, `state` (`running`, `waiting`, `blocked`, `done`), `stalled`, `text`, `topic`, `wave`, `order`, `branch`, `model`, `progress`, `usd`, `waiting_for`, `updated` | none |
 | `questions/<project>-<id>` | `project`, `strand`, `id`, `question`, `background`, `recommendation`, `open` | **page** `answer`, `answered_at` |
 | `tasks/<project>-<id>` | `project`, `strand`, `id`, `title`, `why`, `priority`, `link`, `link_text`, `created`, `open` | **page** `done`, `done_at` |
 | `notices/<time>-<hash>` | `project`, `strand`, `time`, `level`, `title`, `text` | **page** `dismissed`, `dismissed_at` |
