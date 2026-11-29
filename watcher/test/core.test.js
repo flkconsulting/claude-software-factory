@@ -170,3 +170,16 @@ test("EACCES spawn error says Kern nicht startbar", async () => {
   const r = await core.runSnapshot({ python: "py", root: "/r", spawn });
   assert.deepStrictEqual(r, { ok: false, error: "Kern nicht startbar: EACCES" });
 });
+
+test("runImage parses {ok, path}", async () => {
+  const spawn = fakeSpawn((p) => { p.stdout.write('{"ok": true, "path": "/c/01.png"}'); p.stdout.end(); p.emit("close", 0); });
+  const r = await core.runImage({ python: "py", root: "/r", key: "k", name: "01.png", spawn });
+  assert.deepStrictEqual(r, { ok: true, path: "/c/01.png" });
+  assert.deepStrictEqual(spawn.calls[0].args, ["-m", "sf_status", "watch", "image", "--key", "k", "--name", "01.png"]);
+  const bad = fakeSpawn((p) => { p.stdout.write('{"ok": false, "message": "weg"}'); p.emit("close", 0); });
+  assert.deepStrictEqual(await core.runImage({ python: "py", root: "/r", key: "k", name: "01.png", spawn: bad }), { ok: false, message: "weg" });
+  const junk = fakeSpawn((p) => { p.stdout.write("x"); p.emit("close", 0); });
+  assert.strictEqual((await core.runImage({ python: "py", root: "/r", key: "k", name: "01.png", spawn: junk })).ok, false);
+  const nopath = fakeSpawn((p) => { p.stdout.write('{"ok": true}'); p.emit("close", 0); });
+  assert.strictEqual((await core.runImage({ python: "py", root: "/r", key: "k", name: "01.png", spawn: nopath })).ok, false);
+});

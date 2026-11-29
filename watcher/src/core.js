@@ -104,4 +104,19 @@ async function runAct({ python, root, key, action, value, timeoutMs = 120000, sp
   return { ok: false, message: "Kern lieferte kein JSON" };
 }
 
-module.exports = { coreRoot, pythonPath, childEnv, runSnapshot, runAct };
+// Fetches one review image into the core's cache (read only). Resolves {ok, path} or {ok:false, message}.
+async function runImage({ python, root, key, name, timeoutMs = 90000, spawn = childProcess.spawn }) {
+  const r = await runCore({
+    python, root, args: ["watch", "image", "--key", key, "--name", name], timeoutMs, spawn,
+    timeoutText: "Zeit\u00fcberschreitung beim Laden des Bildes",
+  });
+  if (!r.ok) return { ok: false, message: r.error };
+  try {
+    const j = JSON.parse(r.out);
+    if (j && j.ok === true && typeof j.path === "string" && j.path) return { ok: true, path: j.path };
+    if (j && j.ok === false && typeof j.message === "string") return { ok: false, message: j.message };
+  } catch (_e) { /* fall through */ }
+  return { ok: false, message: "Kern lieferte kein JSON" };
+}
+
+module.exports = { coreRoot, pythonPath, childEnv, runSnapshot, runAct, runImage };

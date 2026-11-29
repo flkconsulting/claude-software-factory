@@ -1,6 +1,7 @@
 "use strict";
 
 const APP = "Software-Factory-Watcher";
+const GROUPS = ["running", "yours", "done", "info"];
 
 function trayCount(snapshot) {
   const c = (snapshot && snapshot.counts) || {};
@@ -16,7 +17,7 @@ function trayTooltip(snapshot, error) {
 function titleByKey(snapshot) {
   const map = new Map();
   for (const p of snapshot.projects || []) {
-    for (const g of ["running", "yours", "done"]) {
+    for (const g of GROUPS) {
       for (const i of p[g] || []) if (!map.has(i.key)) map.set(i.key, i.project ? `${i.project}: ${i.title}` : i.title);
     }
   }
@@ -57,6 +58,8 @@ function serverLine(s) {
 
 const SSH_DEFAULT = 90;
 const ANSWER_MAX = 2000; // keep equal to ANSWER_MAX in scripts/sf_status/watch/act.py
+const REMARK_MAX = 1000; // keep equal to REMARK_MAX in scripts/sf_status/watch/act.py
+const TEXT_MAX = 2000; // reject and note; keep equal to ANSWER_MAX in scripts/sf_status/watch/act.py
 const KEY_MAX = 500;
 
 function sshSeconds(snapshot) {
@@ -75,7 +78,7 @@ function actTimeoutMs(snapshot) {
 
 function findItem(snapshot, key) {
   for (const p of (snapshot && snapshot.projects) || []) {
-    for (const g of ["running", "yours", "done"]) {
+    for (const g of GROUPS) {
       for (const i of p[g] || []) if (i.key === key) return i;
     }
   }
@@ -102,10 +105,55 @@ function checkActRequest(snapshot, req) {
     if (typeof req.value !== "string" || !Array.isArray(item.candidates) || !item.candidates.includes(req.value)) {
       return no(stale);
     }
+  } else if (req.action === "reject" || req.action === "note") {
+    const t = typeof req.value === "string" ? req.value.trim() : "";
+    const what = req.action === "reject" ? "Begr\u00fcndung" : "Notiz";
+    if (!t) return no(`${what} ist leer`);
+    if (t.length > TEXT_MAX) return no(`${what} ist zu lang (h\u00f6chstens ${TEXT_MAX} Zeichen)`);
+  } else if (req.action === "remarks") {
+    const r = parseRemarks(item, req.value);
+    if (r.error) return no(r.error);
   } else if (req.value !== undefined) {
     return no("Aktion f\u00fcr diesen Eintrag nicht m\u00f6glich");
   }
   return { ok: true, item };
+}
+
+// The remarks value is JSON {"general": str, "images": {name: str}} as act.py expects it.
+function parseRemarks(item, value) {
+  const bad = { error: "Anmerkungen sind ung\u00fcltig" };
+  let raw;
+  try { raw = JSON.parse(typeof value === "string" ? value : ""); } catch (_e) { return bad; }
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return bad;
+  if (Object.keys(raw).some((k) => k !== "general" && k !== "images")) return bad;
+  const general = raw.general === undefined ? "" : raw.general;
+  const images = raw.images === undefined ? {} : raw.images;
+  if (typeof general !== "string" || !images || typeof images !== "object" || Array.isArray(images)) return bad;
+  const names = (item.images || []).map((i) => i.name);
+  for (const [n, t] of Object.entries(images)) {
+    if (!names.includes(n) || typeof t !== "string") return { error: "Anmerkung zu einem unbekannten Bild" };
+  }
+  const texts = [general, ...Object.values(images)];
+  if (texts.some((t) => t.length > REMARK_MAX)) return { error: `Eine Anmerkung ist zu lang (h\u00f6chstens ${REMARK_MAX} Zeichen)` };
+  if (!texts.some((t) => t.trim())) return { error: "Anmerkungen sind leer" };
+  return { general, images };
+}
+
+function checkImageRequest(snapshot, req) {
+  const no = (error) => ({ ok: false, error });
+  if (!req || typeof req.key !== "string" || typeof req.name !== "string") return no("Ung\u00fcltige Anfrage");
+  const item = findItem(snapshot, req.key);
+  if (!item || item.kind !== "review") return no("Eintrag nicht mehr aktuell, bitte aktualisieren");
+  if (!(item.images || []).some((i) => i.name === req.name)) return no("Unbekanntes Bild");
+  return { ok: true, item };
+}
+
+function checkLink(snapshot, req) {
+  const no = (error) => ({ ok: false, error });
+  if (!req || typeof req.key !== "string" || typeof req.url !== "string") return no("Ung\u00fcltige Anfrage");
+  const item = findItem(snapshot, req.key);
+  if (!item || item.link !== req.url || !req.url.startsWith("https://")) return no("Link nicht erlaubt");
+  return { ok: true, url: req.url };
 }
 
 function confirmText(item, req) {
@@ -115,6 +163,18 @@ function confirmText(item, req) {
     case "approve": return { message: `Zug ${project}: Version ${req.value} freigeben?`, detail: "" };
     case "suspend": return { message: `Zug ${project} aussetzen?`, detail: "" };
     case "done": return { message: `Aufgabe \u201e${item.title}\u201c als erledigt markieren?`, detail: "" };
+    case "accept": return { message: `Abnahme ${project}: \u201e${item.title}\u201c abnehmen?`, detail: "" };
+    case "remarks": {
+      const r = parseRemarks(item, req.value);
+      const lines = r.error ? [] : [r.general.trim(), ...Object.entries(r.images).filter(([, t]) => t.trim()).map(([n, t]) => `${n}: ${t.trim()}`)];
+      return { message: `Anmerkungen zu \u201e${item.title}\u201c an den Strang senden?`, detail: lines.filter(Boolean).join("\n") };
+    }
+    case "grant": return {
+      message: `${project}: Zeile ${(item.ref || {}).short} freigeben?`,
+      detail: "Der Server tr\u00e4gt die Freigabe in den Wellenplan ein und committet ihn lokal.",
+    };
+    case "reject": return { message: `${project}: Zeile ${(item.ref || {}).short} ablehnen?`, detail: String(req.value).trim() };
+    case "note": return { message: `Nachricht an den Supervisor von ${project} senden?`, detail: String(req.value).trim() };
     case "dismiss": return { message: `Hinweis \u201e${item.title}\u201c wegklicken?`, detail: "" };
     default: return { message: "Aktion ausf\u00fchren?", detail: "" };
   }
@@ -159,4 +219,4 @@ function desktopEntry(exec) {
 }
 
 module.exports = { nextDelayMs, desktopEntry, trayCount, trayTooltip, notification, serverLine,
-  coreTimeoutMs, actTimeoutMs, findItem, checkActRequest, confirmText, serverLines, busyReason, isTrustedFrame };
+  coreTimeoutMs, actTimeoutMs, GROUPS, findItem, checkImageRequest, checkLink, titleByKey, checkActRequest, confirmText, serverLines, busyReason, isTrustedFrame };

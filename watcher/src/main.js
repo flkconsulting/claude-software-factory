@@ -3,7 +3,7 @@ const path = require("node:path");
 const fs = require("node:fs");
 const os = require("node:os");
 const { pathToFileURL } = require("node:url");
-const { app, BrowserWindow, Tray, Menu, Notification, ipcMain, nativeImage, dialog, clipboard } = require("electron");
+const { app, BrowserWindow, Tray, Menu, Notification, ipcMain, nativeImage, dialog, clipboard, shell } = require("electron");
 const logic = require("./logic");
 const core = require("./core");
 
@@ -194,6 +194,40 @@ function handleCopy(event, req) {
   if (typeof cmd === "string" && cmd) clipboard.writeText(cmd);
 }
 
+const IMAGE_MAX_BYTES = 5 * 1024 * 1024;
+const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+
+// Read only: the core fetches the image into its cache; the file is read here and handed over as a data URL.
+async function handleImage(event, req) {
+  if (!trusted(event)) return { ok: false, message: "Nicht erlaubt" };
+  const chk = logic.checkImageRequest(lastSnapshot, req);
+  if (!chk.ok) return { ok: false, message: chk.error };
+  try {
+    const r = await core.runImage({
+      python: core.pythonPath(process.env),
+      root: core.coreRoot({ packaged: app.isPackaged, resourcesPath: process.resourcesPath, appDir: app.getAppPath() }),
+      key: req.key,
+      name: req.name,
+      timeoutMs: logic.actTimeoutMs(lastSnapshot),
+    });
+    if (!r.ok) return r;
+    const buf = await fs.promises.readFile(r.path);
+    if (buf.length > IMAGE_MAX_BYTES) return { ok: false, message: "Bild ist zu gro\u00df" };
+    if (buf.length < PNG_MAGIC.length || !buf.subarray(0, PNG_MAGIC.length).equals(PNG_MAGIC)) {
+      return { ok: false, message: "Bild ist kein PNG" };
+    }
+    return { ok: true, dataUrl: `data:image/png;base64,${buf.toString("base64")}` };
+  } catch (e) {
+    return { ok: false, message: String(e && e.message ? e.message : e) };
+  }
+}
+
+function handleOpenLink(event, req) {
+  if (!trusted(event)) return;
+  const chk = logic.checkLink(lastSnapshot, req);
+  if (chk.ok) shell.openExternal(chk.url).catch(() => { /* no browser: nothing to do */ });
+}
+
 async function refresh() {
   if (running) return;
   running = true;
@@ -261,6 +295,8 @@ if (!app.requestSingleInstanceLock()) {
     ipcMain.on("refresh", (event) => { if (trusted(event)) refresh(); });
     ipcMain.handle("act", handleAct);
     ipcMain.on("copy", handleCopy);
+    ipcMain.handle("image", handleImage);
+    ipcMain.on("open-link", handleOpenLink);
     createWindow();
     refresh();
   });

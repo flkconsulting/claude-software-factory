@@ -197,3 +197,84 @@ test("isTrustedFrame accepts only the main frame with the expected url", () => {
   assert.strictEqual(logic.isTrustedFrame(main, main, "file:///other.html"), false);
   assert.strictEqual(logic.isTrustedFrame(null, main, main.url), false);
 });
+
+const stage3 = () => ({
+  projects: [{
+    name: "proj-a",
+    running: [{ key: "sv", title: "Supervisor", project: "proj-a", actions: ["note"] }],
+    yours: [
+      { key: "rv", kind: "review", title: "Abnahme s1: Titel", project: "proj-a", actions: ["accept", "remarks"], images: [{ name: "01.png", caption: "Start" }, { name: "02.png", caption: "Ende" }] },
+      { key: "ap", title: "Freigabe w1-a", project: "proj-a", actions: ["grant", "reject"], ref: { short: "w1-a" } },
+      { key: "tk", title: "Aufgabe", project: "proj-a", actions: ["done"], link: "https://example.org/t/1" },
+    ],
+    done: [],
+    info: [{ key: "in", title: "Hinweis", project: "proj-a", actions: [] }],
+  }],
+  reminders: [],
+});
+
+test("findItem sees info group", () => {
+  assert.strictEqual(logic.findItem(stage3(), "in").title, "Hinweis");
+  assert.deepStrictEqual(logic.GROUPS, ["running", "yours", "done", "info"]);
+  assert.strictEqual(logic.titleByKey(stage3()).get("in"), "proj-a: Hinweis");
+});
+
+test("checkActRequest remarks needs known image and text", () => {
+  const s = stage3();
+  const r = (o) => logic.checkActRequest(s, { key: "rv", action: "remarks", value: JSON.stringify(o) });
+  assert.strictEqual(r({ general: "ok", images: {} }).ok, true);
+  assert.strictEqual(r({ general: "", images: { "02.png": "zu dunkel" } }).ok, true);
+  assert.strictEqual(r({ general: "", images: { "09.png": "x" } }).ok, false);
+  assert.strictEqual(r({ general: " ", images: { "01.png": "" } }).ok, false);
+  assert.strictEqual(r({ general: "x".repeat(1001), images: {} }).ok, false);
+  assert.strictEqual(r({ general: "x".repeat(1000), images: {} }).ok, true);
+  assert.strictEqual(r({ general: "a", other: 1 }).ok, false);
+  assert.strictEqual(logic.checkActRequest(s, { key: "rv", action: "remarks", value: "{" }).ok, false);
+  assert.strictEqual(logic.checkActRequest(s, { key: "rv", action: "remarks" }).ok, false);
+});
+
+test("checkActRequest accept, grant, reject, note", () => {
+  const s = stage3();
+  assert.strictEqual(logic.checkActRequest(s, { key: "rv", action: "accept" }).ok, true);
+  assert.strictEqual(logic.checkActRequest(s, { key: "rv", action: "accept", value: "x" }).ok, false);
+  assert.strictEqual(logic.checkActRequest(s, { key: "ap", action: "grant" }).ok, true);
+  assert.strictEqual(logic.checkActRequest(s, { key: "ap", action: "grant", value: "x" }).ok, false);
+  assert.strictEqual(logic.checkActRequest(s, { key: "ap", action: "reject", value: "nein" }).ok, true);
+  assert.strictEqual(logic.checkActRequest(s, { key: "ap", action: "reject", value: "  " }).ok, false);
+  assert.strictEqual(logic.checkActRequest(s, { key: "ap", action: "reject", value: "x".repeat(2001) }).ok, false);
+  assert.strictEqual(logic.checkActRequest(s, { key: "sv", action: "note", value: "x".repeat(2000) }).ok, true);
+  assert.strictEqual(logic.checkActRequest(s, { key: "sv", action: "note", value: "" }).ok, false);
+});
+
+test("confirmText grant names the row and the local commit", () => {
+  const s = stage3();
+  const c = (key, action, value) => logic.confirmText(logic.findItem(s, key), { key, action, value });
+  assert.deepStrictEqual(c("ap", "grant"), {
+    message: "proj-a: Zeile w1-a freigeben?",
+    detail: "Der Server tr\u00e4gt die Freigabe in den Wellenplan ein und committet ihn lokal.",
+  });
+  assert.deepStrictEqual(c("ap", "reject", " nein "), { message: "proj-a: Zeile w1-a ablehnen?", detail: "nein" });
+  assert.deepStrictEqual(c("sv", "note", "hi"), { message: "Nachricht an den Supervisor von proj-a senden?", detail: "hi" });
+  assert.deepStrictEqual(c("rv", "accept"), { message: "Abnahme proj-a: \u201eAbnahme s1: Titel\u201c abnehmen?", detail: "" });
+  const rem = c("rv", "remarks", JSON.stringify({ general: "gen", images: { "01.png": "a" } }));
+  assert.strictEqual(rem.message, "Anmerkungen zu \u201eAbnahme s1: Titel\u201c an den Strang senden?");
+  assert.strictEqual(rem.detail, "gen\n01.png: a");
+});
+
+test("checkImageRequest needs a review item and a listed name", () => {
+  const s = stage3();
+  assert.strictEqual(logic.checkImageRequest(s, { key: "rv", name: "02.png" }).ok, true);
+  assert.strictEqual(logic.checkImageRequest(s, { key: "rv", name: "../x.png" }).ok, false);
+  assert.strictEqual(logic.checkImageRequest(s, { key: "ap", name: "01.png" }).ok, false);
+  assert.strictEqual(logic.checkImageRequest(s, { key: "nope", name: "01.png" }).ok, false);
+});
+
+test("checkLink accepts only the item's https link", () => {
+  const s = stage3();
+  assert.deepStrictEqual(logic.checkLink(s, { key: "tk", url: "https://example.org/t/1" }), { ok: true, url: "https://example.org/t/1" });
+  assert.strictEqual(logic.checkLink(s, { key: "tk", url: "https://example.org/other" }).ok, false);
+  assert.strictEqual(logic.checkLink(s, { key: "rv", url: "https://example.org/t/1" }).ok, false);
+  const bad = stage3();
+  bad.projects[0].yours[2].link = "http://example.org/t/1";
+  assert.strictEqual(logic.checkLink(bad, { key: "tk", url: "http://example.org/t/1" }).ok, false);
+});
