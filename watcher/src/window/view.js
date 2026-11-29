@@ -28,6 +28,7 @@
     const ref = (item && item.ref) || {};
     if (ref.strand) return `Strang ${ref.strand}`;
     if (ref.short) return `Zeile ${ref.short}`;
+    if ((item.kind === "question" || item.kind === "train") && ref.id) return `Frage ${ref.id}`;
     return "";
   }
 

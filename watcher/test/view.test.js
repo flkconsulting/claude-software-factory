@@ -73,6 +73,10 @@ test("refLabel shows strand or wave-plan row", () => {
   assert.strictEqual(view.refLabel({ ref: { strand: "s1" } }), "Strang s1");
   assert.strictEqual(view.refLabel({ ref: { short: "w2" } }), "Zeile w2");
   assert.strictEqual(view.refLabel({}), "");
+  assert.strictEqual(view.refLabel({ kind: "question", ref: { id: "s1-1" } }), "Frage s1-1");
+  assert.strictEqual(view.refLabel({ kind: "train", ref: { id: "train-2026-11-30-3" } }), "Frage train-2026-11-30-3");
+  assert.strictEqual(view.refLabel({ kind: "task", ref: { id: "t1" } }), "");
+  assert.strictEqual(view.refLabel({ kind: "question", ref: { strand: "s1", id: "s1-1" } }), "Strang s1");
 });
 
 test("null snapshot gives empty lists", () => {

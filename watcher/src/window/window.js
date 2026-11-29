@@ -173,6 +173,12 @@ function hasRemarks(d) {
 function controls(i, off) {
   const box = el("div", null, "actions");
   const acts = i.actions || [];
+  if (i.background) {
+    const det = el("details");
+    det.appendChild(el("summary", "Hintergrund"));
+    det.appendChild(el("div", i.background, "detail"));
+    box.appendChild(det);
+  }
   if (acts.includes("answer")) {
     const d = draft(i.key);
     if (i.recommendation) {
@@ -180,12 +186,6 @@ function controls(i, off) {
       e.appendChild(el("b", "Empfehlung: "));
       e.appendChild(document.createTextNode(i.recommendation));
       box.appendChild(e);
-    }
-    if (i.background) {
-      const det = el("details");
-      det.appendChild(el("summary", "Hintergrund"));
-      det.appendChild(el("div", i.background, "detail"));
-      box.appendChild(det);
     }
     const ta = field(box, "Deine Antwort", i.key, "text", d.text, off, 2000, 3);
     ta.addEventListener("input", () => { d.text = ta.value; });
@@ -268,8 +268,8 @@ function card(i) {
   const res = results.get(i.key);
   if (i.pending || res) {
     const foot = el("div", null, "card-foot");
-    if (i.pending) foot.appendChild(el("div", "gesendet, wartet auf Server", "result"));
     if (res) foot.appendChild(el("div", res.message, res.ok ? "result" : "result bad"));
+    else foot.appendChild(el("div", "gesendet, wartet auf Server", "result"));
     c.appendChild(foot);
   }
   return c;
