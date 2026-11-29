@@ -51,3 +51,9 @@ def test_template_ignores_page_fields_older_than_the_request():
     assert "const aktuell = (at, since) =>" in HTML
     for needle in ("aktuell(x.answered_at, x.since)", "aktuell(a.decision.at, a.since)"):
         assert needle in HTML, needle
+
+
+def test_template_uses_no_browser_dialogs():
+    # the claude.ai viewer frame refuses alert, confirm and prompt: confirm() returns false at once
+    assert not re.search(r"\b(?:alert|confirm|prompt)\(", HTML)
+    assert "Wirklich freigeben?" in HTML

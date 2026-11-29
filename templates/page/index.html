@@ -499,7 +499,12 @@ function zeichneFreigaben() {
       try { await dbRef.doc("approvals/" + a.docId).update({ decision }); lokalGesendet.add(merkId + "@" + (a.since || "")); merke(id, null); alles(); }
       catch { ja.disabled = nein.disabled = false; knopf.textContent = "Nicht gesendet – erneut"; }
     };
-    ja.addEventListener("click", () => { if (confirm("Freigeben?")) sende({ value: "approved", at: new Date().toISOString() }, ja); });
+    let bestaetigt = null;
+    ja.addEventListener("click", () => {
+      if (!bestaetigt) { ja.textContent = "Wirklich freigeben?"; bestaetigt = setTimeout(() => { bestaetigt = null; ja.textContent = "Freigeben"; }, 5000); return; }
+      clearTimeout(bestaetigt); bestaetigt = null;
+      sende({ value: "approved", at: new Date().toISOString() }, ja);
+    });
     nein.addEventListener("click", () => { const text = ta.value.trim(); if (!text) { ta.focus(); return; } sende({ value: "rejected", text, at: new Date().toISOString() }, nein); });
     kn.append(ja, nein); box.append(lab, ta, kn); d.append(box); w.append(d);
   }
