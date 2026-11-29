@@ -173,10 +173,11 @@ def test_init_new_page_prints_slug_and_command(env, fake_claude, capsys):
     assert env.cfg_path.read_text() == before
     mode, prompt, _ = fake_claude.calls[0]
     assert mode == "init"
-    copied = env.state / "page" / "index.html"
-    assert copied.read_text() == env.template.read_text()
-    assert json.loads(prompt.split("<<<DATEN\n")[1].split("\nDATEN>>>")[0]) == {"file": str(copied)}
-    assert fake_claude.read_files[0] == (str(copied),)  # publish_files attaches only readable files
+    # publish_files attaches no file under ~/.claude: a staged copy outside the state dir, gone afterwards
+    (staged,) = fake_claude.read_files[0]
+    assert json.loads(prompt.split("<<<DATEN\n")[1].split("\nDATEN>>>")[0]) == {"file": staged}
+    assert not staged.startswith(str(env.state)) and fake_claude.cwds[0] == Path(staged).parent
+    assert fake_claude.contents[0][staged] == env.template.read_bytes() and not Path(staged).exists()
 
 
 def test_init_template_in_plugin_exists():
@@ -234,7 +235,7 @@ def test_init_model_is_passed(env, fake_claude, monkeypatch):
 
     monkeypatch.setattr(claude_mod, "invoke", invoke)
     cli.main(["page", "init", "--model", "sonnet"])
-    assert seen == [("sonnet", env.state / "page")]
+    assert [m for m, _ in seen] == ["sonnet"] and not str(seen[0][1]).startswith(str(env.state))
 
 
 # ---- page baseline ------------------------------------------------------------

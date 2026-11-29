@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 import subprocess
 
 import pytest
@@ -185,3 +186,26 @@ def test_log_call_is_one_line_and_never_raises(tmp_path):
     blocker = tmp_path / "file"
     blocker.write_text("x")
     log_call(blocker, "write", True, "", 0)  # parent is a file: must not raise
+
+
+def test_staged_copies_outside_and_cleans_up(tmp_path):
+    a, b = tmp_path / "r1" / "x.png", tmp_path / "r2" / "x.png"
+    for f, data in ((a, b"1"), (b, b"2")):
+        f.parent.mkdir()
+        f.write_bytes(data)
+    with pc.staged([str(a), str(b)]) as (folder, copies):
+        assert len(set(copies)) == 2 and all(Path(c).parent == folder for c in copies)
+        assert [Path(c).read_bytes() for c in copies] == [b"1", b"2"]
+        assert not str(folder).startswith(str(tmp_path)) and (folder.stat().st_mode & 0o777) == 0o700
+        assert pc.read_rules(copies)  # the copies are valid Read rule targets
+    assert not folder.exists()
+
+
+def test_staged_missing_file_raises_and_cleans_up(tmp_path, monkeypatch):
+    made = []
+    real = pc.tempfile.mkdtemp
+    monkeypatch.setattr(pc.tempfile, "mkdtemp", lambda **kw: made.append(real(**kw)) or made[-1])
+    with pytest.raises(OSError):
+        with pc.staged([str(tmp_path / "missing.png")]):
+            pass
+    assert made and not Path(made[0]).exists()

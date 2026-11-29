@@ -21,9 +21,15 @@ def init(model: str, state_dir: Path) -> tuple[bool, str]:
         shutil.copyfile(TEMPLATE, work / "index.html")
     except OSError as e:
         return False, f"template not copied: {e.strerror or e}"
-    prompt = claude.build_prompt("init", "", {"file": str(work / "index.html")})
-    res = claude.invoke(prompt, mode="init", model=model, schema=claude.SCHEMA_INIT, cwd=work,
-                        read_files=(str(work / "index.html"),))
+    try:  # publish_files attaches no file under ~/.claude: send a staged copy
+        with claude.staged([work / "index.html"]) as (folder, copies):
+            folder_page = Path(copies[0]).with_name("index.html")
+            Path(copies[0]).rename(folder_page)
+            prompt = claude.build_prompt("init", "", {"file": str(folder_page)})
+            res = claude.invoke(prompt, mode="init", model=model, schema=claude.SCHEMA_INIT, cwd=folder,
+                                read_files=(str(folder_page),))
+    except OSError as e:
+        return False, f"template not staged: {e.strerror or e}"
     so = res.structured
     if so is None:
         return False, "no usable answer from claude"

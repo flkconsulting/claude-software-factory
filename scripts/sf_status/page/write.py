@@ -81,9 +81,9 @@ def _reason(res: claude.Result) -> str:
 
 
 def _call(cfg: PageConfig, state_dir: Path, mode: str, data: dict, schema: dict,
-          n_ops: int | None = None, read_files=()) -> claude.Result:
+          n_ops: int | None = None, read_files=(), cwd: Path | None = None) -> claude.Result:
     prompt = claude.build_prompt(mode, cfg.slug, data)
-    res = claude.invoke(prompt, mode=mode, model=cfg.model, schema=schema, cwd=page_dir(state_dir),
+    res = claude.invoke(prompt, mode=mode, model=cfg.model, schema=schema, cwd=cwd or page_dir(state_dir),
                         read_files=read_files)
     so = res.structured
     ok = bool(so) and so.get("result") == "ok" and res.denied == 0
@@ -172,8 +172,14 @@ def _upload(cfg: PageConfig, state_dir: Path, items: list[Project], t: target_mo
     files = _missing_images(state_dir, items, t, assets)[:UPLOAD_MAX]
     if not files:
         return
-    res = _call(cfg, state_dir, "upload", {"files": files}, claude.SCHEMA_UPLOAD,
-                read_files=tuple(f["path"] for f in files))
+    try:
+        with claude.staged([f["path"] for f in files]) as (folder, copies):
+            sent = [{**f, "path": c} for f, c in zip(files, copies)]
+            res = _call(cfg, state_dir, "upload", {"files": sent}, claude.SCHEMA_UPLOAD,
+                        read_files=tuple(copies), cwd=folder)
+    except OSError as e:  # no temp folder or an image vanished: the delta still goes out
+        claude.log_call(state_dir, "upload", False, f"images not staged: {e.strerror or e}", 0)
+        return
     so = res.structured
     if not so or so.get("result") != "ok" or res.denied:
         return

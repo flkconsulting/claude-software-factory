@@ -1,10 +1,13 @@
 """The only place that starts `claude`: argv, instruction texts, data block, marker stripping."""
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
+import shutil
 import subprocess
+import tempfile
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -78,6 +81,23 @@ def read_rules(read_files) -> list[str]:
             raise ValueError(f"unsafe file for a Read rule: {path!r}")
         rules.append(f"Read(/{path})")
     return rules
+
+
+@contextlib.contextmanager
+def staged(paths):
+    """Copy files into a fresh private temp folder (0700) and yield (folder, copies); the folder is removed
+    afterwards. The artifact tools attach no file under ~/.claude, whatever the Read rule (2.1.318), and
+    the state dir lives there by default. Copies are numbered, so equal names of two rounds never clash."""
+    folder = Path(tempfile.mkdtemp(prefix="sf-page-"))
+    try:
+        copies = []
+        for i, src in enumerate(paths):
+            dst = folder / f"{i}-{Path(src).name}"
+            shutil.copyfile(src, dst)
+            copies.append(str(dst))
+        yield folder, copies
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
 
 
 def build_argv(mode: str, model: str, schema: dict, read_files=()) -> list[str]:

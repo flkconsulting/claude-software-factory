@@ -24,6 +24,8 @@ class FakeClaude:
     def __init__(self):
         self.calls: list[tuple] = []
         self.read_files: list[tuple] = []
+        self.cwds: list = []
+        self.contents: list[dict] = []  # read_files content at call time (staged copies vanish afterwards)
         self._queue: list = []
 
     def queue(self, *results) -> None:
@@ -33,6 +35,9 @@ class FakeClaude:
         from sf_status.page.claude import Result
         self.calls.append((mode, prompt, schema))
         self.read_files.append(tuple(read_files))
+        self.cwds.append(cwd)
+        from pathlib import Path
+        self.contents.append({f: Path(f).read_bytes() for f in read_files if Path(f).is_file()})
         return self._queue.pop(0) if self._queue else Result(None, 0)
 
 
