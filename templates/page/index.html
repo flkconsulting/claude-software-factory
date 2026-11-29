@@ -245,6 +245,8 @@ const usd = (n) => Number(n).toFixed(2).replace(".", ",") + " USD";
 const lies = (k) => { try { return localStorage.getItem(k); } catch { return null; } };
 const merke = (k, v) => { try { if (v == null || v === "") localStorage.removeItem(k); else localStorage.setItem(k, v); } catch {} };
 const kannSchreiben = () => darfSchreiben && !!dbRef;
+// Eine Seitenangabe gilt nur, wenn sie nicht \u00e4lter ist als die letzte Anfrage (since, vom Server); ohne Zeit gilt sie.
+const aktuell = (at, since) => !(Date.parse(at) < Date.parse(since));
 
 function zeichnePuls() {
   const p = document.getElementById("puls"), t = document.getElementById("puls-text");
@@ -361,7 +363,7 @@ function zeichneEreignisse() {
 }
 function antwortKasten(pfad, x) {
   const box = el("div", "antwort");
-  if (x.answer) { box.append(el("span", "gesendet", "Deine Antwort ist angekommen: „" + x.answer + "“ – der Server gibt sie beim n\u00e4chsten Durchgang weiter.")); return box; }
+  if (x.answer && aktuell(x.answered_at, x.since)) { box.append(el("span", "gesendet", "Deine Antwort ist angekommen: „" + x.answer + "“ – der Server gibt sie beim n\u00e4chsten Durchgang weiter.")); return box; }
   if (!kannSchreiben()) { box.append(el("span", "warum", "Antworten kannst du hier, wenn du die Seite angemeldet bei claude.ai \u00f6ffnest.")); return box; }
   const id = "antwort-" + pfad.replace(/[^a-z0-9]/gi, "-");
   const lab = el("label", null, "Deine Antwort"); lab.htmlFor = id;
@@ -482,7 +484,7 @@ function zeichneFreigaben() {
     d.append(el("span", "wer", (a.short || a.docId) + (a.strand ? " · " + a.strand : "")));
     if (a.text) d.append(gliedere(a.text));
     const merkId = "freigabe-" + String(a.docId).replace(/[^a-z0-9]/gi, "-");
-    if (lokalGesendet.has(merkId) || a.decision) { d.append(el("span", "gesendet", "Gesendet – der Server gibt die Entscheidung weiter.")); w.append(d); continue; }
+    if (lokalGesendet.has(merkId + "@" + (a.since || "")) || (a.decision && aktuell(a.decision.at, a.since))) { d.append(el("span", "gesendet", "Gesendet – der Server gibt die Entscheidung weiter.")); w.append(d); continue; }
     if (!kannSchreiben()) { d.append(el("span", "hinweis", "Entscheiden kannst du hier, wenn du die Seite angemeldet bei claude.ai \u00f6ffnest.")); w.append(d); continue; }
     const box = el("div", "antwort");
     const id = "grund-" + merkId;
@@ -494,7 +496,7 @@ function zeichneFreigaben() {
     const nein = el("button", "vorschlag", "Ablehnen"); nein.type = "button";
     const sende = async (decision, knopf) => {
       ja.disabled = nein.disabled = true;
-      try { await dbRef.doc("approvals/" + a.docId).update({ decision }); lokalGesendet.add(merkId); merke(id, null); alles(); }
+      try { await dbRef.doc("approvals/" + a.docId).update({ decision }); lokalGesendet.add(merkId + "@" + (a.since || "")); merke(id, null); alles(); }
       catch { ja.disabled = nein.disabled = false; knopf.textContent = "Nicht gesendet – erneut"; }
     };
     ja.addEventListener("click", () => { if (confirm("Freigeben?")) sende({ value: "approved", at: new Date().toISOString() }, ja); });

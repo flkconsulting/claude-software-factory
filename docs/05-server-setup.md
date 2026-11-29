@@ -340,13 +340,13 @@ Documents of the page database; fields written by the page are marked **page**, 
 | `board/state` | `updated`, `note`, `quota`, `cost`, `runs`, `events` (info items, at most 30) | none |
 | `board/tomorrow` | `time`, `lines` (at most 6) | none |
 | `strands/<project>-<strand>` | `project`, `strand`, `state` (`running`, `waiting`, `blocked`, `done`), `stalled`, `text`, `topic`, `wave`, `order`, `branch`, `model`, `progress`, `usd`, `waiting_for`, `updated` | none |
-| `questions/<project>-<id>` | `project`, `strand`, `id`, `question`, `background`, `recommendation`, `open` | **page** `answer`, `answered_at` |
-| `tasks/<project>-<id>` | `project`, `strand`, `id`, `title`, `why`, `priority`, `link`, `link_text`, `created`, `open` | **page** `done`, `done_at` |
+| `questions/<project>-<id>` | `project`, `strand`, `id`, `question`, `background`, `recommendation`, `open`, `since` | **page** `answer`, `answered_at` |
+| `tasks/<project>-<id>` | `project`, `strand`, `id`, `title`, `why`, `priority`, `link`, `link_text`, `created`, `open`, `since` | **page** `done`, `done_at` |
 | `notices/<time>-<hash>` | `project`, `strand`, `time`, `level`, `title`, `text` | **page** `dismissed`, `dismissed_at` |
 | `reviews/<project>-<strand>` | `project`, `strand`, `round`, `title`, `images` (`name`, `caption`, `asset_id`), `open` | **page** `decision` (`round`, `status` `accepted` or `remarks`, `general`, `images`, `at`) |
-| `approvals/<project>-<short>` | `project`, `short`, `strand`, `text`, `open` | **page** `decision` (`value` `approved` or `rejected`, `text`, `at`) |
+| `approvals/<project>-<short>` | `project`, `short`, `strand`, `text`, `open`, `since` | **page** `decision` (`value` `approved` or `rejected`, `text`, `at`) |
 
-`open` is written by the server only: `true` when the document is created, `false` once the event files show the item closed (answered, done, decided, approved or rejected, or replaced by a newer round). Closed documents stay on the page; the template shows only `open == true`. The page UI shows the supervisor heartbeat as "Server" ("aktiv - letzter Durchgang vor n min").
+`open` is written by the server only: `true` when the document is created, `false` once the event files show the item closed (answered, done, decided, approved or rejected, or replaced by a newer round). Closed documents stay on the page; the template shows only `open == true`. `since` is the time of the latest request, question or task event for that item (from the event files). When a question is asked again, a task reopened or an approval requested again under the same id, `since` moves forward; an answer, `done` or decision on the page whose time (`answered_at`, `done_at`, `decision.at`) is older than `since` belongs to the earlier request: the template shows the item as undecided again and the read run ignores it. A page field without a readable time counts as current. The page UI shows the supervisor heartbeat as "Server" ("aktiv - letzter Durchgang vor n min").
 
 ### First wins and the event files
 

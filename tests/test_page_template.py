@@ -44,3 +44,10 @@ def test_template_german_ui_texts_are_escaped_not_literal():
 def test_template_reads_page_fields_only():
     for needle in ("board/state", "board/tomorrow", "waiting_for", "link_text", "asset_id", "/_blob/"):
         assert needle in HTML, needle
+
+
+def test_template_ignores_page_fields_older_than_the_request():
+    # a re-asked question or re-requested approval shows its input again; the server writes `since`
+    assert "const aktuell = (at, since) =>" in HTML
+    for needle in ("aktuell(x.answered_at, x.since)", "aktuell(a.decision.at, a.since)"):
+        assert needle in HTML, needle

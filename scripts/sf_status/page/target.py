@@ -78,8 +78,9 @@ def _questions(p: Project, evs: list[dict], cutoff: str, t: Target) -> None:
             t.docs[path] = {"project": p.name, "strand": q.get("strand", ""), "id": qid,
                             "question": render._line(q.get("question"), render.WATCH_TEXT_MAX),
                             "background": render._long(q.get("background")),
-                            "recommendation": render._long(q.get("recommendation")), "open": is_open}
-            t.index[path] = ("question", p.name, qid, {})
+                            "recommendation": render._long(q.get("recommendation")), "open": is_open,
+                            "since": str(q.get("time", ""))}
+            t.index[path] = ("question", p.name, qid, {"since": str(q.get("time", ""))})
 
 
 def _tasks(p: Project, evs: list[dict], cutoff: str, t: Target) -> None:
@@ -101,8 +102,9 @@ def _tasks(p: Project, evs: list[dict], cutoff: str, t: Target) -> None:
                             "why": render._long(task.get("why")), "priority": task.get("priority") or "normal",
                             "link": task.get("link") or "",
                             "link_text": render._line(task.get("link_text") or "", render.WATCH_TEXT_MAX),
-                            "created": task.get("time", ""), "open": is_open}
-            t.index[path] = ("task", p.name, tid, {"strand": str(task.get("strand", ""))})
+                            "created": task.get("time", ""), "open": is_open, "since": str(task.get("time", ""))}
+            t.index[path] = ("task", p.name, tid, {"strand": str(task.get("strand", "")),
+                                                   "since": str(task.get("time", ""))})
 
 
 def _reviews(p: Project, evs: list[dict], cutoff: str, assets: dict, t: Target) -> None:
@@ -131,8 +133,8 @@ def _approvals(p: Project, evs: list[dict], cutoff: str, t: Target) -> None:
     for short, a in open_.items():
         path = f"approvals/{p.name}-{short}"
         t.docs[path] = {"project": p.name, "short": short, "strand": a["strand"],
-                        "text": render._long(a["why"]), "open": True}
-        t.index[path] = ("approval", p.name, short, {})
+                        "text": render._long(a["why"]), "open": True, "since": str(a["since"])}
+        t.index[path] = ("approval", p.name, short, {"since": str(a["since"])})
     requests: dict[str, dict] = {}
     decisions: dict[str, dict] = {}
     for e in evs:
@@ -146,8 +148,8 @@ def _approvals(p: Project, evs: list[dict], cutoff: str, t: Target) -> None:
         req = requests.get(short, {})
         path = f"approvals/{p.name}-{short}"
         t.docs[path] = {"project": p.name, "short": short, "strand": req.get("strand", ""),
-                        "text": render._long(req.get("text", "")), "open": False}
-        t.index[path] = ("approval", p.name, short, {})
+                        "text": render._long(req.get("text", "")), "open": False, "since": str(req.get("time", ""))}
+        t.index[path] = ("approval", p.name, short, {"since": str(req.get("time", ""))})
 
 
 def _board(all_events: list[dict], data: dict, now: datetime, t: Target) -> None:

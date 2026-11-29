@@ -70,7 +70,7 @@ def test_paths_follow_the_schema(filled, items):
     assert t.docs["strands/proj-a-s1"]["waiting_for"] == ["human", "heavy-run"]
     assert "usd" not in t.docs["strands/proj-a-s1"] and t.volatile["strands/proj-a-s1"] == {"usd": 1.0}
     assert t.docs["approvals/proj-a-b2"] == {"project": "proj-a", "short": "b2", "strand": "s1", "text": "ok?",
-                                             "open": True}
+                                             "open": True, "since": "2026-11-29T11:00:00Z"}
 
 
 def test_closed_item_written_open_false(filled, items):
@@ -173,10 +173,10 @@ def test_ops_never_carry_page_fields_and_open_only_when_changed(filled, items):
 
 def test_index_maps_every_page_writable_path(filled, items):
     t = build(filled, items, make_state(), NOW)
-    assert t.index["questions/proj-a-s1-1"] == ("question", "proj-a", "s1-1", {})
-    assert t.index["tasks/proj-a-t1"] == ("task", "proj-a", "t1", {"strand": "s1"})
+    assert t.index["questions/proj-a-s1-1"] == ("question", "proj-a", "s1-1", {"since": "2026-11-29T09:00:00Z"})
+    assert t.index["tasks/proj-a-t1"] == ("task", "proj-a", "t1", {"strand": "s1", "since": "2026-11-29T09:00:00Z"})
     assert t.index["reviews/proj-a-s1"] == ("review", "proj-a", "s1", {"round": 1})
-    assert t.index["approvals/proj-a-b2"] == ("approval", "proj-a", "b2", {})
+    assert t.index["approvals/proj-a-b2"] == ("approval", "proj-a", "b2", {"since": "2026-11-29T11:00:00Z"})
     path = next(p for p in t.docs if p.startswith("notices/"))
     assert t.index[path][0] == "notice" and t.index[path][3] == {"title": "Careful"}
     writable = {p for p in t.docs if p.split("/")[0] in ("questions", "tasks", "notices", "reviews", "approvals")}
@@ -187,3 +187,24 @@ def test_no_secret_or_path_fields(filled, items):
     t = build(filled, items, make_state(), NOW)
     blob = json.dumps([t.docs, t.volatile])
     assert str(filled) not in blob and "/home/" not in blob
+
+
+def test_since_is_the_latest_request_time(filled, items):
+    t = build(filled, items, make_state(), NOW)
+    assert t.docs["questions/proj-a-s1-1"]["since"] == "2026-11-29T09:00:00Z"
+    assert t.docs["tasks/proj-a-t1"]["since"] == "2026-11-29T09:00:00Z"
+    assert t.docs["approvals/proj-a-b2"]["since"] == "2026-11-29T11:00:00Z"
+    # re-asked question, re-opened task, re-requested approval: since moves to the new request
+    add(filled, {"kind": "answer", "question_id": "s1-1", "text": "A"}, timedelta(minutes=50))
+    add(filled, {"kind": "question", "strand": "s1", "id": "s1-1", "question": "Which now?",
+                "background": "b", "recommendation": "A"}, timedelta(minutes=30))
+    add(filled, {"kind": "task_done", "id": "t1"}, timedelta(minutes=50))
+    add(filled, {"kind": "task", "strand": "s1", "id": "t1", "title": "Do again", "why": "w"}, timedelta(minutes=30))
+    add(filled, {"kind": "approval", "short": "b2", "decision": "rejected", "by": "human", "text": "tests"},
+        timedelta(minutes=50))
+    add(filled, {"kind": "approval_request", "strand": "s1", "short": "b2", "text": "again"}, timedelta(minutes=30))
+    t = build(filled, items, make_state(), NOW)
+    for path in ("questions/proj-a-s1-1", "tasks/proj-a-t1", "approvals/proj-a-b2"):
+        assert t.docs[path]["since"] == "2026-11-29T11:30:00Z" and t.docs[path]["open"] is True, path
+        assert t.index[path][3]["since"] == "2026-11-29T11:30:00Z"
+    assert "since" not in PAGE_FIELDS

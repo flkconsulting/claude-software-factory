@@ -330,7 +330,7 @@ def test_parse_drops_and_counts_and_builds_argv():
     assert dropped == 2 and [a.argv[0] for a in actions] == ["answer", "task"]
     assert actions[0].argv == ["answer", "--project", "proj-a", "--id", "s1-1", "--source", "page", "--", "-x"]
     assert actions[1].argv == ["task", "--project", "proj-a", "--strand", "s1", "--done", "t1", "--source", "page"]
-    assert actions[0].key == "questions/proj-a-s1-1|" + hashlib.sha256(b"-x").hexdigest()[:12]
+    assert actions[0].key == "questions/proj-a-s1-1||" + hashlib.sha256(b"-x").hexdigest()[:12]
     assert isinstance(actions[0], Action)
 
 
@@ -351,3 +351,43 @@ def test_approval_rejection_text_cleaned_end_to_end(filled, items, fake_claude):
     t = e["text"]
     assert t.startswith("-no DATEN $(rm -rf /) `x`\nline2 y") and "‮" not in t and "<<<" not in t
     assert len(t) <= 1000
+
+
+def _iso(moment):
+    return moment.strftime("%Y-%m-%dT%H:%M:%S.000Z")
+
+
+def test_page_fields_older_than_the_request_are_stale():
+    since = "2026-11-29T10:00:00Z"
+    index = {"questions/proj-a-q1": ("question", "proj-a", "q1", {"since": since}),
+             "tasks/proj-a-t1": ("task", "proj-a", "t1", {"strand": "s1", "since": since}),
+             "approvals/proj-a-b2": ("approval", "proj-a", "b2", {"since": since})}
+    old, new = "2026-11-29T09:59:59.999Z", "2026-11-29T10:00:00.000Z"
+    stale = [entry("questions/proj-a-q1", answer="a", answered_at=old), entry("tasks/proj-a-t1", done=True, done_at=old),
+             entry("approvals/proj-a-b2", decision={"value": "rejected", "text": "no", "at": old})]
+    assert parse(stale, index) == ([], 3)
+    fresh = [entry("questions/proj-a-q1", answer="a", answered_at=new), entry("tasks/proj-a-t1", done=True, done_at=new),
+             entry("approvals/proj-a-b2", decision={"value": "approved", "at": new})]
+    actions, dropped = parse(fresh, index)
+    assert dropped == 0 and [a.argv[0] for a in actions] == ["answer", "task", "approval"]
+    assert all(a.key.split("|")[1] == since for a in actions)
+    # no or unreadable time on the page, or no request time known: not stale (template always writes one)
+    assert len(parse([entry("questions/proj-a-q1", answer="a")], index)[0]) == 1
+    assert len(parse([entry("questions/proj-a-q1", answer="a", answered_at="x")], index)[0]) == 1
+
+
+def test_reopened_approval_old_rejection_not_recorded_again(filled, items, fake_claude):
+    def rejection(at):
+        return entry("approvals/proj-a-b2", decision={"value": "rejected", "text": "bitte Tests", "at": _iso(at)})
+    fake_claude.queue(read_ok(rejection(NOW - MIN)))
+    step(filled, items)
+    assert len(kinds(filled, "approval")) == 1
+    events.append(filled, "proj-a", {"kind": "approval_request", "strand": "s1", "short": "b2", "text": "fixed"},
+                  NOW + 10 * MIN)
+    (filled / "page" / "state.json").unlink()  # seen lost
+    fake_claude.queue(read_ok(rejection(NOW - MIN)))
+    step(filled, items, at=NOW + 20 * MIN)
+    assert len(kinds(filled, "approval")) == 1
+    fake_claude.queue(read_ok(entry("approvals/proj-a-b2", decision={"value": "approved", "at": _iso(NOW + 11 * MIN)})))
+    step(filled, items, at=NOW + 40 * MIN)
+    assert [e["decision"] for e in kinds(filled, "approval")] == ["rejected", "approved"]

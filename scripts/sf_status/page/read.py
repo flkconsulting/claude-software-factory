@@ -12,7 +12,7 @@ import io
 import json
 import re
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from .. import cli, events
@@ -69,9 +69,38 @@ def _remarks(decision: dict) -> dict | None:
     return {"general": general, "images": images}
 
 
+def _moment(value) -> datetime | None:
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        m = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return m if m.tzinfo else m.replace(tzinfo=timezone.utc)
+
+
+def is_stale(at, since) -> bool:
+    """A page field older than the latest request (`since`, from the event files) belongs to an earlier request.
+    A missing or unreadable time on either side is not stale (the template always writes one)."""
+    a, s = _moment(at), _moment(since)
+    return a is not None and s is not None and a < s
+
+
+def _stamp(kind: str, fields: dict):
+    if kind == "question":
+        return fields.get("answered_at")
+    if kind == "task":
+        return fields.get("done_at")
+    if kind == "approval" and isinstance(fields.get("decision"), dict):
+        return fields["decision"].get("at")
+    return None
+
+
 def _action(path: str, kind: str, project: str, key: str, extra: dict, fields: dict) -> tuple[list[str], str] | None:
     """(argv, value) for one indexed document, or None when the page fields do not make a valid action."""
     src = ["--source", "page"]
+    if is_stale(_stamp(kind, fields), extra.get("since")):
+        return None
     if kind == "question":
         text = _text(fields.get("answer"), ANSWER_MAX)
         if text:
@@ -127,7 +156,8 @@ def parse(entries: list, index: dict) -> tuple[list[Action], int]:
             dropped += 1
             continue
         argv, value = made
-        actions.append(Action(f"{path}|{hashlib.sha256(value.encode('utf-8')).hexdigest()[:12]}", argv, value))
+        digest = hashlib.sha256(value.encode("utf-8")).hexdigest()[:12]
+        actions.append(Action(f"{path}|{extra.get('since', '')}|{digest}", argv, value))
     return actions, dropped
 
 
