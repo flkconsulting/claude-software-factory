@@ -192,7 +192,7 @@ function controls(i, off) {
     const r = row();
     r.appendChild(button("Antworten", off, () => runAct(i.key, "answer", d.text), "primary"));
     if (i.recommendation) {
-      r.appendChild(button("Empfehlung übernehmen", off, () => runAct(i.key, "answer", i.recommendation)));
+      r.appendChild(button("Empfehlung \u00fcbernehmen", off, () => runAct(i.key, "answer", i.recommendation)));
     }
     box.appendChild(r);
   }
