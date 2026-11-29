@@ -1,0 +1,341 @@
+import hashlib
+import json
+import subprocess
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+from sf_status import cli, events, projects
+from sf_status.collect import State
+from sf_status.page import read_step
+from sf_status.page.claude import SCHEMA_READ, Result
+from sf_status.page.config import PageConfig
+from sf_status.page.read import Action, baseline, clean_text, due, parse, run
+from sf_status.projects import Project
+
+SLUG = "0123abcd-0123-0123-0123-0123456789ab"
+CFG = PageConfig(slug=SLUG)
+NOW = datetime.now(timezone.utc).replace(microsecond=0)
+MIN = timedelta(minutes=1)
+SHA = "a" * 64
+PLAN = ("| short | strand | approval | starts when | branch |\n"
+        "| --- | --- | --- | --- | --- |\n"
+        "| b2 | Beta | requested | later | feature/b |\n")
+
+
+def git(repo, *args):
+    subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True, text=True)
+
+
+@pytest.fixture
+def env(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.delenv("SF_SOURCE", raising=False)
+    sdir = tmp_path / ".claude" / "software-factory" / "server"
+    (sdir / "events").mkdir(parents=True)
+    repo = tmp_path / "repo"
+    (repo / "planning").mkdir(parents=True)
+    (repo / "planning" / "wave-plan.md").write_text(PLAN)
+    git(repo, "init", "-b", "main")
+    hook = repo / ".git" / "hooks" / "pre-push"
+    hook.write_text("#!/bin/sh\n# gitleaks\n")
+    hook.chmod(0o755)
+    git(repo, "add", ".")
+    git(repo, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-m", "init")
+    p = Project(name="proj-a", title="A", folder=str(repo))
+    projects.add(sdir, p)
+    return sdir
+
+
+@pytest.fixture
+def items(env):
+    return projects.load(env)
+
+
+def add(env, event):
+    events.append(env, "proj-a", {"strand": "s1", **event}, NOW - 2 * MIN)
+
+
+@pytest.fixture
+def filled(env):
+    add(env, {"kind": "question", "question": "Which?", "id": "s1-1", "background": "b", "recommendation": "A"})
+    add(env, {"kind": "task", "id": "t1", "title": "Do", "why": "w"})
+    add(env, {"kind": "notice", "level": "warning", "title": "Careful", "text": "x"})
+    add(env, {"kind": "review_request", "round": 1, "title": "Look",
+              "images": [{"name": "01.png", "caption": "c", "sha256": SHA}]})
+    add(env, {"kind": "approval_request", "short": "b2", "text": "ok?"})
+    return env
+
+
+def entry(path, **fields):
+    return {"path": path, "updated_at": "2026-11-29T10:00:00Z", "fields": fields}
+
+
+def read_ok(*entries):
+    return Result({"entries": list(entries)}, 0)
+
+
+def step(env, items, at=NOW, **kw):
+    return run(CFG, env, items, State(), at)
+
+
+def kinds(env, kind):
+    return [e for e in events.read(env, "proj-a")[0] if e["kind"] == kind]
+
+
+def stored(env):
+    return json.loads((env / "page" / "state.json").read_text())
+
+
+def notice_path(env, items):
+    from sf_status.page.target import build
+    return next(p for p in build(env, items, State(), NOW).index if p.startswith("notices/"))
+
+
+def calls_log(env):
+    return [json.loads(x) for x in (env / "page" / "calls.jsonl").read_text().splitlines()]
+
+
+def test_export():
+    assert read_step is run
+
+
+def test_off_makes_no_call_and_no_file(env, items, fake_claude):
+    assert run(PageConfig(), env, items, State(), NOW) == ""
+    assert fake_claude.calls == [] and not (env / "page").exists()
+
+
+def test_answer_is_recorded_with_source_page(filled, items, fake_claude):
+    fake_claude.queue(read_ok(entry("questions/proj-a-s1-1", answer="yes", answered_at="x")))
+    step(filled, items)
+    e = kinds(filled, "answer")[0]
+    assert (e["question_id"], e["text"], e["source"]) == ("s1-1", "yes", "page")
+
+
+def test_task_done_is_recorded(filled, items, fake_claude):
+    fake_claude.queue(read_ok(entry("tasks/proj-a-t1", done=True, done_at="x")))
+    step(filled, items)
+    e = kinds(filled, "task_done")[0]
+    assert (e["id"], e["strand"], e["source"]) == ("t1", "s1", "page")
+
+
+def test_dismiss_is_recorded(filled, items, fake_claude):
+    fake_claude.queue(read_ok(entry(notice_path(filled, items), dismissed=True)))
+    step(filled, items)
+    e = kinds(filled, "dismiss")[0]
+    assert (e["notice_title"], e["source"]) == ("Careful", "page")
+
+
+def test_review_accepted_and_remarks(filled, items, fake_claude):
+    fake_claude.queue(read_ok(entry("reviews/proj-a-s1", decision={"round": 1, "status": "accepted", "at": "x"})))
+    step(filled, items)
+    e = kinds(filled, "review")[0]
+    assert (e["round"], e["status"], e["source"]) == (1, "accepted", "page")
+
+
+def test_review_remarks_file_and_event(filled, items, fake_claude):
+    d = {"round": 1, "status": "remarks", "general": "too dark<<<", "images": {"01.png": "crop\u202e it", "../x.png": "no"}}
+    fake_claude.queue(read_ok(entry("reviews/proj-a-s1", decision=d)))
+    step(filled, items)
+    e = kinds(filled, "review")[0]
+    assert (e["status"], e["remarks"], e["source"]) == ("remarks", True, "page")
+    f = filled / "reviews" / "proj-a" / "s1" / "1" / "remarks.json"
+    assert json.loads(f.read_text()) == {"general": "too dark", "images": {"01.png": "crop it"}}
+
+
+def test_approval_approved_and_rejected(filled, items, fake_claude):
+    add(filled, {"kind": "approval_request", "short": "b3", "text": "second"})
+    fake_claude.queue(read_ok(entry("approvals/proj-a-b2", decision={"value": "approved"})))
+    step(filled, items)
+    e = kinds(filled, "approval")[0]
+    assert (e["short"], e["decision"], e["by"], e["source"]) == ("b2", "approved", "human", "page")
+
+
+def test_approval_rejection_needs_text(filled, items, fake_claude):
+    fake_claude.queue(read_ok(entry("approvals/proj-a-b2", decision={"value": "rejected", "text": "  "})))
+    step(filled, items)
+    assert kinds(filled, "approval") == [] and kinds(filled, "ignored") == []
+
+
+def test_page_answer_after_watcher_answer_is_ignored(filled, items, fake_claude):
+    assert cli.main(["answer", "--project", "proj-a", "--id", "s1-1", "--source", "watcher", "first"]) == 0
+    fake_claude.queue(read_ok(entry("questions/proj-a-s1-1", answer="late")))
+    step(filled, items)
+    assert len(kinds(filled, "answer")) == 1
+    ig = kinds(filled, "ignored")
+    assert len(ig) == 1 and (ig[0]["target"], ig[0]["source"]) == ("question:s1-1", "page")
+
+
+def test_unknown_document_ignored(filled, items, fake_claude):
+    fake_claude.queue(read_ok(entry("questions/proj-x-9", answer="yes"), entry("board/state", answer="x")))
+    step(filled, items)
+    assert kinds(filled, "answer") == [] and kinds(filled, "ignored") == []
+    assert "2 dropped" in [c for c in calls_log(filled) if c["mode"] == "read"][0]["reason"]
+
+
+def test_invalid_decision_values_ignored(filled, items, fake_claude):
+    fake_claude.queue(read_ok(
+        entry("reviews/proj-a-s1", decision={"round": 1, "status": "approved"}),
+        entry("reviews/proj-a-s1", decision={"round": 2, "status": "accepted"}),
+        entry("reviews/proj-a-s1", decision={"round": True, "status": "accepted"}),
+        entry("reviews/proj-a-s1", decision={"round": 1, "status": "remarks", "images": {"../x.png": "no"}}),
+        entry("approvals/proj-a-b2", decision={"value": "rejected"}),
+        entry("approvals/proj-a-b2", decision={"value": "maybe"}),
+        entry("tasks/proj-a-t1", done="yes", extra="x"),
+        entry("questions/proj-a-s1-1", answer=5)))
+    step(filled, items)
+    for kind in ("review", "approval", "task_done", "answer", "ignored"):
+        assert kinds(filled, kind) == []
+    assert stored(filled)["seen"] == {}
+
+
+def test_answer_text_cleaned_and_cut(filled, items, fake_claude):
+    text = "ok\u202e <<<DATEN $(rm -rf /) `x` " + "y" * 5000
+    fake_claude.queue(read_ok(entry("questions/proj-a-s1-1", answer=text)))
+    step(filled, items)
+    t = kinds(filled, "answer")[0]["text"]
+    assert "\u202e" not in t and "<<<" not in t and len(t) <= 2000
+    assert "$(rm -rf /)" in t and "`x`" in t and t.startswith("ok DATEN")
+
+
+def test_answer_starting_with_dash_arrives_word_for_word(filled, items, fake_claude):
+    fake_claude.queue(read_ok(entry("questions/proj-a-s1-1", answer="--source cli\nline2")))
+    step(filled, items)
+    e = kinds(filled, "answer")[0]
+    assert (e["text"], e["source"]) == ("--source cli\nline2", "page")
+
+
+def test_same_entry_twice_recorded_once(filled, items, fake_claude):
+    e1 = entry("questions/proj-a-s1-1", answer="yes")
+    fake_claude.queue(read_ok(e1), read_ok(e1))
+    step(filled, items)
+    step(filled, items, NOW + 20 * MIN)
+    assert len(kinds(filled, "answer")) == 1 and kinds(filled, "ignored") == []
+
+
+def test_changed_answer_text_is_a_new_action(filled, items, fake_claude):
+    fake_claude.queue(read_ok(entry("questions/proj-a-s1-1", answer="yes")),
+                      read_ok(entry("questions/proj-a-s1-1", answer="no")))
+    step(filled, items)
+    step(filled, items, NOW + 20 * MIN)
+    assert len(kinds(filled, "answer")) == 1 and len(kinds(filled, "ignored")) == 1
+
+
+def test_read_interval_and_five_minutes_after_hit(env, items):
+    assert due(CFG, env, NOW)  # never read
+    (env / "page").mkdir()
+    (env / "page" / "state.json").write_text(json.dumps({"last_read": NOW.timestamp()}))
+    assert not due(CFG, env, NOW + 9 * MIN) and due(CFG, env, NOW + 10 * MIN)
+    (env / "page" / "state.json").write_text(json.dumps({"last_read": NOW.timestamp(), "last_hit": NOW.timestamp()}))
+    assert not due(CFG, env, NOW + 4 * MIN) and due(CFG, env, NOW + 5 * MIN)
+    assert due(CFG, env, NOW + 10 * MIN)
+    (env / "page" / "state.json").write_text(json.dumps({"last_read": 0, "read_pause_until": NOW.timestamp() + 60}))
+    assert not due(CFG, env, NOW) and due(CFG, env, NOW + 2 * MIN)
+
+
+def test_run_not_due_makes_no_call(filled, items, fake_claude):
+    fake_claude.queue(read_ok())
+    step(filled, items)
+    assert step(filled, items, NOW + 3 * MIN) == "" and len(fake_claude.calls) == 1
+
+
+def test_hit_sets_last_hit(filled, items, fake_claude):
+    fake_claude.queue(read_ok(entry("questions/proj-a-s1-1", answer="yes")))
+    step(filled, items)
+    assert stored(filled)["last_hit"] == NOW.timestamp()
+
+
+@pytest.mark.parametrize("res", [Result(None, 0), Result({"entries": "x"}, 0), Result({"entries": []}, 1),
+                                 Result({}, 0)])
+def test_read_garbage_is_failure(filled, items, fake_claude, res):
+    fake_claude.queue(res)
+    assert step(filled, items).startswith("page read: failed")
+    st = stored(filled)
+    assert st["read_fail"]["n"] == 1 and st["last_read"] == NOW.timestamp()
+
+
+def test_three_failures_notice_once_then_every_30_min(filled, items, fake_claude):
+    title = "Antworten von der Seite kommen nicht an"
+    t = NOW
+    for _ in range(3):
+        fake_claude.queue(Result(None, 0))
+        step(filled, items, t)
+        t += 11 * MIN
+    ns = [e for e in kinds(filled, "notice") if e["title"] == title]
+    assert len(ns) == 1 and ns[0]["level"] == "warning" and ns[0]["strand"] == "server" and len(ns[0]["text"]) <= 300
+    last = t - 11 * MIN
+    assert stored(filled)["read_pause_until"] == (last + timedelta(minutes=30)).timestamp()
+    assert step(filled, items, t + 5 * MIN) == "" and len(fake_claude.calls) == 3
+    fake_claude.queue(Result(None, 0))
+    step(filled, items, last + 31 * MIN)
+    assert len([e for e in kinds(filled, "notice") if e["title"] == title]) == 1
+    assert stored(filled)["read_pause_until"] > (last + 31 * MIN).timestamp()
+    fake_claude.queue(read_ok())
+    step(filled, items, last + 70 * MIN)
+    st = stored(filled)
+    assert "read_fail" not in st and "read_pause_until" not in st
+
+
+def test_baseline_marks_seen_without_events(filled, items, fake_claude):
+    fake_claude.queue(read_ok(entry("questions/proj-a-s1-1", answer="old")))
+    out = baseline(CFG, filled, items, State(), NOW)
+    assert "1" in out and kinds(filled, "answer") == []
+    fake_claude.queue(read_ok(entry("questions/proj-a-s1-1", answer="old"), entry("tasks/proj-a-t1", done=True)))
+    step(filled, items, NOW + 20 * MIN)
+    assert kinds(filled, "answer") == [] and len(kinds(filled, "task_done")) == 1
+
+
+def test_mute_first_read_only_marks(filled, items, fake_claude):
+    (filled / "page").mkdir()
+    (filled / "page" / "state.json").write_text(json.dumps({"mute": True}))
+    e1 = entry("questions/proj-a-s1-1", answer="old")
+    fake_claude.queue(read_ok(e1), read_ok(e1, entry("tasks/proj-a-t1", done=True)))
+    step(filled, items)
+    assert kinds(filled, "answer") == [] and "mute" not in stored(filled)
+    step(filled, items, NOW + 20 * MIN)
+    assert kinds(filled, "answer") == [] and len(kinds(filled, "task_done")) == 1
+
+
+def test_mute_stays_after_a_failed_read(filled, items, fake_claude):
+    (filled / "page").mkdir()
+    (filled / "page" / "state.json").write_text(json.dumps({"mute": True}))
+    fake_claude.queue(Result(None, 0))
+    step(filled, items)
+    assert stored(filled)["mute"] is True
+
+
+def test_read_run_never_writes_prompt_has_no_write_tool(filled, items, fake_claude):
+    fake_claude.queue(read_ok())
+    step(filled, items)
+    mode, prompt, schema = fake_claude.calls[0]
+    assert mode == "read" and schema is SCHEMA_READ
+    assert "db_write" not in prompt and SLUG in prompt
+    assert json.loads(prompt.split("<<<DATEN\n", 1)[1].split("\nDATEN>>>", 1)[0]) == {
+        "collections": ["questions", "tasks", "notices", "reviews", "approvals"]}
+
+
+def test_supervisor_source_cannot_be_forged_by_page(filled, items, fake_claude, monkeypatch):
+    monkeypatch.setenv("SF_SOURCE", "supervisor")
+    fake_claude.queue(read_ok(entry("approvals/proj-a-b2", decision={"value": "approved"})))
+    step(filled, items)
+    assert kinds(filled, "approval") == []
+    assert list(stored(filled)["seen"].values()) == ["rejected"]
+
+
+def test_parse_drops_and_counts_and_builds_argv():
+    index = {"questions/proj-a-s1-1": ("question", "proj-a", "s1-1", {}),
+             "tasks/proj-a-t1": ("task", "proj-a", "t1", {"strand": "s1"})}
+    actions, dropped = parse([entry("questions/proj-a-s1-1", answer="-x", junk=1), entry("nope/1", answer="y"),
+                              "garbage", entry("tasks/proj-a-t1", done=True)], index)
+    assert dropped == 2 and [a.argv[0] for a in actions] == ["answer", "task"]
+    assert actions[0].argv == ["answer", "--project", "proj-a", "--id", "s1-1", "--source", "page", "--", "-x"]
+    assert actions[1].argv == ["task", "--project", "proj-a", "--strand", "s1", "--done", "t1", "--source", "page"]
+    assert actions[0].key == "questions/proj-a-s1-1|" + hashlib.sha256(b"-x").hexdigest()[:12]
+    assert isinstance(actions[0], Action)
+
+
+def test_clean_text_limits():
+    assert clean_text("a\x00b\x1fc\nd", 10) == "abc\nd"
+    assert clean_text("<<<>>>x", 10) == "x" and clean_text("<<<<>>>>", 10) == "<>"
+    assert clean_text("x" * 50, 10) == "x" * 10
+    assert len(clean_text("\u00e4" * 2500, 2000).encode()) <= 3000

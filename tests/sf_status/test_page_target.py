@@ -174,7 +174,7 @@ def test_ops_never_carry_page_fields_and_open_only_when_changed(filled, items):
 def test_index_maps_every_page_writable_path(filled, items):
     t = build(filled, items, make_state(), NOW)
     assert t.index["questions/proj-a-s1-1"] == ("question", "proj-a", "s1-1", {})
-    assert t.index["tasks/proj-a-t1"] == ("task", "proj-a", "t1", {})
+    assert t.index["tasks/proj-a-t1"] == ("task", "proj-a", "t1", {"strand": "s1"})
     assert t.index["reviews/proj-a-s1"] == ("review", "proj-a", "s1", {"round": 1})
     assert t.index["approvals/proj-a-b2"] == ("approval", "proj-a", "b2", {})
     path = next(p for p in t.docs if p.startswith("notices/"))

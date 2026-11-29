@@ -102,7 +102,7 @@ def _tasks(p: Project, evs: list[dict], cutoff: str, t: Target) -> None:
                             "link": task.get("link") or "",
                             "link_text": render._line(task.get("link_text") or "", render.WATCH_TEXT_MAX),
                             "created": task.get("time", ""), "open": is_open}
-            t.index[path] = ("task", p.name, tid, {})
+            t.index[path] = ("task", p.name, tid, {"strand": str(task.get("strand", ""))})
 
 
 def _reviews(p: Project, evs: list[dict], cutoff: str, assets: dict, t: Target) -> None:

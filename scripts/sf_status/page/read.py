@@ -1,0 +1,234 @@
+"""Reading step of the phone page: fetch the page fields (read-only run) and record them as events.
+
+Every recorded action goes through `cli.main` in-process, so the existing first-wins checks apply
+(a second decision becomes an `ignored` event with source page). Page text is data: it is cleaned
+and cut before it reaches argv, and a document counts only if the server's own item index knows it.
+"""
+from __future__ import annotations
+
+import contextlib
+import hashlib
+import io
+import json
+import re
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from pathlib import Path
+
+from .. import cli, events
+from ..projects import Project
+from . import claude, target as target_mod
+from .config import PageConfig, page_dir
+from .write import FAIL_LIMIT, PAUSE, _num, _save, notify, state_path
+
+COLLECTIONS = ["questions", "tasks", "notices", "reviews", "approvals"]
+HIT_MINUTES = 5
+ANSWER_MAX = 2000
+REMARK_MAX = 1000
+REJECT_MAX = 1000
+LINE_BYTES = 3000  # an event line may hold 4000 bytes in all
+NOTICE_TITLE = "Antworten von der Seite kommen nicht an"
+_CONTROL = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029\u200b-\u200f\u202a-\u202e\u2066-\u2069]")
+
+
+@dataclass
+class Action:
+    key: str
+    argv: list[str]
+    value: str
+
+
+def clean_text(text: str, limit: int, max_bytes: int = LINE_BYTES) -> str:
+    """No control characters (newline stays), no <<< or >>>, at most `limit` characters and `max_bytes` UTF-8 bytes."""
+    t = _CONTROL.sub("", text)
+    while "<<<" in t or ">>>" in t:
+        t = t.replace("<<<", "").replace(">>>", "")
+    t = t[:limit]
+    while len(t.encode("utf-8")) > max_bytes:
+        t = t[:-1]
+    return t.strip()
+
+
+def _text(value, limit: int) -> str:
+    return clean_text(value, limit) if isinstance(value, str) else ""
+
+
+def _positional(text: str) -> list[str]:
+    return ["--", text] if text.startswith("-") else [text]
+
+
+def _remarks(decision: dict) -> dict | None:
+    raw = decision.get("images")
+    images = {}
+    if isinstance(raw, dict):
+        for name in sorted(k for k in raw if isinstance(k, str) and events.IMAGE_NAME_RE.fullmatch(k)):
+            images[name] = _text(raw[name], REMARK_MAX)
+    general = _text(decision.get("general"), REMARK_MAX)
+    if not (general or any(images.values())):
+        return None
+    return {"general": general, "images": images}
+
+
+def _action(path: str, kind: str, project: str, key: str, extra: dict, fields: dict) -> tuple[list[str], str] | None:
+    """(argv, value) for one indexed document, or None when the page fields do not make a valid action."""
+    src = ["--source", "page"]
+    if kind == "question":
+        text = _text(fields.get("answer"), ANSWER_MAX)
+        if text:
+            return ["answer", "--project", project, "--id", key, *src, *_positional(text)], text
+    elif kind == "task":
+        if fields.get("done") is True and extra.get("strand"):
+            return ["task", "--project", project, "--strand", extra["strand"], "--done", key, *src], "done"
+    elif kind == "notice":
+        if fields.get("dismissed") is True:
+            return ["dismiss", "--project", project, f"--time={key}", f"--title={extra.get('title', '')}", *src], "dismissed"
+    elif kind == "review" and isinstance(fields.get("decision"), dict):
+        d = fields["decision"]
+        rnd = d.get("round")
+        if isinstance(rnd, bool) or rnd != extra.get("round") or d.get("status") not in events.REVIEW_STATUSES:
+            return None
+        argv = ["review", "decide", "--project", project, "--strand", key, "--round", str(rnd),
+                "--status", d["status"], *src]
+        value = {"round": rnd, "status": d["status"]}
+        if d["status"] == "remarks":
+            remarks = _remarks(d)
+            if remarks is None:
+                return None
+            value["remarks"] = remarks
+            argv += ["--remarks", json.dumps(remarks, ensure_ascii=False, sort_keys=True)]
+        return argv, json.dumps(value, sort_keys=True, ensure_ascii=False)
+    elif kind == "approval" and isinstance(fields.get("decision"), dict):
+        d = fields["decision"]
+        if d.get("value") == "approved":
+            return ["approval", "decide", "--project", project, "--short", key, "--decision", "approved",
+                    "--by", "human", *src], "approved"
+        if d.get("value") == "rejected":
+            text = _text(d.get("text"), REJECT_MAX)
+            if text:
+                return (["approval", "decide", "--project", project, "--short", key, "--decision", "rejected",
+                         "--by", "human", *src, *_positional(text)], f"rejected|{text}")
+    return None
+
+
+def parse(entries: list, index: dict) -> tuple[list[Action], int]:
+    """(actions, dropped). Dropped: entries that are not indexed or not valid; page fields only."""
+    actions: list[Action] = []
+    dropped = 0
+    for entry in entries:
+        path = entry.get("path") if isinstance(entry, dict) else None
+        fields = entry.get("fields") if isinstance(entry, dict) else None
+        if not isinstance(path, str) or path not in index or not isinstance(fields, dict):
+            dropped += 1
+            continue
+        kind, project, key, extra = index[path]
+        made = _action(path, kind, project, key, extra,
+                       {k: v for k, v in fields.items() if k in target_mod.PAGE_FIELDS})
+        if made is None:
+            dropped += 1
+            continue
+        argv, value = made
+        actions.append(Action(f"{path}|{hashlib.sha256(value.encode('utf-8')).hexdigest()[:12]}", argv, value))
+    return actions, dropped
+
+
+def due(cfg: PageConfig, state_dir: Path, now: datetime) -> bool:
+    st = events.load_json(state_path(Path(state_dir)))
+    ts = now.timestamp()
+    if ts < _num(st.get("read_pause_until")):
+        return False
+    wait = cfg.read_minutes * 60
+    if ts - _num(st.get("last_hit")) < wait:
+        wait = min(wait, HIT_MINUTES * 60)
+    return ts - _num(st.get("last_read")) >= wait
+
+
+def _fetch(cfg: PageConfig, state_dir: Path) -> tuple[list | None, str]:
+    """(entries, reason). entries is None on any failure."""
+    prompt = claude.build_prompt("read", cfg.slug, {"collections": COLLECTIONS})
+    res = claude.invoke(prompt, mode="read", model=cfg.model, schema=claude.SCHEMA_READ, cwd=page_dir(state_dir))
+    so = res.structured
+    if so is None:
+        return None, "no usable answer from claude"
+    if res.denied:
+        return None, f"{res.denied} tool call(s) denied"
+    if not isinstance(so.get("entries"), list):
+        return None, "entries is not a list"
+    return so["entries"], ""
+
+
+def _record(state_dir: Path, action: Action) -> int:
+    err = io.StringIO()
+    try:
+        with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+            rc = cli.main(action.argv)
+    except Exception as e:  # noqa: BLE001 - one bad action must not stop the others
+        rc = 2
+        err.write(f"{type(e).__name__}: {e}")
+    claude.log_call(state_dir, "record", rc in (0, 1), f"{action.argv[0]} {action.key.split('|')[0]} rc={rc} "
+                    f"{' '.join(err.getvalue().split())}"[:200], 0)
+    return rc
+
+
+def _fail(state_dir: Path, items: list[Project], st: dict, reason: str, now: datetime) -> str:
+    fail = st.get("read_fail") if isinstance(st.get("read_fail"), dict) else {}
+    n = int(_num(fail.get("n"))) + 1
+    notified = bool(fail.get("notified"))
+    if n >= FAIL_LIMIT or notified:
+        st["read_pause_until"] = (now + PAUSE).timestamp()
+        if not notified:
+            notify(state_dir, items, NOTICE_TITLE,
+                   f"Antworten von der Seite kommen nicht an ({n} Fehlversuche, danach eine Pruefung alle 30 Minuten): {reason}",
+                   now)
+            notified = True
+    st["read_fail"] = {"n": n, "notified": notified}
+    return f"page read: failed ({reason[:80]})"
+
+
+def _read(cfg: PageConfig, state_dir: Path, items: list[Project], state, now: datetime, only_mark: bool) -> str:
+    state_dir = Path(state_dir)
+    st = events.load_json(state_path(state_dir))
+    st["last_read"] = now.timestamp()
+    entries, reason = _fetch(cfg, state_dir)
+    if entries is None:
+        claude.log_call(state_dir, "read", False, reason, 0)
+        result = _fail(state_dir, items, st, reason, now)
+        _save(state_dir, st)
+        return result
+    st.pop("read_fail", None)
+    st.pop("read_pause_until", None)
+    index = target_mod.build(state_dir, items, state, now).index
+    actions, dropped = parse(entries, index)
+    seen = st["seen"] if isinstance(st.get("seen"), dict) else {}
+    st["seen"] = seen
+    only_mark = only_mark or bool(st.get("mute"))
+    recorded = 0
+    for action in actions:
+        if action.key in seen:
+            continue
+        if only_mark:
+            seen[action.key] = "baseline"
+            continue
+        rc = _record(state_dir, action)
+        seen[action.key] = "rejected" if rc == 2 else "done"
+        recorded += 1
+    st.pop("mute", None)
+    if recorded:
+        st["last_hit"] = now.timestamp()
+    claude.log_call(state_dir, "read", True, f"{len(entries)} entries, {recorded} recorded, {dropped} dropped", 0)
+    _save(state_dir, st)
+    if only_mark:
+        return f"page read: {len(actions)} marked as seen"
+    return f"page read: {recorded} recorded"
+
+
+def run(cfg: PageConfig, state_dir: Path, items: list[Project], state, now: datetime) -> str:
+    if not cfg.enabled or not due(cfg, state_dir, now):
+        return ""
+    return _read(cfg, state_dir, items, state, now, False)
+
+
+def baseline(cfg: PageConfig, state_dir: Path, items: list[Project], state, now: datetime) -> str:
+    """Mark everything on the page as seen without recording anything."""
+    if not cfg.enabled:
+        return ""
+    return _read(cfg, state_dir, items, state, now, True)
