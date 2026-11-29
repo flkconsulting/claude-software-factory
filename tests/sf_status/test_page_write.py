@@ -1,0 +1,275 @@
+import hashlib
+import json
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+from sf_status import events
+from sf_status.collect import State, StrandView
+from sf_status.page import write_step
+from sf_status.page.claude import Result
+from sf_status.page.config import PageConfig
+from sf_status.page.write import notice_project, run
+from sf_status.projects import Project
+
+NOW = datetime(2026, 11, 29, 12, 0, 0, tzinfo=timezone.utc)
+SLUG = "0123abcd-0123-0123-0123-0123456789ab"
+CFG = PageConfig(slug=SLUG)
+PNG = b"\x89PNG\r\n\x1a\n" + b"x" * 20
+SHA = hashlib.sha256(PNG).hexdigest()
+MIN = timedelta(minutes=1)
+
+
+@pytest.fixture
+def items(tmp_path):
+    return [Project(name="proj-a", title="A", folder=str(tmp_path / "repo"))]
+
+
+def make_state(text="working"):
+    s = State()
+    s.strands["proj-a/s1"] = StrandView("proj-a", "s1", "running", "2026-11-29T10:00:00Z", "feature/x", text)
+    return s
+
+
+def ok(n):
+    return Result({"result": "ok", "written": n}, 0)
+
+
+def err(reason="boom"):
+    return Result({"result": "error", "written": 0, "reason": reason}, 0)
+
+
+def block(prompt):
+    return json.loads(prompt.split("<<<DATEN\n", 1)[1].split("\nDATEN>>>", 1)[0])
+
+
+def ops_of(call):
+    return block(call[1])["ops"]
+
+
+def notices(state):
+    return [e for e in events.read(state, "proj-a")[0] if e["kind"] == "notice"]
+
+
+def stored(state):
+    return json.loads((state / "page" / "state.json").read_text())
+
+
+def first_write(state, items, fake_claude, s=None):
+    fake_claude.queue(ok(2))
+    return run(CFG, state, items, s or make_state(), NOW)
+
+
+def test_off_makes_no_call_and_no_file(state, items, fake_claude):
+    assert run(PageConfig(), state, items, make_state(), NOW) == ""
+    assert fake_claude.calls == [] and not (state / "page").exists()
+
+
+def test_export():
+    assert write_step is run
+
+
+def test_first_write_is_full_then_unchanged_hash_is_current(state, items, fake_claude):
+    fake_claude.queue(Result({"result": "ok", "written": 2}, 0))
+    r1 = run(CFG, state, items, make_state(), NOW)
+    assert r1 == "page write: 2 ops (delta)" and len(fake_claude.calls) == 1
+    assert {o["path"] for o in ops_of(fake_claude.calls[0])} == {"board/state", "strands/proj-a-s1"}
+    assert run(CFG, state, items, make_state(), NOW + MIN) == "page write: current"
+    assert len(fake_claude.calls) == 1
+    assert stored(state)["written_hash"] and "strands/proj-a-s1" in stored(state)["written"]
+
+
+def test_changed_content_writes_only_the_delta_with_merge(state, items, fake_claude):
+    first_write(state, items, fake_claude)
+    fake_claude.queue(ok(2))
+    run(CFG, state, items, make_state(text="new text"), NOW + 2 * MIN)
+    ops = ops_of(fake_claude.calls[1])
+    assert [o["path"] for o in ops] == ["board/state", "strands/proj-a-s1"] and {o["op"] for o in ops} == {"merge"}
+    fake_claude.queue(ok(2))
+    run(CFG, state, items, make_state(text="third"), NOW + 3 * MIN)
+    assert "new text" not in fake_claude.calls[2][1]
+
+
+def test_heartbeat_after_write_minutes_only_board_state(state, items, fake_claude):
+    first_write(state, items, fake_claude)
+    assert run(CFG, state, items, make_state(), NOW + 19 * MIN) == "page write: current"
+    fake_claude.queue(ok(1))
+    assert run(CFG, state, items, make_state(), NOW + 21 * MIN) == "page write: heartbeat"
+    assert [o["path"] for o in ops_of(fake_claude.calls[1])] == ["board/state"]
+    assert stored(state)["last_write"] == (NOW + 21 * MIN).timestamp()
+
+
+def test_never_set_never_delete_outside_notices(state, items, fake_claude):
+    first_write(state, items, fake_claude)
+    events.append(state, "proj-a", {"kind": "notice", "strand": "s1", "level": "info", "title": "t", "text": "x"}, NOW)
+    fake_claude.queue(ok(3), ok(0))
+    run(CFG, state, items, make_state(text="b"), NOW + MIN)
+    # plant a stale document that is not a notice and a stale notice
+    st = stored(state)
+    st["written"]["strands/proj-a-gone"] = {"x": 1}
+    st["written"]["notices/20200101-000000-abcdef"] = {"x": 1}
+    st["written_hash"] = "other"
+    (state / "page" / "state.json").write_text(json.dumps(st))
+    fake_claude.queue(ok(2), ok(1))
+    run(CFG, state, items, make_state(text="c"), NOW + 2 * MIN)
+    for call in fake_claude.calls:
+        for o in ops_of(call):
+            assert o["op"] in ("merge", "delete")
+            assert o["op"] == "merge" or o["path"].startswith("notices/")
+    assert all(o["path"] != "strands/proj-a-gone" for c in fake_claude.calls for o in ops_of(c))
+
+
+def test_deletes_go_in_their_own_call(state, items, fake_claude):
+    first_write(state, items, fake_claude)
+    st = stored(state)
+    st["written"]["notices/20200101-000000-abcdef"] = {"x": 1}
+    (state / "page" / "state.json").write_text(json.dumps(st))
+    fake_claude.queue(ok(2), ok(1))
+    run(CFG, state, items, make_state(text="b"), NOW + MIN)
+    assert len(fake_claude.calls) == 3
+    assert {o["op"] for o in ops_of(fake_claude.calls[1])} == {"merge"}
+    assert ops_of(fake_claude.calls[2]) == [{"op": "delete", "path": "notices/20200101-000000-abcdef"}]
+    assert "notices/20200101-000000-abcdef" not in stored(state)["written"]
+
+
+def test_partial_success_keeps_written_and_counts_failure(state, items, fake_claude):
+    first_write(state, items, fake_claude)
+    st = stored(state)
+    st["written"]["notices/20200101-000000-abcdef"] = {"x": 1}
+    (state / "page" / "state.json").write_text(json.dumps(st))
+    fake_claude.queue(ok(2), err("no delete"))
+    assert run(CFG, state, items, make_state(text="b"), NOW + MIN).startswith("page write: failed")
+    st = stored(state)
+    assert st["written"]["strands/proj-a-s1"]["text"] == "b" and "notices/20200101-000000-abcdef" in st["written"]
+    assert st["written_hash"] != make_hash_of_current(state, items, "b")
+    assert st["write_fail"]["n"] == 1
+
+
+def make_hash_of_current(state, items, text):
+    from sf_status.page.target import build
+    return build(state, items, make_state(text=text), NOW + MIN).hash
+
+
+def test_groups_of_at_most_50_ops(state, items, fake_claude):
+    s = make_state()
+    for i in range(60):
+        s.strands[f"proj-a/x{i:02d}"] = StrandView("proj-a", f"x{i:02d}", "running", "2026-11-29T10:00:00Z")
+    fake_claude.queue(ok(50), ok(12))
+    assert run(CFG, state, items, s, NOW) == "page write: 62 ops (delta)"
+    assert [len(ops_of(c)) for c in fake_claude.calls] == [50, 12]
+
+
+def test_version_mismatch_retried_once(state, items, fake_claude):
+    fake_claude.queue(err("409 version_mismatch"), ok(2))
+    assert run(CFG, state, items, make_state(), NOW) == "page write: 2 ops (delta)"
+    assert len(fake_claude.calls) == 2
+    fake_claude.queue(err("version_mismatch"), err("version_mismatch"), ok(2))
+    assert run(CFG, state, items, make_state(text="b"), NOW + MIN).startswith("page write: failed")
+    assert len(fake_claude.calls) == 4
+
+
+def test_ok_with_wrong_count_is_failure(state, items, fake_claude):
+    fake_claude.queue(Result({"result": "ok", "written": 0}, 0))
+    assert run(CFG, state, items, make_state(), NOW).startswith("page write: failed")
+    assert "written_hash" not in stored(state) and stored(state)["write_fail"]["n"] == 1
+
+
+def test_denied_calls_are_failure_even_when_ok(state, items, fake_claude):
+    fake_claude.queue(Result({"result": "ok", "written": 2}, 1))
+    assert run(CFG, state, items, make_state(), NOW).startswith("page write: failed")
+
+
+def test_none_result_is_failure(state, items, fake_claude):
+    assert run(CFG, state, items, make_state(), NOW).startswith("page write: failed")
+    assert stored(state)["write_fail"] == {"hash": stored(state)["write_fail"]["hash"], "n": 1, "notified": False}
+
+
+def test_three_failures_notice_once_then_pause(state, items, fake_claude):
+    for i in range(3):
+        run(CFG, state, items, make_state(), NOW + i * 3 * MIN)
+    assert [n["title"] for n in notices(state)] == ["Seite nicht beschreibbar"]
+    n = notices(state)[0]
+    assert n["level"] == "warning" and n["strand"] == "server" and len(n["text"]) <= 300
+    assert run(CFG, state, items, make_state(), NOW + 10 * MIN) == "page write: pause" and len(fake_claude.calls) == 3
+    run(CFG, state, items, make_state(), NOW + 37 * MIN)  # pause over: one more try, no second notice
+    assert len(fake_claude.calls) == 4 and len(notices(state)) == 1
+
+
+def test_success_clears_failure_series(state, items, fake_claude):
+    for i in range(3):
+        run(CFG, state, items, make_state(), NOW + i * 3 * MIN)
+    fake_claude.queue(ok(3))  # board/state, strand and the failure notice
+    run(CFG, state, items, make_state(), NOW + 40 * MIN)
+    st = stored(state)
+    assert "write_fail" not in st and "pause_until" not in st
+
+
+def test_new_hash_resets_the_failure_count(state, items, fake_claude):
+    run(CFG, state, items, make_state(text="a"), NOW)
+    run(CFG, state, items, make_state(text="a"), NOW + MIN)
+    assert stored(state)["write_fail"]["n"] == 2
+    run(CFG, state, items, make_state(text="b"), NOW + 2 * MIN)
+    assert stored(state)["write_fail"]["n"] == 1 and notices(state) == []
+
+
+def test_no_project_no_notice_target(state, fake_claude):
+    for i in range(3):
+        run(CFG, state, [], make_state(), NOW + i * MIN)
+    lines = [json.loads(x) for x in (state / "page" / "calls.jsonl").read_text().splitlines()]
+    assert any(x["mode"] == "notice" and "Seite nicht beschreibbar" in x["reason"] for x in lines)
+
+
+def test_notice_project_choice():
+    a, b = Project(name="b", title="", folder="/x"), Project(name="a", title="", folder="/x")
+    c = Project(name="c", title="", folder="/x", supervisor=True)
+    assert notice_project([b, a]) == "a" and notice_project([b, a, c]) == "c" and notice_project([]) is None
+
+
+def add_review(state, folder_png=PNG, name="01.png", sha=SHA):
+    from sf_status import review
+    d = review.round_dir(state, "proj-a", "s1", 1)
+    d.mkdir(parents=True)
+    (d / name).write_bytes(folder_png)
+    events.append(state, "proj-a", {"kind": "review_request", "strand": "s1", "round": 1, "title": "Look",
+                                    "images": [{"name": name, "caption": "c", "sha256": sha}]}, NOW)
+
+
+def test_upload_phase_stores_ids_and_review_doc_carries_them(state, items, fake_claude):
+    add_review(state)
+    fake_claude.queue(Result({"result": "ok", "uploaded": [{"sha256": SHA, "opaque_id": "asset-1"}]}, 0), ok(3))
+    run(CFG, state, items, make_state(), NOW)
+    assert [c[0] for c in fake_claude.calls] == ["upload", "write"]
+    assert block(fake_claude.calls[0][1])["files"][0]["sha256"] == SHA
+    assert stored(state)["assets"] == {SHA: "asset-1"}
+    review_op = next(o for o in ops_of(fake_claude.calls[1]) if o["path"] == "reviews/proj-a-s1")
+    assert review_op["data"]["images"][0]["asset_id"] == "asset-1"
+    run(CFG, state, items, make_state(text="b"), NOW + MIN)  # known asset: no second upload
+    assert [c[0] for c in fake_claude.calls].count("upload") == 1
+
+
+def test_upload_ignores_unrequested_hashes_and_bad_png(state, items, fake_claude):
+    add_review(state)
+    fake_claude.queue(Result({"result": "ok", "uploaded": [{"sha256": SHA, "opaque_id": "a1"},
+                                                           {"sha256": "f" * 64, "opaque_id": "evil"}]}, 0), ok(3))
+    run(CFG, state, items, make_state(), NOW)
+    assert stored(state)["assets"] == {SHA: "a1"}
+
+
+def test_upload_skips_non_png(state, items, fake_claude):
+    add_review(state, folder_png=b"not a png")
+    fake_claude.queue(ok(3))
+    run(CFG, state, items, make_state(), NOW)
+    assert [c[0] for c in fake_claude.calls] == ["write"]
+    assert "skipped" in (state / "page" / "calls.jsonl").read_text()
+
+
+def test_upload_failure_does_not_block_the_delta(state, items, fake_claude):
+    add_review(state)
+    fake_claude.queue(err(), ok(3))
+    assert run(CFG, state, items, make_state(), NOW) == "page write: 3 ops (delta)"
+    assert "assets" not in stored(state) or stored(state)["assets"] == {}
+
+
+def test_dry_run_calls_nothing(state, items, fake_claude):
+    r = run(CFG, state, items, make_state(), NOW, dry_run=True)
+    assert r == "would write: 2 ops (full)" and fake_claude.calls == [] and not (state / "page").exists()
