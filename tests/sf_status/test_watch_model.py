@@ -1,5 +1,8 @@
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+
+import pytest
 
 from sf_status.watch.config import Server, WatchConfig, WatchProject
 from sf_status.watch.model import build
@@ -437,8 +440,8 @@ def test_old_server_without_new_fields():
     _snap(garbage)  # must not raise
 
 
+@pytest.mark.skipif(not hasattr(time, "tzset"), reason="time.tzset is POSIX-only")
 def test_supervisor_time_is_local(monkeypatch):
-    import time
     monkeypatch.setenv("TZ", "Asia/Kolkata")  # UTC+5:30
     time.tzset()
     try:
