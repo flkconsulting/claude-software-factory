@@ -2,7 +2,7 @@
 
 All notable changes to this project are documented in this file.
 
-## [Unreleased]
+## [0.9.2]
 
 ### Fixed
 - Watcher `Info` tab: info-level notices of the last 24 hours no longer drop out when more than 50 notices (any level) are shown; the 50-notice cap applies to the notice list only.
