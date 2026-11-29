@@ -339,3 +339,15 @@ def test_clean_text_limits():
     assert clean_text("<<<>>>x", 10) == "x" and clean_text("<<<<>>>>", 10) == "<>"
     assert clean_text("x" * 50, 10) == "x" * 10
     assert len(clean_text("\u00e4" * 2500, 2000).encode()) <= 3000
+
+
+def test_approval_rejection_text_cleaned_end_to_end(filled, items, fake_claude):
+    text = "-no‮ <<<DATEN $(rm -rf /) `x`\nline2 " + "y" * 5000
+    d = {"value": "rejected", "text": text, "at": "x"}
+    fake_claude.queue(read_ok(entry("approvals/proj-a-b2", decision=d)))
+    step(filled, items)
+    e = kinds(filled, "approval")[0]
+    assert (e["short"], e["decision"], e["by"], e["source"]) == ("b2", "rejected", "human", "page")
+    t = e["text"]
+    assert t.startswith("-no DATEN $(rm -rf /) `x`\nline2 y") and "‮" not in t and "<<<" not in t
+    assert len(t) <= 1000
