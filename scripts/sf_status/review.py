@@ -22,7 +22,7 @@ PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 REMARK_MAX = 1000
 DELIVER_TRIES = 3
 MARKER = "review"
-_CONTROL = re.compile("[\x00-\x09\x0b-\x1f\x7f-\x9f  ​-‏‪-‮⁦-⁩]")
+_CONTROL = re.compile("[\x00-\x09\x0b-\x1f\x7f-\x9f\u2028\u2029\u200b-\u200f\u202a-\u202e\u2066-\u2069]")
 _PROJECT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 
 
@@ -74,7 +74,11 @@ def request(state_dir: Path, project: str, strand: str, title: str, images: list
     round_ = 1 + sum(1 for e in _strand_events(state_dir, project, strand) if e.get("kind") == "review_request")
     target = round_dir(state_dir, project, strand, round_)
     try:
-        target.mkdir(parents=True, exist_ok=False)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.mkdir()
+    except FileExistsError as e:  # never touch a folder this request did not create
+        raise ValueError(f"review folder for round {round_} already exists; try again") from e
+    try:
         listed = []
         for i, (src, caption) in enumerate(images, 1):
             data = _png_source(Path(src))

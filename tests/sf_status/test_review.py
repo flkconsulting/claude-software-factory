@@ -207,3 +207,13 @@ def test_cli_review_decide_refused_for_supervisor(env, tmp_path, monkeypatch):
     assert cli.main(["review", "decide", "--project", "proj-a", "--strand", "s1", "--round", "1",
                      "--status", "accepted"]) == 2
     assert [e["kind"] for e in events.read(env, "proj-a")[0]][-1] == "review_request"
+
+
+def test_request_keeps_existing_round_folder(state, tmp_path):
+    d = review.round_dir(state, "proj-a", "s1", 1)
+    d.mkdir(parents=True)
+    (d / "01.png").write_bytes(PNG)
+    with pytest.raises(ValueError):
+        req(state, tmp_path)
+    assert (d / "01.png").read_bytes() == PNG
+    assert events.read(state, "proj-a")[0] == []
