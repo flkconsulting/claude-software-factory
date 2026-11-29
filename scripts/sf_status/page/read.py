@@ -26,8 +26,9 @@ HIT_MINUTES = 5
 ANSWER_MAX = 2000
 REMARK_MAX = 1000
 REJECT_MAX = 1000
-LINE_BYTES = 3000  # an event line may hold 4000 bytes in all
+LINE_BYTES = 3000  # an event line may hold 4000 bytes in all; counted on the JSON-escaped text
 NOTICE_TITLE = "Antworten von der Seite kommen nicht an"
+REFUSED_TITLE = "Antwort von der Seite abgewiesen"
 _CONTROL = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029\u200b-\u200f\u202a-\u202e\u2066-\u2069]")
 
 
@@ -39,12 +40,13 @@ class Action:
 
 
 def clean_text(text: str, limit: int, max_bytes: int = LINE_BYTES) -> str:
-    """No control characters (newline stays), no <<< or >>>, at most `limit` characters and `max_bytes` UTF-8 bytes."""
+    """No control characters (newline stays), no <<< or >>>, at most `limit` characters and `max_bytes` UTF-8 bytes
+    once JSON-escaped (as in the event line)."""
     t = _CONTROL.sub("", text)
     while "<<<" in t or ">>>" in t:
         t = t.replace("<<<", "").replace(">>>", "")
     t = t[:limit]
-    while len(t.encode("utf-8")) > max_bytes:
+    while len(json.dumps(t, ensure_ascii=False).encode("utf-8")) > max_bytes:
         t = t[:-1]
     return t.strip()
 
@@ -240,6 +242,10 @@ def _read(cfg: PageConfig, state_dir: Path, items: list[Project], state, now: da
             continue
         rc = _record(state_dir, action)
         seen[action.key] = "rejected" if rc == 2 else "done"
+        if rc == 2:  # the page already says "angekommen": say loudly that it was not taken
+            notify(state_dir, items, REFUSED_TITLE,
+                   f"{action.argv[0]} {action.key.split('|')[0]}: sf-status hat die Angabe abgewiesen; "
+                   "bitte im Terminal oder im Watcher erneut senden (Grund in page/calls.jsonl).", now)
         recorded += 1
     st.pop("mute", None)
     if recorded:

@@ -399,3 +399,19 @@ def test_read_state_of_another_page_is_dropped(env, items):
     (env / "page" / "state.json").write_text(json.dumps({"slug": "fedc3210-0123-0123-0123-0123456789ab",
                                                          "last_read": 0, "read_pause_until": NOW.timestamp() + 60}))
     assert due(CFG, env, NOW)
+
+
+def test_byte_cap_counts_the_escaped_text():
+    for raw in ('"' * 2000, "a\n" * 1000, "\\" * 2000, "\t" * 2000):
+        t = clean_text(raw, 2000)
+        assert len(json.dumps(t, ensure_ascii=False).encode("utf-8")) <= 3000
+
+
+def test_refused_page_action_raises_a_notice(filled, items, fake_claude, monkeypatch):
+    monkeypatch.setattr("sf_status.page.read.cli.main", lambda argv: 2)
+    fake_claude.queue(read_ok(entry("questions/proj-a-s1-1", answer="yes")))
+    step(filled, items)
+    assert list(stored(filled)["seen"].values()) == ["rejected"]
+    n = [e for e in kinds(filled, "notice") if e["strand"] == "server"]
+    assert len(n) == 1 and n[0]["level"] == "warning" and n[0]["title"] == "Antwort von der Seite abgewiesen"
+    assert "questions/proj-a-s1-1" in n[0]["text"] and "yes" not in n[0]["text"]
