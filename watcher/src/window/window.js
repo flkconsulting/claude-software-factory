@@ -243,7 +243,7 @@ function card(i) {
   const c = el("article", null, `card t-${tab}`);
   const head = el("div", null, "card-head");
   head.appendChild(el("span", V.kindLabel(i.kind), "badge"));
-  if (i.project) head.appendChild(el("span", i.project, "chip"));
+  if (i.project) { const pc = el("span", i.project, "chip"); pc.title = i.project; head.appendChild(pc); }
   const ref = V.refLabel(i);
   if (ref) head.appendChild(el("span", ref, "ref"));
   const right = el("span", null, "right");
@@ -363,7 +363,11 @@ function renderInner(state) {
   const bar = el("div", null, "projects");
   const chips = el("div", null, "chips");
   chips.appendChild(button("alle", false, () => { project = null; render(last); }, project === null ? "chip on" : "chip"));
-  for (const n of names) chips.appendChild(button(n, false, () => { project = n; render(last); }, project === n ? "chip on" : "chip"));
+  for (const n of names) {
+    const b = button(n, false, () => { project = n; render(last); }, project === n ? "chip on" : "chip");
+    b.title = n;
+    chips.appendChild(b);
+  }
   bar.appendChild(chips);
   for (const p of snapshot.projects || []) {
     if (project !== null && p.name !== project) continue;
