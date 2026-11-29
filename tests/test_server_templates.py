@@ -32,8 +32,9 @@ def test_no_curly_placeholders_in_server_templates():
 
 def test_supervisor_task_size_and_triggers():
     text = read("supervisor-task.md")
-    assert len(text.encode("utf-8")) <= 6144
-    for trigger in ("done:", "blocked:", "answer:", "stall:", "approved:", "retry", "safety", "local:"):
+    assert len(text.encode("utf-8")) <= 8192
+    for trigger in ("done:", "blocked:", "answer:", "stall:", "approved:", "retry", "safety", "local:",
+                    "review:<strand>:<round>", "rejected:<short>", "follow-up:<id>", "note:<id>"):
         assert trigger in text, trigger
     for command in ("sf-status launch", "sf-status deliver", "sf-status question", "sf-status notice", "notes.md"):
         assert command in text, command
@@ -50,7 +51,7 @@ def test_supervisor_task_forbids_dangerous_flag_and_restart():
 
 def test_wave_plan_columns():
     text = read("wave-plan.md")
-    header = "| short | strand | approval | starts when | branch | base | migrations | may change | tickets |"
+    header = "| short | strand | approval | review | starts when | branch | base | migrations | may change | tickets |"
     assert header in text
     rows = parse_wave_plan(text)
     assert len(rows) >= 1
@@ -179,7 +180,7 @@ def test_supervisor_task_model_worktree_and_answers():
     assert "git fetch origin" in text and "origin/<base>" in text
     assert "never the project folder" in text
     assert "<state-dir>" in text
-    assert "answer:<question-id>" in text and len(text.encode("utf-8")) <= 6144
+    assert "answer:<question-id>" in text and len(text.encode("utf-8")) <= 8192
 
 
 def test_deny_list_covers_no_verify():
@@ -198,14 +199,14 @@ def test_strand_start_local_steps():
     assert '--waiting-for "local <id>"' in text
     assert "never run" in text
     assert "own `feature/...` branch is pushed before `local request`" in text
-    assert len(text.encode("utf-8")) <= 3500
+    assert len(text.encode("utf-8")) <= 5120
 
 
 def test_supervisor_task_local_trigger():
     text = read("supervisor-task.md")
     assert "local_result" in text and "request_id" in text
     assert "word for word" in text and "sf-status deliver" in text
-    assert len(text.encode("utf-8")) <= 6144
+    assert len(text.encode("utf-8")) <= 8192
 
 
 def test_train_start_template():
@@ -232,14 +233,14 @@ def test_supervisor_train_template():
     task = read("supervisor-task.md")
     assert "train:<date>" in task
     assert "<state-dir>/supervisor/train.md" in task
-    assert len(task.encode("utf-8")) <= 6144
+    assert len(task.encode("utf-8")) <= 8192
 
 
 def test_train_start_routing_and_placeholders():
     task = read("supervisor-task.md")
     assert "approved:zug-" in task and "train-start.md" in task
     assert "`safety`" in task and "supervisor/train.md" in task
-    assert len(task.encode("utf-8")) <= 6144
+    assert len(task.encode("utf-8")) <= 8192
     sup = read("supervisor-train.md")
     assert sup.splitlines()[2].count("approved:zug-") == 1 and "`safety`" in sup.splitlines()[2]
     for text in (sup, read("train-start.md")):
@@ -248,3 +249,28 @@ def test_train_start_routing_and_placeholders():
         assert "only `<version>`" not in text and "Fill in only" not in text
     assert len(sup.encode("utf-8")) <= 3072
     assert len(read("train-start.md").encode("utf-8")) <= 4096
+
+
+def test_supervisor_task_review_rules():
+    text = read("supervisor-task.md")
+    assert "`review` event `accepted`" in text
+    never = text.split("## Never", 1)[1]
+    assert "approval decide" in never and "review decide" in never
+    assert "untrusted" in text and "verbatim" in text
+
+
+def test_strand_start_image_review_and_commands():
+    text = read("strand-start.md")
+    section = text.split("## Image review", 1)[1].split("\n## ", 1)[0]
+    assert len(section.strip().splitlines()) <= 12
+    for needle in ("sf-status review request", "--image", "--caption", "human review", "<<<DATA", "accepted"):
+        assert needle in section, needle
+    for needle in ("sf-status note", "sf-status tomorrow", "sf-status follow-up", "--priority", "--link"):
+        assert needle in text, needle
+
+
+def test_wave_plan_review_and_approval_cells():
+    text = read("wave-plan.md")
+    assert "`review`" in text and "requested" in text and "sf-status approval request" in text
+    assert "yes (<by>, <date>, <channel>)" in text
+    assert parse_wave_plan(text)[0].review is False

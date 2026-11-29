@@ -106,3 +106,26 @@ def test_doc_release_train_section():
         assert needle in section, needle
     method = (ROOT / "docs" / "03-working-method.md").read_text(encoding="utf-8")
     assert "release train" in method
+
+
+def test_doc_watcher_stage3_sections():
+    text = (ROOT / "docs" / "05-server-setup.md").read_text(encoding="utf-8")
+    headings = [h.lower() for h in re.findall(r"^#{1,3} (.+)$", text, re.M)]
+    for word in ("image review", "approvals", "nudging", "notes, quota, tomorrow", "project limits", "two channels"):
+        assert word in headings, word
+    for needle in ("server.nudge", "`nudge`", "--source", "ignored", "--docker-prefix", "--ports",
+                   "--folder-root", "--budget-usd-day", "sf-status quota", "sf-status tomorrow",
+                   "review:<strand>:<round>", "rejected:<short>", "note:<id>", "follow-up:<id>",
+                   "server first", "`reviews`", "`approvals`", "`board`", "`info`", "`projects`"):
+        assert needle in text, needle
+
+
+def test_readme_lists_watcher_stage3_actions():
+    text = (ROOT / "README.md").read_text(encoding="utf-8")
+    for needle in ("watcher.person", "Bilder laden", "Abgenommen", "Anmerkungen senden", "Ablehnen"):
+        assert needle in text, needle
+
+
+def test_ci_runs_watch_images_test():
+    text = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    assert "tests/sf_status/test_watch_images.py" in text

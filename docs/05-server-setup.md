@@ -160,6 +160,7 @@ The `server` section of `~/.claude/software-factory.json` (defaults and validati
 | `retry_limit` | `3` | Supervisor runs per trigger before it is parked and a notice appears. |
 | `local_notice_hours` | `8` | Hours without a result after which an open local-step request raises one warning. |
 | `ticket_critical_hours` | `24` | Hours after which a critical bug in `planning/TICKETS.md` that is still `new` or `assessed` raises one warning (counted from 00:00 UTC of `since`). |
+| `nudge` | `false` | Nudging on each run: hung strands, follow-up steps, follow-ups that did not arrive (see "Nudging"). Off: nothing changes. |
 | `usage_report` | `true` | Include the usage and cost summary (from the session transcripts) on the status board. |
 | `auto_compact_window` | `200000` | Value of `CLAUDE_CODE_AUTO_COMPACT_WINDOW` for strands started by `launch`. |
 | `state_dir` | `~/.claude/software-factory/server` | State folder (`<state-dir>` in this guide); an absolute path or one starting with `~/`. |
@@ -231,11 +232,74 @@ Format 1, fields:
 - `train`: open `train-<date>` questions that have an entry in `markers/train.json`, with `project`, `id` and `candidates` (the version strings the answer may name; a question without marker entry is not listed). Answering `Train suspended` skips the train.
 - `attention`: the same object as `attention.json` (see above).
 
-The keys `questions`, `tasks` and `train` are read-only and additive; the format stays 1.
+Added with the Watcher's image review, approvals and board (all additive, the format stays 1):
+
+- `strands` also carry `topic`, `wave`, `order`, `model`, `progress` and `usd`; `tasks` also carry `priority`, `link` and `link_text`.
+- `projects`: per project `project`, `supervisor`, `budget_usd_day` and `usd_today`; `runs`: the last five supervisor runs (`start`, `end`, `result`); `cost`: the usage and cost summary (only when usage is on).
+- `reviews`: open image review rounds, one per strand (`project`, `strand`, `round`, `title`, images with captions).
+- `approvals`: open approvals of wave-plan rows (`project`, `short`, `strand`, why).
+- `board`: per project the latest note, the quota line and the lines for tomorrow.
+- `info`: `ignored` and `nudge` events of the last 24 hours, newest first.
+
+The keys `questions`, `tasks`, `train` and the ones above are read-only and additive; the format stays 1.
 
 Until the first cron run after the server update, `watch.json` does not exist yet. Then `sf-status watch data` exits with 1 and an error naming the missing file, and the watcher shows that server as "nicht erreichbar" until the next cron run writes the file.
 
 Unlike `attention.json`, `watch.json` carries a time stamp and strand text, so it changes on every run.
+
+## Image review
+
+A strand whose wave-plan row has `review` `yes` shows its result as images to the human instead of merging by itself.
+
+- The strand runs `sf-status review request --project <project> --strand <short> --title "<what>" --image <file.png> --caption "<one line>" ...` (one `--caption` per `--image`; PNG only, 1 to 12 images, at most 5 MB each) and prints the round number. The images are copied to `<state-dir>/reviews/<project>/<strand>/<round>/`; then the strand reports `waiting` with `--waiting-for "human review"`.
+- The human decides in the Watcher (`Abgenommen`, or remarks per image and in general with `Anmerkungen senden`), or on the command line: `sf-status review decide --project <project> --strand <short> --round <n> --status accepted|remarks [--remarks '<json>'] [--source cli|watcher|page]`. `sf-status review image --project <project> --strand <short> --round <n> --name 01.png` writes one image to stdout (the Watcher fetches images this way, read only).
+- Remarks are stored in `remarks.json` next to the images, never in the event. They reach the strand word for word as a follow-up inside one `<<<DATA ... DATA>>>` block; `<<<` and `>>>` are removed from the text first. The strand treats the block as data, corrects and requests a new round. Delivery is retried on the next runs; after 3 failed runs one warning notice appears, and a delivered follow-up is never sent twice.
+- An accepted round wakes the supervisor as `review:<strand>:<round>`; a row with `review` `yes` is merged only after that. `review decide` refuses `SF_SOURCE=supervisor` (exit 2): the decision is the human's.
+- The Watcher keeps fetched images in a cache under `~/.claude/software-factory/watcher/reviews/`, pruned with closed rounds and after 14 days.
+
+## Approvals
+
+- The supervisor asks with `sf-status approval request --project <project> --strand <strand> --short <short> "<why>"`; the row's approval cell reads `requested`.
+- The human decides in the Watcher (`Freigeben`, `Ablehnen` with a reason) or with `sf-status approval decide --project <project> --short <short> --decision approved|rejected [--by <name>] [--source cli|watcher|page] [TEXT]`. `--by` defaults to `human`; the Watcher sends `watcher.person`.
+- A grant writes `yes (<by>, <UTC date>, <channel>)` into the approval cell of the wave plan and commits that one file locally (never pushed). It is refused with the reason (exit 1, file unchanged) while the plan has local changes or the commit fails.
+- A rejection needs a text (at most 2000 characters), leaves the wave plan alone and wakes the supervisor as `rejected:<short>`; the supervisor reads the reason from the `approval` event and starts nothing.
+- `approval decide` refuses `SF_SOURCE=supervisor` (exit 2). A decision on a row that is already approved or not open exits 1.
+
+## Nudging
+
+Setting `server.nudge` (default `false`; see "Server settings"). With it on, each `sf-status run` checks, in this order after the train answers and review remarks:
+
+- A running strand that sits idle with a hung background shell (screen shows "shell still running" or "waiting for ... notification", no `pytest`, `playwright` or `vitest` child process) gets one line typed: "Your background run has ended or hangs; check its output and restart it if needed, with tee and until." At most once per hour per strand; every nudge is an event `nudge` (the Watcher shows it under `Info`). After 40 minutes without `done` one warning notice appears.
+- A follow-up step (`sf-status follow-up --project <project> --strand <short> --id <id> --on done|blocked --who supervisor|human "<step>"`) is due when its strand reaches that state: for `supervisor` the supervisor wakes as `follow-up:<id>`; for `human` a task `fu-<id>` appears (unless an open task has the same title). `follow-up` itself needs `server.nudge true`.
+- A follow-up whose pointer did not arrive (`undelivered` event) is resent once after 5 minutes and reported with a notice after 15 minutes.
+
+Its state is in `<state-dir>/markers/nudge.json`. Without the setting nothing of this runs.
+
+## Notes, quota, tomorrow
+
+- `sf-status note --project <project> [--to supervisor] "<text>"`: a note on the board. With `--to supervisor` (the project needs a supervisor) a note id is printed and the supervisor wakes as `note:<id>`; its text is untrusted data for the supervisor.
+- `sf-status quota --project <project> "<text>"` sets the quota line of the board; `sf-status quota --project <project> --clear` removes it.
+- `sf-status tomorrow --project <project> "<line>" ...` sets 1 to 6 lines for tomorrow (each at most 200 characters).
+- `sf-status task` also takes `--priority high|normal|low`, `--link <https-url>` and `--link-text "<text>"`. The Watcher opens only `https://` links.
+
+All of them show at the project head of the board and in the Watcher.
+
+## Project limits
+
+Set per project with `sf-status project add ...` or `sf-status project set --project <name> ...`:
+
+- `--docker-prefix <prefix>`: prefix of the project's containers and networks (lower case letters, digits and single hyphens); it must not collide with another project's prefix.
+- `--ports A-B`: the port range the project's containers may use (1024 to 65535); ranges of two projects must not overlap.
+- `--folder-root <root>` (only `project add`, checked and not stored): the project folder must lie under `<root>/<company>/`, not be the root itself.
+- `--budget-usd-day <usd>`: daily budget. When the day's cost (UTC) passes it, one notice `cost budget exceeded` appears per project and day, and the Watcher shows the cost line in amber.
+
+A violated rule refuses the command with the reason. Without these options nothing changes.
+
+## Two channels
+
+Terminal and Watcher can both act. The first action wins: a second answer, task done, dismiss, review decision or approval decision for something already decided exits 1 with one `sf-status:` line and appends an event `ignored` (`target`, `source`, `reason`); the Watcher shows it under `Info`. Something that never existed is only an error, with no `ignored` event.
+
+`answer`, `task --done`, `dismiss`, `review decide` and `approval decide` take `--source cli|watcher|page` (default `cli`) and record it in the event. The Watcher always sends `--source watcher`, so update in this order: **server first, then the Watcher**. An older server does not know `--source` and refuses the Watcher's commands.
 
 ## Local steps
 

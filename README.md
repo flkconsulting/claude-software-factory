@@ -89,7 +89,7 @@ Per-user settings live in `~/.claude/software-factory.json`; hook state in `~/.c
 - `context_thresholds`: two increasing token counts. The first asks for a handover at the next natural break, the second asks for one immediately.
 - `reminders_file`: path of the reminders file (default `~/.claude/reminders.md`). Give an absolute path or one starting with `~/`; relative paths resolve against the working folder of the process. A missing file means no output. Format: see [Reminders](#reminders).
 - `chats` (optional): the [chat overview](#chat-overview), a section `{"enabled": false, "notify": true, "silent_minutes": 10, "editor": "auto"}`. `enabled` (default `false`) switches it on; `notify` switches the notifications; `silent_minutes` is the quiet time after which a working chat is shown as "still"; `editor` is `auto`, `cursor` or `vscode` and picks the window link.
-- `watcher` (optional): the [Software-Factory-Watcher](#software-factory-watcher), a section with `interval_seconds`, `ssh`, `ssh_timeout_seconds`, `servers` and `projects`. Without it the watcher shows nothing.
+- `watcher` (optional): the [Software-Factory-Watcher](#software-factory-watcher), a section with `interval_seconds`, `ssh`, `ssh_timeout_seconds`, `person`, `servers` and `projects`. Without it the watcher shows nothing.
 - `server` (optional, variant B): a section with `enabled` (default `false`) and further settings; see the [settings table in the server setup](docs/05-server-setup.md#server-settings). Without it nothing of Stage 2 is active.
 
 An unreadable or invalid file falls back to the defaults; a hook never fails with an error.
@@ -190,6 +190,7 @@ Settings, a section `watcher` in `~/.claude/software-factory.json` (all keys opt
     "interval_seconds": 120,
     "ssh": "ssh",
     "ssh_timeout_seconds": 90,
+    "person": "human",
     "servers": [{"name": "<server-name>", "target": "<ssh-host>", "remote": "sf-status"}],
     "projects": [{"name": "<project>", "server": "<server-name>", "clone": "<path-to-clone>"}]
   }
@@ -197,6 +198,7 @@ Settings, a section `watcher` in `~/.claude/software-factory.json` (all keys opt
 ```
 
 - `interval_seconds` (default 120): how often the servers are asked; `ssh` (default `ssh`) and `ssh_timeout_seconds` (default 90) set the ssh command and its timeout per call.
+- `person` (`watcher.person`, default `human`): the name written into an approval you grant (`yes (<person>, <date>, watcher)`); letters, spaces, dots and hyphens, at most 40 characters.
 - `servers`: `name` is your label, `target` the ssh host, `remote` the `sf-status` command on the server (default `sf-status`).
 - `projects`: `name` as on the server, `server` the label from `servers`, `clone` the local clone; it maps local chats to the project. Local steps come with stage 3; until then a local item has no button. Invalid entries are dropped and reported in the app.
 
@@ -221,6 +223,10 @@ Each item can carry buttons. Every button opens a confirmation dialog first (mad
 - Antworten: answers an open question with your text (at most 2000 characters). The text reaches the server as one literal argument, so quotes, `$(...)`, umlauts and a leading `-` are harmless.
 - Freigeben and Zug aussetzen: for a release-train question (`train-<date>`). Freigeben approves one of the offered versions; Zug aussetzen answers `Train suspended`, which skips the train. These buttons need a server with this version; an older server shows the hint "Zugfreigabe im Watcher braucht ein aktuelles sf-status auf dem Server" instead.
 - Erledigt: marks a task as done.
+- Bilder laden, Abgenommen, Anmerkungen senden: for an image review (see [the server setup](docs/05-server-setup.md#image-review)). Bilder laden fetches the images read only; remarks per image and in general go to the strand word for word; Abgenommen accepts the round and wakes the supervisor.
+- Freigeben and Ablehnen (with a reason) on an approval of a wave-plan row: a grant writes `yes (<person>, <date>, watcher)` into the plan and commits it locally on the server.
+- A note to the supervisor (free text) from the project head.
+- Every one of these sends `--source watcher`; update the server before the Watcher. The window also shows the note, quota and tomorrow lines, cost against budget, the strand facts, task priority and `Link &ouml;ffnen` (https only), and the group `Info` (ignored actions and nudges).
 - Wegklicken: dismisses a notice (approval, decision or warning).
 
 After a successful send the item reads "gesendet, wartet auf Server" and disappears with the server's next run (the server's cron run, every three minutes). Until then it has no buttons; after an hour without confirmation the mark expires. If the server refuses (for example because you answered in a terminal in the meantime) or cannot be reached, the error appears at the item, nothing is marked as sent and the button works again. Only one action runs at a time.

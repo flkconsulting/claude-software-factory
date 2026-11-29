@@ -49,7 +49,7 @@ jobs:
         working-directory: watcher
         run: npm test
       - name: Watcher core tests
-        run: python -m pytest -q tests/sf_status/test_watch_config.py tests/sf_status/test_watch_remote.py tests/sf_status/test_watch_local.py tests/sf_status/test_watch_model.py tests/sf_status/test_watch_seen.py tests/sf_status/test_watch_cli.py tests/sf_status/test_watch_act.py
+        run: python -m pytest -q tests/sf_status/test_watch_config.py tests/sf_status/test_watch_remote.py tests/sf_status/test_watch_local.py tests/sf_status/test_watch_model.py tests/sf_status/test_watch_seen.py tests/sf_status/test_watch_cli.py tests/sf_status/test_watch_act.py tests/sf_status/test_watch_images.py
       - name: Build the app (no publish)
         working-directory: watcher
         run: npm run pack
