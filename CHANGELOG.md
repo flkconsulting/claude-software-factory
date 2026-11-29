@@ -7,6 +7,7 @@ All notable changes to this project are documented in this file.
 ### Fixed
 - Watcher app tests in CI: `npm test` runs `node --test "test/*.test.js"` instead of `node --test test/`; Node 22 (CI) loaded the folder as a module and failed, newer Node versions accepted it.
 - Watcher app test `PYTHONPATH set to root/scripts, env preserved` failed on Windows, where the copied environment keeps the key as `Path`; the test now finds the key regardless of case (the app was not affected).
+- `sf-status` on Windows (as used by the Watcher app) failed at import since 0.2.2: the supervisor imported the POSIX-only `fcntl` module. The import is now conditional; the supervisor itself still runs only on the (Linux) server and says so if started elsewhere.
 
 ## [0.9.0]
 

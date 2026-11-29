@@ -8,7 +8,6 @@ forever. Triggers leave the open list only on proven success: exit 0, no is_erro
 The prompt carries fixed words and trigger ids only, never free text from events.
 """
 import contextlib
-import fcntl
 import json
 import os
 import re
@@ -18,6 +17,17 @@ from pathlib import Path
 from . import effects, events
 from .config import ServerConfig
 from . import projects
+
+try:
+    import fcntl
+except ImportError:  # Windows: the Watcher imports sf_status there; the supervisor only runs on the server
+    fcntl = None
+
+
+def _need_fcntl() -> None:
+    if fcntl is None:
+        raise RuntimeError("the supervisor needs a POSIX server (fcntl)")
+
 
 TRIGGER_RE = re.compile(r"^[a-z]+(-[a-z]+)*(:[a-z0-9-]+)*$")
 TIME_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
@@ -70,6 +80,7 @@ def triggers_lock(state_dir: Path):
     """Exclusive, blocking lock for a read-modify-write of supervisor/triggers.json. Hold it briefly."""
     path = Path(state_dir) / "supervisor" / "triggers.lock"
     path.parent.mkdir(parents=True, exist_ok=True)
+    _need_fcntl()
     with open(path, "a+") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         yield
@@ -106,6 +117,7 @@ def run_once(cfg: ServerConfig, state_dir: Path, now: datetime) -> str:
     base = state_dir / "supervisor"
     base.mkdir(parents=True, exist_ok=True)
     lock_path = base / "supervisor.lock"
+    _need_fcntl()
     lock = open(lock_path, "a+")
     try:
         try:

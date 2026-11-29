@@ -151,3 +151,16 @@ def test_watch_image_unknown_key(env, capsys):
     assert cli.main(["watch", "image", "--key", "vm/p/review/s1/1", "--name", "01.png"]) == 0
     out = json.loads(capsys.readouterr().out)
     assert out["ok"] is False and out["message"]
+
+
+def test_cli_imports_without_fcntl():
+    # Windows has no fcntl; the Watcher runs sf_status there, the supervisor (which locks) only on the server.
+    import os
+    import subprocess
+    from pathlib import Path
+    scripts = Path(__file__).resolve().parents[2] / "scripts"
+    code = "import sys; sys.modules['fcntl'] = None; import sf_status.cli; import sf_status.supervisor as s; print(s.fcntl)"
+    r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
+                       env={**os.environ, "PYTHONPATH": str(scripts)})
+    assert r.returncode == 0, r.stderr
+    assert r.stdout.strip() == "None"
