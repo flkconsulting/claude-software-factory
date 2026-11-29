@@ -605,6 +605,17 @@ def test_info_includes_shown_info_notices(cfg, state, projects, fake):
         ("nudge", "nudged s1", "s1"), ("notice", "a: shown: hello", "a")]
 
 
+def test_info_notice_not_lost_behind_notice_cap(cfg, state, projects, fake):
+    events.append(state, "alpha", {"kind": "notice", "strand": "a", "level": "info",
+                                   "title": "a: early", "text": "kept"}, _ago(2000))
+    for i in range(collect.MAX_NOTICES):
+        events.append(state, "alpha", {"kind": "notice", "strand": "a", "level": "warning",
+                                       "title": f"a: w{i}", "text": "warn"}, _ago(1000 - i))
+    got = collect.collect(cfg, projects, NOW)
+    assert [i["text"] for i in got.info] == ["a: early: kept"]
+    assert len(got.notices) == collect.MAX_NOTICES
+
+
 def test_info_at_most_20(cfg, state, projects, fake):
     for i in range(25):
         events.append(state, "alpha", {"kind": "nudge", "strand": "s1", "case": "hung", "text": f"n{i}"},

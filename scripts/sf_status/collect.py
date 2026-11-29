@@ -189,8 +189,13 @@ def cutoff_iso(now: float) -> str:
 
 
 def shown_notices(all_events: list[dict], cutoff: str) -> list[dict]:
-    """Notices of the event list as the board shows them: not older than cutoff, not obsolete,
-    not dismissed. Events carry their project; the list may span several projects."""
+    """Notices of the event list as the board shows them: the last MAX_NOTICES of _live_notices."""
+    return _live_notices(all_events, cutoff)[-MAX_NOTICES:]
+
+
+def _live_notices(all_events: list[dict], cutoff: str) -> list[dict]:
+    """Notices not older than cutoff, not obsolete, not dismissed, without the MAX_NOTICES cap.
+    Events carry their project; the list may span several projects."""
     answered = frozenset((str(e.get("project", "")), str(e.get("request_id", "")))
                          for e in all_events if e.get("kind") == "local_result")
     finished = {(str(e.get("project", "")), e["strand"]): str(e.get("time", "")) for e in all_events
@@ -199,7 +204,7 @@ def shown_notices(all_events: list[dict], cutoff: str) -> list[dict]:
                  for e in all_events if e.get("kind") == "dismiss"}
     return [e for e in all_events if e.get("kind") == "notice" and str(e.get("time", "")) >= cutoff
             and (str(e.get("project", "")), str(e.get("time", "")), str(e.get("title", ""))) not in dismissed
-            and not _obsolete(e, finished, answered)][-MAX_NOTICES:]
+            and not _obsolete(e, finished, answered)]
 
 
 def strand_sessions(projects: list[Project], sessions: list[tuple[str, str]]) -> dict[str, tuple[str, str | None]]:
@@ -263,7 +268,7 @@ def board_entry(project: str, evs: list[dict]) -> dict | None:
 def info_items(all_events: list[dict], since: str) -> list[dict]:
     """ignored, nudge and shown info-level notice events not older than `since`, newest first, at most INFO_MAX."""
     shown = {(str(e.get("project", "")), str(e.get("time", "")), str(e.get("title", "")))
-             for e in shown_notices(all_events, since) if e.get("level") == "info"}
+             for e in _live_notices(all_events, since) if e.get("level") == "info"}
     out = []
     for e in reversed(all_events):
         kind = e.get("kind")
