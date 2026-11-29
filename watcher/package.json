@@ -7,7 +7,7 @@
   "private": true,
   "license": "MIT",
   "scripts": {
-    "test": "node --test test/",
+    "test": "node --test \"test/*.test.js\"",
     "start": "electron .",
     "dist": "electron-builder --publish never",
     "pack": "electron-builder --dir --publish never"
