@@ -60,14 +60,17 @@ class Result:
 
 def build_argv(mode: str, model: str, schema: dict) -> list[str]:
     """dontAsk: only the --allowedTools entries run, every other call is a permission denial.
-    --tools "": no built-in tool exists in the session. The deny list is defence in depth."""
+    --tools: only the mode's artifact tools exist in the session, no built-in tool. The CLI counts the
+    artifact tools among the built-in ones, so an empty --tools would hide them too.
+    The deny list is defence in depth."""
     allowed = ALLOWED[mode]
+    names = ",".join(ARTIFACT + n for n in allowed)
     denied = OTHER_DENIED + tuple(ARTIFACT + n for n in ALL_ARTIFACT_TOOLS if n not in allowed)
     return ["claude", "-p", "--model", model, "--output-format", "json",
-            "--permission-mode", "dontAsk", "--tools", "",
+            "--permission-mode", "dontAsk", "--tools", names,
             "--json-schema", json.dumps(schema, sort_keys=True),
             "--max-turns", str(MAX_TURNS[mode]),
-            "--allowedTools", ",".join(ARTIFACT + n for n in allowed),
+            "--allowedTools", names,
             "--disallowedTools", ",".join(denied)]
 
 

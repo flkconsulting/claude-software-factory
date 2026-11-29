@@ -36,10 +36,13 @@ def test_upload_argv_only_upload_asset():
 @pytest.mark.parametrize("mode", sorted(pc.ALLOWED))
 def test_every_mode_is_tool_locked(mode):
     # dontAsk: only the --allowedTools entries run, anything else is a permission denial;
-    # --tools "": no built-in tool (Bash, Monitor, Read, ...) exists in the session at all.
+    # --tools: only the mode's artifact tools exist in the session, no built-in tool (Bash, Monitor,
+    # Read, ...). An empty --tools also hides the artifact tools (CLI 2.1.318), so it must name them.
     argv = build_argv(mode, "haiku", SCHEMA_WRITE)
     assert argv[argv.index("--permission-mode") + 1] == "dontAsk"
-    assert argv[argv.index("--tools") + 1] == ""
+    tools = argv[argv.index("--tools") + 1].split(",")
+    assert tools == [ARTIFACT + n for n in pc.ALLOWED[mode]]
+    assert tools == argv[argv.index("--allowedTools") + 1].split(",")
     assert "auto" not in argv and "bypassPermissions" not in argv
 
 
