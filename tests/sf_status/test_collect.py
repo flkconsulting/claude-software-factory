@@ -587,6 +587,24 @@ def test_info_ignored_and_nudge_last_24h(cfg, state, projects, fake):
     assert got[0]["project"] == "alpha" and got[0]["time"] == _ago(100).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def test_info_includes_shown_info_notices(cfg, state, projects, fake):
+    events.append(state, "alpha", {"kind": "notice", "strand": "a", "level": "info",
+                                   "title": "a: shown", "text": "hello"}, _ago(300))
+    events.append(state, "alpha", {"kind": "notice", "strand": "a", "level": "info",
+                                   "title": "a: gone", "text": "dismissed"}, _ago(250))
+    events.append(state, "alpha", {"kind": "notice", "strand": "a", "level": "warning",
+                                   "title": "a: warn", "text": "not info"}, _ago(200))
+    events.append(state, "alpha", {"kind": "notice", "strand": "a", "level": "info",
+                                   "title": "a: old", "text": "too old"}, _ago(25 * 3600))
+    events.append(state, "alpha", {"kind": "nudge", "strand": "s1", "case": "hung", "text": "nudged s1"}, _ago(100))
+    gone = _ago(250).strftime("%Y-%m-%dT%H:%M:%SZ")
+    events.append(state, "alpha", {"kind": "dismiss", "strand": "watcher", "notice_time": gone,
+                                   "notice_title": "a: gone"}, _ago(50))
+    got = collect.collect(cfg, projects, NOW).info
+    assert [(i["kind"], i["text"], i["strand"]) for i in got] == [
+        ("nudge", "nudged s1", "s1"), ("notice", "a: shown: hello", "a")]
+
+
 def test_info_at_most_20(cfg, state, projects, fake):
     for i in range(25):
         events.append(state, "alpha", {"kind": "nudge", "strand": "s1", "case": "hung", "text": f"n{i}"},

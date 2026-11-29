@@ -261,14 +261,22 @@ def board_entry(project: str, evs: list[dict]) -> dict | None:
 
 
 def info_items(all_events: list[dict], since: str) -> list[dict]:
-    """ignored and nudge events not older than `since`, newest first, at most INFO_MAX."""
+    """ignored, nudge and shown info-level notice events not older than `since`, newest first, at most INFO_MAX."""
+    shown = {(str(e.get("project", "")), str(e.get("time", "")), str(e.get("title", "")))
+             for e in shown_notices(all_events, since) if e.get("level") == "info"}
     out = []
     for e in reversed(all_events):
         kind = e.get("kind")
-        if kind not in ("ignored", "nudge") or str(e.get("time", "")) < since:
+        if kind not in ("ignored", "nudge", "notice") or str(e.get("time", "")) < since:
             continue
-        text = (f"{e.get('target')}: {e.get('reason')} ({e.get('source', 'cli')})"
-                if kind == "ignored" else str(e.get("text", "")))
+        if kind == "notice":
+            if (str(e.get("project", "")), str(e.get("time", "")), str(e.get("title", ""))) not in shown:
+                continue
+            text = f"{e.get('title')}: {e.get('text')}"
+        elif kind == "ignored":
+            text = f"{e.get('target')}: {e.get('reason')} ({e.get('source', 'cli')})"
+        else:
+            text = str(e.get("text", ""))
         out.append({"project": e.get("project"), "kind": kind, "time": e.get("time"),
                     "strand": e.get("strand"), "text": text})
         if len(out) == INFO_MAX:

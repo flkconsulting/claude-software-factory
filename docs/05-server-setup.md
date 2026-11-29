@@ -239,7 +239,7 @@ Added with the Watcher's image review, approvals and board (all additive, the fo
 - `reviews`: open image review rounds, one per strand (`project`, `strand`, `round`, `title`, images with captions).
 - `approvals`: open approvals of wave-plan rows (`project`, `short`, `strand`, why).
 - `board`: per project the latest note, the quota line and the lines for tomorrow.
-- `info`: `ignored` and `nudge` events of the last 24 hours, newest first.
+- `info`: `ignored`, `nudge` and info-level `notice` events of the last 24 hours, newest first.
 
 The keys `questions`, `tasks`, `train` and the ones above are read-only and additive; the format stays 1.
 

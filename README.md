@@ -226,7 +226,7 @@ Each item can carry buttons. Every button opens a confirmation dialog first (mad
 - Bilder laden, Abgenommen, Anmerkungen senden: for an image review (see [the server setup](docs/05-server-setup.md#image-review)). Bilder laden fetches the images read only; remarks per image and in general go to the strand word for word; Abgenommen accepts the round and wakes the supervisor.
 - Freigeben and Ablehnen (with a reason) on an approval of a wave-plan row: a grant writes `yes (<person>, <date>, watcher)` into the plan and commits it locally on the server.
 - A note to the supervisor (free text) from the project head.
-- Every one of these sends `--source watcher`; update the server before the Watcher. The window also shows the note, quota and tomorrow lines, cost against budget, the strand facts, task priority and `Link &ouml;ffnen` (https only), and the group `Info` (ignored actions and nudges).
+- Every one of these sends `--source watcher`; update the server before the Watcher. The window also shows the note, quota and tomorrow lines, cost against budget, the strand facts, task priority and `Link &ouml;ffnen` (https only), and the group `Info` (ignored actions, nudges and info notices).
 - Wegklicken: dismisses a notice (approval, decision or warning).
 
 After a successful send the item reads "gesendet, wartet auf Server" and disappears with the server's next run (the server's cron run, every three minutes). Until then it has no buttons; after an hour without confirmation the mark expires. If the server refuses (for example because you answered in a terminal in the meantime) or cannot be reached, the error appears at the item, nothing is marked as sent and the button works again. Only one action runs at a time.
