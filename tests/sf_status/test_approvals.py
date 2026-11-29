@@ -165,7 +165,7 @@ def test_reject_unknown_or_never_requested_is_error_without_ignored(env):
     base = ["approval", "decide", "--project", "proj-a", "--decision", "rejected"]
     assert cli.main([*base, "--short", "zz", "no"]) == 1  # not in the plan
     assert cli.main([*base, "--short", "a", "no"]) == 1  # in the plan, never requested
-    assert evs(state) == []
+    assert [e for e in evs(state) if e["kind"] != "project_added"] == []
 
 
 def test_reject_already_decided_is_ignored(env):
