@@ -15,6 +15,7 @@ from . import claude, target as target_mod
 from .config import PageConfig, page_dir
 
 GROUP_MAX = 50
+COLLECTIONS_MAX = 3  # 3 db_list + 1 db_write + the answer = 5 of 6 turns, one left for a nextCursor page
 UPLOAD_MAX = 10
 FAIL_LIMIT = 3
 PAUSE = timedelta(minutes=30)
@@ -113,10 +114,24 @@ def _send(cfg: PageConfig, state_dir: Path, group: list[dict]) -> tuple[bool, st
     return False, reason  # pragma: no cover
 
 
+def _chunks(part: list[dict]) -> list[list[dict]]:
+    """At most GROUP_MAX ops and COLLECTIONS_MAX collections per call (one db_list each fits the turn budget)."""
+    out: list[list[dict]] = []
+    for o in part:
+        col = o["path"].split("/", 1)[0]
+        if out and len(out[-1]) < GROUP_MAX and (
+                col in {x["path"].split("/", 1)[0] for x in out[-1]}
+                or len({x["path"].split("/", 1)[0] for x in out[-1]}) < COLLECTIONS_MAX):
+            out[-1].append(o)
+        else:
+            out.append([o])
+    return out
+
+
 def _groups(all_ops: list[dict]) -> list[list[dict]]:
     sets = [o for o in all_ops if o["op"] != "delete"]
     dels = [o for o in all_ops if o["op"] == "delete"]
-    return [chunk for part in (sets, dels) for chunk in (part[i:i + GROUP_MAX] for i in range(0, len(part), GROUP_MAX))]
+    return _chunks(sets) + _chunks(dels)
 
 
 def _missing_images(state_dir: Path, items: list[Project], t: target_mod.Target, assets: dict) -> list[dict]:

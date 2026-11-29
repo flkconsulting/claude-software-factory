@@ -300,3 +300,24 @@ def test_new_slug_drops_the_state_of_the_old_page(state, items, fake_claude):
     st = stored(state)
     assert st["slug"] == other.slug and st["seen"] == {"k": "done"} and st.get("assets", {}) == {}
     assert not {"write_fail", "read_fail", "read_pause_until"} & set(st)
+
+
+def test_one_call_touches_at_most_three_collections(state, items, fake_claude):
+    for kind in ({"kind": "question", "id": "s1-1", "question": "Q", "background": "b", "recommendation": "r"},
+                 {"kind": "task", "id": "t1", "title": "T", "why": "w"},
+                 {"kind": "notice", "level": "warning", "title": "N", "text": "x"},
+                 {"kind": "review_request", "round": 1, "title": "R",
+                  "images": [{"name": "01.png", "caption": "c", "sha256": SHA}]}):
+        events.append(state, "proj-a", {"strand": "s1", **kind}, NOW - MIN)
+    fake_claude.queue(ok(3), ok(3))
+    assert run(CFG, state, items, make_state(), NOW) == "page write: 6 ops (delta)"
+    cols = [block(c[1])["collections"] for c in fake_claude.calls]
+    assert cols == [["board", "notices", "questions"], ["reviews", "strands", "tasks"]]
+    assert all({o["path"].split("/")[0] for o in ops_of(c)} == set(block(c[1])["collections"])
+               for c in fake_claude.calls)
+
+
+def test_write_prompt_lists_every_page_of_a_collection():
+    from sf_status.page.claude import PROMPTS
+    text = (PROMPTS / "write.txt").read_text(encoding="utf-8")
+    assert "limit 1000" in text and "nextCursor" in text
