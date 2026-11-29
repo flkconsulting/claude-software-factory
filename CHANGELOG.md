@@ -5,6 +5,7 @@ All notable changes to this project are documented in this file.
 ## [Unreleased]
 
 ### Added
+- `watch.json` (additive): strands gain `topic`, `wave`, `order`, `model`, `progress`, `usd`; new top-level `projects`, `runs` and `cost`. `usage` gains `by_strand`; `sf-status start --order`; `launch` records the model in the `start` event; a project with `budget_usd_day` gets one `cost budget exceeded` notice per UTC day.
 - `watch.json` (format 1, additive): new keys `questions` (with background and recommendation), `tasks` (with strand and why) and `train` (candidates from `markers/train.json`) for the watcher's actions.
 - Software-Factory-Watcher, stage 1 (folder `watcher/`, Electron tray app, display only): shows per project what runs, what waits for you and what is finished, plus due reminders and the age of each server's data; one notification for new items; autostart; state only under `~/.claude/software-factory/watcher/`. Unsigned build; acceptance on macOS, CI builds and tests on macOS, Windows and Linux (job `watcher`, which now also runs `tests/sf_status/test_watch_act.py`).
 - `sf-status watch data|snapshot|show`: `data` prints the new read-only `watch.json` (format 1, written on each cron run); `snapshot` and `show` fetch all configured servers (JSON or text) and work without Electron.

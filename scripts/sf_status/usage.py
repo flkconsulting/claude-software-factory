@@ -7,7 +7,7 @@ import json
 from datetime import date, datetime, timezone
 from pathlib import Path
 
-from .projects import Project, project_for_path
+from .projects import Project, project_for_path, strand_for_path
 
 DEFAULT_ROOT = Path("~/.claude/projects")
 TOP_CONTEXT = 5
@@ -112,6 +112,8 @@ def summarize(transcripts_root: Path, day: date, prices: dict, projects: list[Pr
     by_project: dict[str, dict] = {}
     helpers: dict[str, int] = {}
     sessions: list[dict] = []
+    strands: dict[str, dict] = {}
+    strand_models: dict[str, dict[str, int]] = {}
     counter = {"bad": 0}
     start = datetime(day.year, day.month, day.day, tzinfo=timezone.utc).timestamp()
     root = Path(transcripts_root).expanduser()
@@ -128,6 +130,7 @@ def summarize(transcripts_root: Path, day: date, prices: dict, projects: list[Pr
         helper = "subagents" in f.parts
         mine = _blank()
         project = OTHER
+        mine_strand: set[str] = set()
         for model, u, cwd in _responses(f, day, counter):
             name = OTHER
             if isinstance(cwd, str) and cwd:
@@ -140,6 +143,21 @@ def summarize(transcripts_root: Path, day: date, prices: dict, projects: list[Pr
                 helpers[model] = helpers.get(model, 0) + 1
             else:
                 _add(mine, model, u, table)
+                found = strand_for_path(projects, Path(cwd)) if isinstance(cwd, str) and cwd else None
+                if found:
+                    key = f"{found[0]}/{found[1]}"
+                    _add(strands.setdefault(key, _blank()), model, u, table)
+                    counts = strand_models.setdefault(key, {})
+                    counts[model] = counts.get(model, 0) + 1
+                    mine_strand.add(key)
+        if mine_strand:
+            folder = f.parent / f.stem / "subagents"
+            try:
+                n = sum(1 for x in folder.glob("*.jsonl"))
+            except OSError:
+                n = 0
+            for key in mine_strand:
+                strands[key]["helpers"] = strands[key].get("helpers", 0) + n
         if not helper and mine["responses"]:
             sessions.append({"session": f.stem[:8], "project": project, "responses": mine["responses"],
                              "cache_read": mine["cache_read"]})
@@ -147,6 +165,9 @@ def summarize(transcripts_root: Path, day: date, prices: dict, projects: list[Pr
     return {"day": day.isoformat(),
             "by_model": {k: _rounded(v) for k, v in sorted(by_model.items())},
             "by_project": {k: _rounded(v) for k, v in sorted(by_project.items())},
+            "by_strand": {k: {"usd": None if v["usd"] is None else round(v["usd"], 4),
+                              "model": max(sorted(strand_models[k]), key=lambda m: strand_models[k][m]),
+                              "helpers": v.get("helpers", 0)} for k, v in sorted(strands.items())},
             "helper_share": {k: round(helpers.get(k, 0) / v["responses"], 3) for k, v in sorted(by_model.items())},
             "top_context": sessions[:TOP_CONTEXT],
             "unknown_lines": counter["bad"]}

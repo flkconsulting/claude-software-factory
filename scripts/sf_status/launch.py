@@ -64,7 +64,7 @@ def launch(cfg: ServerConfig, project: Project, short: str, model: str, worktree
         return _fail(f"cannot start tmux session {session}")
     try:
         events.append(Path(cfg.state_dir), project.name,
-                      {"kind": "start", "strand": short, "topic": topic,
+                      {"kind": "start", "strand": short, "topic": topic, "model": model,
                        "text": f"Strand started in tmux session {session} with model {model}."})
     except (OSError, ValueError) as e:
         return _fail(f"strand started but the start event was not written: {e}")

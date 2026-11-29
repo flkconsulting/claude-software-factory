@@ -16,6 +16,7 @@ from pathlib import Path
 
 from . import events
 from .collect import State
+from .projects import Project
 
 CELL_MAX = 200
 TEXT_MAX = 1000
@@ -381,14 +382,36 @@ def _train_items(state: State, train_marker) -> list[dict]:
     return out
 
 
-def watch_data(state: State, now: datetime, train_marker: dict | None = None) -> dict:
+def _cost(usage: dict | None) -> dict | None:
+    if not isinstance(usage, dict):
+        return None
+    models = usage.get("by_model") if isinstance(usage.get("by_model"), dict) else {}
+    usd = {k: v["usd"] for k, v in models.items() if isinstance(v, dict) and isinstance(v.get("usd"), (int, float))}
+    return {"usd_today": round(sum(usd.values()), 4),
+            "opus_usd": round(sum(v for k, v in usd.items() if "opus" in k), 4)}
+
+
+def _project_items(state: State, items: list[Project]) -> list[dict]:
+    by_project = state.usage.get("by_project") if isinstance(state.usage, dict) else None
+    out = []
+    for p in items:
+        usd = ((by_project or {}).get(p.name) or {}).get("usd") if isinstance(by_project, dict) else None
+        out.append({"project": p.name, "supervisor": bool(p.supervisor), "budget_usd_day": p.budget_usd_day,
+                    "usd_today": usd if isinstance(usd, (int, float)) else None})
+    return out
+
+
+def watch_data(state: State, now: datetime, train_marker: dict | None = None,
+               items: list[Project] | None = None) -> dict:
     """Read-only output for the Software-Factory-Watcher: strands, local steps, open questions and tasks, train, attention."""
-    return {
+    data = {
         "format": WATCH_FORMAT,
         "generated": _stamp(now),
         "strands": [{"project": v.project, "strand": v.strand, "state": v.state, "since": v.since,
                      "branch": v.branch or "", "waiting_for": _line(v.waiting_for, WATCH_TEXT_MAX),
-                     "text": _line(v.text, WATCH_TEXT_MAX), "stalled": bool(v.stalled)}
+                     "text": _line(v.text, WATCH_TEXT_MAX), "stalled": bool(v.stalled),
+                     "topic": _line(v.topic, WATCH_TEXT_MAX), "wave": v.wave, "order": v.order, "model": v.model,
+                     "progress": v.progress, "usd": v.usd}
                     for _, v in sorted(state.strands.items())],
         "local": [{"project": e.get("project"), "id": e.get("id"), "strand": e.get("strand"),
                    "step": e.get("step"), "branch": e.get("branch"), "commit": e.get("commit"),
@@ -402,7 +425,14 @@ def watch_data(state: State, now: datetime, train_marker: dict | None = None) ->
                   for t in _dicts(state.tasks)],
         "train": _train_items(state, train_marker),
         "attention": attention(state),
+        "projects": _project_items(state, items or []),
+        "runs": [{"start": r.get("start"), "end": r.get("end"), "result": r.get("result")}
+                 for r in _dicts(state.runs)[:5]],
     }
+    cost = _cost(state.usage)
+    if cost is not None:
+        data["cost"] = cost
+    return data
 
 
 def _atomic(path: Path, text: str) -> None:
@@ -427,11 +457,11 @@ def _load_train_marker(state_dir: Path) -> dict | None:
     return data if isinstance(data, dict) else None
 
 
-def write(state_dir, state: State, now: datetime) -> None:
+def write(state_dir, state: State, now: datetime, items: list[Project] | None = None) -> None:
     state_dir = Path(state_dir)
     state_dir.mkdir(parents=True, exist_ok=True)
     full = dataclasses.replace(state, triggers=_load_triggers(state_dir))
     _atomic(state_dir / "STATUS.md", render_markdown(full, now))
     _atomic(state_dir / "status.html", render_html(full, now))
     _atomic(state_dir / "attention.json", json.dumps(attention(state), ensure_ascii=False, indent=1) + "\n")
-    _atomic(state_dir / "watch.json", json.dumps(watch_data(state, now, _load_train_marker(state_dir)), ensure_ascii=False, indent=1) + "\n")
+    _atomic(state_dir / "watch.json", json.dumps(watch_data(state, now, _load_train_marker(state_dir), items), ensure_ascii=False, indent=1) + "\n")

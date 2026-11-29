@@ -10,7 +10,7 @@ from dataclasses import fields
 from pathlib import Path
 from typing import Callable
 
-from . import checks, collect, effects, events, launch, planning, projects, render, supervisor, train, wake
+from . import budget, checks, collect, effects, events, launch, planning, projects, render, supervisor, train, wake
 from .config import DEFAULT_STATE_DIR, ServerConfig, load_server_config
 from .planning import load_releases, load_tickets
 
@@ -109,6 +109,7 @@ def _add_start(sub) -> None:
     _common(p)
     p.add_argument("--topic", required=True)
     p.add_argument("--wave")
+    p.add_argument("--order", type=int)
     _text(p)
 
 
@@ -116,6 +117,8 @@ def _run_start(args) -> int:
     ev = {"kind": "start", "strand": args.strand, "topic": args.topic, "text": args.text}
     if args.wave is not None:
         ev["wave"] = args.wave
+    if args.order is not None:
+        ev["order"] = args.order
     return _finish(_emit(args, ev))
 
 
@@ -731,7 +734,8 @@ def _run_run(args) -> int:
         now = effects.now()
         items = projects.load(state_dir)
         state = collect.collect(cfg, items, now.timestamp())
-        render.write(state_dir, state, now)
+        budget.check(state_dir, items, state.usage, now)
+        render.write(state_dir, state, now, items)
         if not args.dry_run:
             try:
                 train.process_answers(cfg, items, state_dir, now)

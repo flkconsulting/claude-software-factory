@@ -531,3 +531,20 @@ def test_state_train_only_with_train_on(cfg, state, projects, fake):
     assert len(got) == 1 and got[0]["project"] == "alpha"
     assert (got[0]["in"], got[0]["working"], got[0]["waiting"], got[0]["on_test"]) == (0, 0, 0, [])
     assert not (state / "markers" / "train.json").exists()
+
+
+def test_strand_view_has_start_fields(cfg, state, projects, fake):
+    events.append(state, "alpha", {"kind": "start", "strand": "s1", "topic": "Login", "text": "t",
+                                   "wave": "2", "order": 1, "model": "sonnet"})
+    report(state, "s1", progress=20)
+    report(state, "s1", progress=40)
+    report(state, "s1", text="no progress here")
+    view = collect.collect(cfg, projects, NOW).strands["alpha/s1"]
+    assert (view.topic, view.wave, view.order, view.model, view.progress) == ("Login", "2", "1", "sonnet", 40)
+    assert view.usd is None
+
+
+def test_strand_view_without_start_has_defaults(cfg, state, projects, fake):
+    report(state, "s2")
+    view = collect.collect(cfg, projects, NOW).strands["alpha/s2"]
+    assert (view.topic, view.wave, view.order, view.model, view.progress) == ("", "", "", "", None)

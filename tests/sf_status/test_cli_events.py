@@ -491,3 +491,11 @@ def test_train_question_refuses_bad_date_train_off_no_candidates(env, tmp_path, 
     (tmp_path / "repo" / "planning" / "RELEASES.md").write_text(
         "## Versions\n\n| version | line | state |\n| - | - | - |\n")
     assert cli.main(_tq()) == 1
+
+
+def test_start_order(env):
+    assert cli.main(["start", "--project", "p", "--strand", "a", "--topic", "t", "--order", "2", "x"]) == 0
+    assert cli.main(["start", "--project", "p", "--strand", "b", "--topic", "t", "x"]) == 0
+    evs = [e for e in events.read(env, "p")[0] if e["kind"] == "start"]
+    assert evs[0]["order"] == 2 and "order" not in evs[1]
+    assert cli.main(["start", "--project", "p", "--strand", "c", "--topic", "t", "--order", "0", "x"]) == 2

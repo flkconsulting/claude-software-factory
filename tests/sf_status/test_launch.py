@@ -64,6 +64,7 @@ def test_launch_command_line(cfg, project, worktree, fake):
     assert "dangerously" not in command
     evs, _ = events.read(Path(cfg.state_dir), "demo")
     assert [e["kind"] for e in evs] == ["start"] and evs[0]["strand"] == "alpha" and evs[0]["topic"] == "topic"
+    assert evs[0]["model"] == "sonnet"
 
 
 def test_launch_quotes_paths(cfg, project, tmp_path, fake):

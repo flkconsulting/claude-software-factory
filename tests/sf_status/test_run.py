@@ -177,3 +177,16 @@ def test_full_cycle_due_question_answer_row_trigger(env, tmp_path, monkeypatch):
     assert "approved:zug-2-1-0" in ids and "answer:train-2026-12-01" not in ids
     assert 'yes - "ja, 2.1.0"' in (folder / "planning" / "wave-plan.md").read_text()
     assert env.spawned
+
+
+def test_run_order_collect_budget_render(env, monkeypatch):
+    from sf_status import budget, collect, render
+    env.configure(enabled=True)
+    env.register()
+    calls = []
+    fake_state = collect.State(usage={"by_project": {}})
+    monkeypatch.setattr(collect, "collect", lambda *a, **k: calls.append("collect") or fake_state)
+    monkeypatch.setattr(budget, "check", lambda sd, items, usage, now: calls.append(("budget", usage, len(items))))
+    monkeypatch.setattr(render, "write", lambda sd, st, now, items=None: calls.append(("render", len(items))))
+    assert cli.main(["run", "--dry-run"]) == 0
+    assert calls == ["collect", ("budget", {"by_project": {}}, 1), ("render", 1)]

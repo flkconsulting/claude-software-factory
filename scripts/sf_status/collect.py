@@ -37,6 +37,12 @@ class StrandView:
     text: str = ""
     stalled: bool = False
     waiting_for: str = ""
+    topic: str = ""
+    wave: str = ""
+    order: str = ""
+    model: str = ""
+    progress: int | None = None
+    usd: float | None = None
 
 
 @dataclass
@@ -75,14 +81,20 @@ def _last_reports(evs: list[dict]) -> dict[str, dict]:
     return last
 
 
-def _strand_view(project: str, strand: str, reports: list[dict]) -> StrandView:
-    since, state, branch = "", "", None
+def _strand_view(project: str, strand: str, reports: list[dict], start: dict | None = None) -> StrandView:
+    since, state, branch, progress = "", "", None, None
     for e in reports:
         if e.get("state") != state:
             state, since = e.get("state", ""), e.get("time", "")
         branch = e.get("branch") or branch
+        if isinstance(e.get("progress"), int):
+            progress = e["progress"]
+    start = start or {}
     return StrandView(project, strand, state, since, branch, str(reports[-1].get("text", "")),
-                      waiting_for=str(reports[-1].get("waiting_for") or ""))
+                      waiting_for=str(reports[-1].get("waiting_for") or ""),
+                      topic=str(start.get("topic") or ""), wave=str(start.get("wave") or ""),
+                      order=str(start.get("order") or ""), model=str(start.get("model") or ""),
+                      progress=progress)
 
 
 def _read_reports(state_dir: Path, project: str) -> list[tuple[str, str]]:
@@ -354,7 +366,10 @@ def collect(cfg: ServerConfig, projects: list[Project], now: float,
         evs = load_events(p.name)
         all_events.extend(evs)
         by_strand: dict[str, list[dict]] = {}
+        last_start: dict[str, dict] = {}
         for e in evs:
+            if e.get("kind") == "start" and isinstance(e.get("strand"), str):
+                last_start[e["strand"]] = e
             if e.get("kind") == "report" and e.get("strand"):
                 by_strand.setdefault(e["strand"], []).append(e)
             elif e.get("kind") == "task" and isinstance(e.get("id"), str):
@@ -372,7 +387,7 @@ def collect(cfg: ServerConfig, projects: list[Project], now: float,
                           "commit": req.get("commit", ""), "since": req.get("time", ""),
                           "last_result": last_result.get(str(req.get("strand", "")), "")})
         for strand, reps in by_strand.items():
-            view = _strand_view(p.name, strand, reps)
+            view = _strand_view(p.name, strand, reps, last_start.get(strand))
             m = marker.get(f"{p.name}-{strand}", {})
             view.stalled = bool(m.get("reported")) and not m.get("gone") and view.state in ("running", "waiting")
             result.strands[f"{p.name}/{strand}"] = view
@@ -406,4 +421,8 @@ def collect(cfg: ServerConfig, projects: list[Project], now: float,
             result.usage = usage_mod.summarize(root, when.date(), usage_mod.load_prices(PRICES_FILE), projects)
         except Exception:  # the report is optional; a changed transcript format must not stop the run
             result.usage = None
+    by_strand = (result.usage or {}).get("by_strand") or {}
+    for key, view in result.strands.items():
+        usd = (by_strand.get(key) or {}).get("usd")
+        view.usd = usd if isinstance(usd, (int, float)) else None
     return result

@@ -399,7 +399,7 @@ def test_watch_data_lists_all_strands_and_local():
     assert [s["strand"] for s in got["strands"]] == ["s1", "s2", "s3"]
     assert by["s3"]["waiting_for"] == "human" and by["s3"]["stalled"] is True
     assert by["s2"]["branch"] == "" and by["s1"]["branch"] == "feature/x"
-    assert set(by["s1"]) == {"project", "strand", "state", "since", "branch", "waiting_for", "text", "stalled"}
+    assert {"project", "strand", "state", "since", "branch", "waiting_for", "text", "stalled"} <= set(by["s1"])
     assert list(got["local"][0]) == ["project", "id", "strand", "step", "branch", "commit", "since"]
     assert got["attention"] == render.attention(_watch_state())
 
@@ -467,3 +467,39 @@ def test_write_watch_json_includes_train(tmp_path):
     render.write(tmp_path, s, NOW)
     got = json.loads((tmp_path / "watch.json").read_text())
     assert got["train"] == [{"project": "proj-a", "id": "train-2026-12-01", "candidates": ["2.1.0"]}]
+
+
+def test_watch_data_old_reader_ignores_new_fields():
+    got = render.watch_data(_watch_state(), NOW)
+    s1 = {s["strand"]: s for s in got["strands"]}["s1"]
+    assert (s1["project"], s1["state"], s1["branch"], s1["waiting_for"], s1["stalled"]) == (
+        "alpha", "running", "feature/x", "", False)
+    new = {"topic", "wave", "order", "model", "progress", "usd"}
+    assert new <= set(s1) and s1["progress"] is None and s1["usd"] is None
+    assert [k for k in got if k in ("format", "generated", "strands", "local", "questions", "tasks", "train",
+                                    "attention")] == ["format", "generated", "strands", "local", "questions",
+                                                      "tasks", "train", "attention"]
+    assert got["projects"] == [] and len(got["runs"]) == 1 and "cost" not in got
+
+
+def test_watch_data_projects_runs_cost():
+    from sf_status.projects import Project
+    s = make_state()
+    s.usage = {"by_model": {"claude-opus-5-5": {"usd": 3.0}, "claude-sonnet-5-5": {"usd": 1.5},
+                            "claude-x": {"usd": None}},
+               "by_project": {"alpha": {"usd": 4.5}}}
+    s.runs = [{"start": f"2026-11-22T0{i}:00:00Z", "end": "e", "result": "ok", "exit": 0} for i in range(7)]
+    items = [Project(name="alpha", title="A", folder="/w/alpha", supervisor=True, budget_usd_day=5.0),
+             Project(name="beta", title="B", folder="/w/beta")]
+    got = render.watch_data(s, NOW, items=items)
+    assert got["cost"] == {"usd_today": 4.5, "opus_usd": 3.0}
+    assert got["projects"] == [
+        {"project": "alpha", "supervisor": True, "budget_usd_day": 5.0, "usd_today": 4.5},
+        {"project": "beta", "supervisor": False, "budget_usd_day": None, "usd_today": None}]
+    assert len(got["runs"]) == 5 and set(got["runs"][0]) == {"start", "end", "result"}
+
+
+def test_write_passes_items(tmp_path):
+    from sf_status.projects import Project
+    render.write(tmp_path, make_state(), NOW, [Project(name="alpha", title="A", folder="/w/alpha")])
+    assert json.loads((tmp_path / "watch.json").read_text())["projects"][0]["project"] == "alpha"
