@@ -304,3 +304,18 @@ def test_note_to_supervisor_ignored_without_supervisor(cfg, state, proj):
 def test_follow_up_due_trigger(cfg, state, proj):
     events.append(state, "alpha", {"kind": "follow_up_due", "strand": "s1", "follow_up_id": "fu-1"}, T0)
     assert run(cfg, [proj], state, T0) == ["follow-up:fu-1", "safety"]
+
+
+def test_review_accepted_wakes_supervisor_project_only(tmp_path, proj):
+    from sf_status import review
+    cfg = ServerConfig(enabled=True, state_dir=tmp_path, usage_report=False)
+    events.append(tmp_path, "alpha", {"kind": "review_request", "strand": "s1", "round": 2, "title": "T",
+                                      "images": [{"name": "01.png", "caption": "", "sha256": "0" * 64}]}, T0)
+    events.append(tmp_path, "alpha", {"kind": "review", "strand": "s1", "round": 1, "status": "remarks",
+                                      "remarks": True}, T0)
+    events.append(tmp_path, "alpha", {"kind": "review", "strand": "s2", "round": 3, "status": "accepted"}, T0)
+    got = wake.collect_triggers(cfg, [proj], tmp_path, T0)
+    assert "review:s2:3" in got and not any(t.startswith("review:s1") for t in got)
+    other = Project(name="beta", title="B", folder=proj.folder)
+    events.append(tmp_path, "beta", {"kind": "review", "strand": "s2", "round": 3, "status": "accepted"}, T0)
+    assert "review:s2:3" not in wake.collect_triggers(cfg, [other], tmp_path, T0)

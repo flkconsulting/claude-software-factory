@@ -190,3 +190,16 @@ def test_run_order_collect_budget_render(env, monkeypatch):
     monkeypatch.setattr(render, "write", lambda sd, st, now, items=None: calls.append(("render", len(items))))
     assert cli.main(["run", "--dry-run"]) == 0
     assert calls == ["collect", ("budget", {"by_project": {}}, 1), ("render", 1)]
+
+
+def test_run_calls_review_process_after_train_but_not_in_dry_run(env, monkeypatch):
+    from sf_status import review, train
+    env.configure(enabled=True)
+    env.register()
+    calls = []
+    monkeypatch.setattr(train, "process_answers", lambda *a: calls.append("train"))
+    monkeypatch.setattr(review, "process", lambda *a: calls.append("review"))
+    assert cli.main(["run", "--dry-run"]) == 0
+    assert calls == []
+    assert cli.main(["run"]) == 0
+    assert calls == ["train", "review"]

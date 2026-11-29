@@ -430,6 +430,7 @@ def watch_data(state: State, now: datetime, train_marker: dict | None = None,
         "projects": _project_items(state, items or []),
         "board": _dicts(state.board),
         "info": _dicts(state.info),
+        "reviews": _dicts(state.reviews),
         "runs": [{"start": r.get("start"), "end": r.get("end"), "result": r.get("result")}
                  for r in _dicts(state.runs)[:5]],
     }

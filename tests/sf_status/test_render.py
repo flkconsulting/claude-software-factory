@@ -524,3 +524,10 @@ def test_write_passes_items(tmp_path):
     from sf_status.projects import Project
     render.write(tmp_path, make_state(), NOW, [Project(name="alpha", title="A", folder="/w/alpha")])
     assert json.loads((tmp_path / "watch.json").read_text())["projects"][0]["project"] == "alpha"
+
+
+def test_watch_data_reviews():
+    rev = {"project": "alpha", "strand": "s1", "round": 1, "title": "T", "since": "2026-11-22T10:00:00Z",
+           "images": [{"name": "01.png", "caption": "c"}]}
+    assert render.watch_data(make_state(reviews=[rev]), NOW)["reviews"] == [rev]
+    assert render.watch_data(make_state(), NOW)["reviews"] == []

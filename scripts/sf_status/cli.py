@@ -10,7 +10,7 @@ from dataclasses import fields
 from pathlib import Path
 from typing import Callable
 
-from . import budget, checks, collect, effects, events, launch, planning, projects, render, supervisor, train, wake
+from . import budget, checks, collect, effects, events, launch, planning, projects, render, review, supervisor, train, wake
 from .config import DEFAULT_STATE_DIR, ServerConfig, load_server_config
 from .planning import load_releases, load_tickets
 
@@ -429,6 +429,77 @@ def _run_follow_up(args) -> int:
     ev = {"kind": "follow_up", "strand": args.strand, "id": args.id, "on": args.on, "step": args.step,
           "who": args.who}
     return _finish(_emit(args, ev))
+
+
+def _add_review(sub) -> None:
+    p = sub.add_parser("review", help="image review rounds: request, show an image, decide")
+    rsub = p.add_subparsers(dest="review_command", required=True)
+    r = rsub.add_parser("request", help="start a review round with PNG images; prints the round")
+    _common(r)
+    r.add_argument("--title", required=True)
+    r.add_argument("--image", action="append", required=True, metavar="FILE")
+    r.add_argument("--caption", action="append", required=True)
+    i = rsub.add_parser("image", help="write one image of a round to stdout")
+    _common(i)
+    i.add_argument("--round", type=int, required=True)
+    i.add_argument("--name", required=True)
+    d = rsub.add_parser("decide", help="accept a round or send remarks (human only)")
+    _common(d)
+    d.add_argument("--round", type=int, required=True)
+    d.add_argument("--status", required=True, choices=events.REVIEW_STATUSES)
+    d.add_argument("--remarks", help='JSON {"general": "...", "images": {"01.png": "..."}}')
+    _add_source(d)
+
+
+def _run_review(args) -> int:
+    if args.review_command == "decide" and os.environ.get("SF_SOURCE") == "supervisor":
+        print("sf-status: image review decisions come from the human, never from the supervisor", file=sys.stderr)
+        return 2
+    cfg = _config()
+    if cfg is None:
+        return 1
+    state_dir = Path(cfg.state_dir)
+    if not _registered(state_dir, args.project):
+        return 1
+    try:
+        if args.review_command == "request":
+            if len(args.image) != len(args.caption):
+                print("sf-status: give one --caption per --image", file=sys.stderr)
+                return 2
+            if args.strand in ("supervisor", projects.SYSTEM_STRAND):
+                print(f"sf-status: strand id {args.strand!r} is reserved", file=sys.stderr)
+                return 2
+            stored = review.request(state_dir, args.project, args.strand, args.title,
+                                    [(Path(f), c) for f, c in zip(args.image, args.caption)],
+                                    datetime.now(timezone.utc))
+            print(stored["round"])
+            return 0
+        if args.review_command == "image":
+            data = review.image_bytes(state_dir, args.project, args.strand, args.round, args.name)
+            sys.stdout.buffer.write(data)
+            sys.stdout.buffer.flush()
+            return 0
+        remarks = None
+        if args.remarks is not None:
+            try:
+                remarks = json.loads(args.remarks)
+            except ValueError:
+                print("sf-status: --remarks is not valid JSON", file=sys.stderr)
+                return 2
+            if not isinstance(remarks, dict):
+                print("sf-status: --remarks must be a JSON object", file=sys.stderr)
+                return 2
+        reason = review.decide(state_dir, args.project, args.strand, args.round, args.status, remarks,
+                               args.source, datetime.now(timezone.utc))
+    except ValueError as e:
+        print(f"sf-status: {e}", file=sys.stderr)
+        return 1 if args.review_command == "image" or "no review round" in str(e) else 2
+    except OSError as e:
+        print(f"sf-status: {e}", file=sys.stderr)
+        return 1
+    if reason is not None:
+        return _ignored(args, f"review:{args.strand}:{args.round}", args.source, reason)
+    return 0
 
 
 def _add_attention(sub) -> None:
@@ -884,6 +955,7 @@ def _run_run(args) -> int:
                 train.process_answers(cfg, items, state_dir, now)
             except Exception as e:  # a failing train step must not stop the rest of the run
                 _log(state_dir, f"train answers failed: {type(e).__name__}: {_one_line(str(e))}")
+            review.process(cfg, items, state_dir, now)  # never raises
         triggers = wake.collect_triggers(cfg, items, state_dir, now)
         if args.dry_run:
             _log(state_dir, f"dry run: would raise {len(triggers)} triggers: {', '.join(triggers) or 'none'}")
@@ -1099,6 +1171,7 @@ COMMANDS: dict[str, tuple[Callable, Callable[[argparse.Namespace], int]]] = {
     "quota": (_add_quota, _run_quota),
     "tomorrow": (_add_tomorrow, _run_tomorrow),
     "follow-up": (_add_follow_up, _run_follow_up),
+    "review": (_add_review, _run_review),
     "attention": (_add_attention, _run_attention),
     "watch": (_add_watch, _run_watch),
     "backport": (_add_backport, _run_backport),
