@@ -258,6 +258,31 @@ def test_resend_sends_only_pointer_of_existing_followup(cfg, project, worktree, 
     assert launch.resend(cfg, project, "alpha", 2, wait_s=0) == 1
 
 
+def test_resend_not_arriving_is_not_delivered_by_old_pointer(cfg, project, worktree, fake, monkeypatch, capsys):
+    sf = start_file(cfg)
+    live(fake, worktree)
+    assert launch.deliver(cfg, project, "alpha", "First", wait_s=0) == 0
+    fake.deliver_ok = False  # the new send does not show up; the old pointer stays in history
+    clock = Clock()
+    monkeypatch.setattr(launch.time, "monotonic", lambda: clock.now)
+    monkeypatch.setattr(launch.time, "sleep", clock.sleep)
+    assert launch.resend(cfg, project, "alpha", 1, wait_s=5) == 1
+    assert f"Read follow-up 1 in {sf}." in fake.pane
+    evs, _ = events.read(Path(cfg.state_dir), "demo")
+    assert [e["kind"] for e in evs] == ["delivered", "undelivered"]
+
+
+def test_resend_pointer_stuck_in_field_sends_only_enter(cfg, project, worktree, fake, monkeypatch):
+    sf = start_file(cfg)
+    live(fake, worktree)
+    assert launch.deliver(cfg, project, "alpha", "First", wait_s=0) == 0
+    fake.sent.clear()
+    fake.field = f"{SEP}\n\u276f Read follow-up 1 in {sf}.\n{SEP}\n"
+    monkeypatch.setattr(effects, "send_enter", lambda s: fake.enters.append(s) or setattr(fake, "field", "") or True)
+    assert launch.resend(cfg, project, "alpha", 1, wait_s=0) == 0
+    assert fake.sent == [] and fake.enters == ["demo-alpha"]
+
+
 def test_deliver_without_session(cfg, project, fake, capsys):
     start_file(cfg)
     assert launch.deliver(cfg, project, "alpha", "x", wait_s=0) == 1
