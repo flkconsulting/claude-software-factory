@@ -19,7 +19,7 @@ from .. import cli, events
 from ..projects import Project
 from . import claude, target as target_mod
 from .config import PageConfig, page_dir
-from .write import FAIL_LIMIT, PAUSE, _num, _save, notify, state_path
+from .write import FAIL_LIMIT, PAUSE, _num, _save, load_state, notify
 
 COLLECTIONS = ["questions", "tasks", "notices", "reviews", "approvals"]
 HIT_MINUTES = 5
@@ -162,7 +162,7 @@ def parse(entries: list, index: dict) -> tuple[list[Action], int]:
 
 
 def due(cfg: PageConfig, state_dir: Path, now: datetime) -> bool:
-    st = events.load_json(state_path(Path(state_dir)))
+    st = load_state(Path(state_dir), cfg.slug)[0]
     ts = now.timestamp()
     if ts < _num(st.get("read_pause_until")):
         return False
@@ -216,7 +216,7 @@ def _fail(state_dir: Path, items: list[Project], st: dict, reason: str, now: dat
 
 def _read(cfg: PageConfig, state_dir: Path, items: list[Project], state, now: datetime, only_mark: bool) -> str:
     state_dir = Path(state_dir)
-    st = events.load_json(state_path(state_dir))
+    st = load_state(state_dir, cfg.slug)[0]
     st["last_read"] = now.timestamp()
     entries, reason = _fetch(cfg, state_dir)
     if entries is None:

@@ -283,3 +283,20 @@ def test_upload_failure_does_not_block_the_delta(state, items, fake_claude):
 def test_dry_run_calls_nothing(state, items, fake_claude):
     r = run(CFG, state, items, make_state(), NOW, dry_run=True)
     assert r == "would write: 2 ops (full)" and fake_claude.calls == [] and not (state / "page").exists()
+
+
+def test_new_slug_drops_the_state_of_the_old_page(state, items, fake_claude):
+    first_write(state, items, fake_claude)
+    st = stored(state)
+    assert st["slug"] == SLUG
+    st.update({"assets": {SHA: "old-asset"}, "seen": {"k": "done"}, "write_fail": {"hash": "h", "n": 2},
+               "pause_until": 0, "read_fail": {"n": 2}, "read_pause_until": 0})
+    (state / "page" / "state.json").write_text(json.dumps(st))
+    other = PageConfig(slug="fedc3210-0123-0123-0123-0123456789ab")
+    fake_claude.queue(ok(2))
+    r = run(other, state, items, make_state(), NOW + MIN)  # same content, new page: full write, not "current"
+    assert r == "page write: 2 ops (delta)"
+    assert {o["path"] for o in ops_of(fake_claude.calls[1])} == {"board/state", "strands/proj-a-s1"}
+    st = stored(state)
+    assert st["slug"] == other.slug and st["seen"] == {"k": "done"} and st.get("assets", {}) == {}
+    assert not {"write_fail", "read_fail", "read_pause_until"} & set(st)

@@ -229,7 +229,8 @@ def test_read_interval_and_five_minutes_after_hit(env, items):
     (env / "page" / "state.json").write_text(json.dumps({"last_read": NOW.timestamp(), "last_hit": NOW.timestamp()}))
     assert not due(CFG, env, NOW + 4 * MIN) and due(CFG, env, NOW + 5 * MIN)
     assert due(CFG, env, NOW + 10 * MIN)
-    (env / "page" / "state.json").write_text(json.dumps({"last_read": 0, "read_pause_until": NOW.timestamp() + 60}))
+    (env / "page" / "state.json").write_text(json.dumps({"slug": SLUG, "last_read": 0,
+                                                             "read_pause_until": NOW.timestamp() + 60}))
     assert not due(CFG, env, NOW) and due(CFG, env, NOW + 2 * MIN)
 
 
@@ -391,3 +392,10 @@ def test_reopened_approval_old_rejection_not_recorded_again(filled, items, fake_
     fake_claude.queue(read_ok(entry("approvals/proj-a-b2", decision={"value": "approved", "at": _iso(NOW + 11 * MIN)})))
     step(filled, items, at=NOW + 40 * MIN)
     assert [e["decision"] for e in kinds(filled, "approval")] == ["rejected", "approved"]
+
+
+def test_read_state_of_another_page_is_dropped(env, items):
+    (env / "page").mkdir()
+    (env / "page" / "state.json").write_text(json.dumps({"slug": "fedc3210-0123-0123-0123-0123456789ab",
+                                                         "last_read": 0, "read_pause_until": NOW.timestamp() + 60}))
+    assert due(CFG, env, NOW)

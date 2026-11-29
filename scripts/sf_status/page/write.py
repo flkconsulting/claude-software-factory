@@ -22,8 +22,23 @@ NOTICE_TITLE = "Seite nicht beschreibbar"
 NOTICE_TEXT_MAX = 300
 
 
+# what belongs to one page; a new slug starts without it (`seen` stays, `page baseline` covers a page with answers)
+SLUG_BOUND = ("written", "written_hash", "assets", "write_fail", "pause_until", "read_fail", "read_pause_until")
+
+
 def state_path(state_dir: Path) -> Path:
     return page_dir(state_dir) / "state.json"
+
+
+def load_state(state_dir: Path, slug: str) -> tuple[dict, bool]:
+    """(state.json for the page `slug`, whether the state of another or an unnamed page was dropped). Never writes."""
+    st = events.load_json(state_path(Path(state_dir)))
+    if st.get("slug") == slug:
+        return st, False
+    for k in SLUG_BOUND:
+        st.pop(k, None)
+    st["slug"] = slug
+    return st, True
 
 
 def notice_project(items: list[Project]) -> str | None:
@@ -170,7 +185,9 @@ def run(cfg: PageConfig, state_dir: Path, items: list[Project], state, now: date
     if not cfg.enabled:
         return ""
     state_dir = Path(state_dir)
-    st = events.load_json(state_path(state_dir))
+    st, rebound = load_state(state_dir, cfg.slug)
+    if rebound and not dry_run:
+        _save(state_dir, st)  # target.build reads the asset ids from state.json
     t = target_mod.build(state_dir, items, state, now)
     written = st.get("written") if isinstance(st.get("written"), dict) else {}
     ts = now.timestamp()
