@@ -91,7 +91,7 @@ def test_task_and_notice():
     y = {i["key"]: i for i in _proj(_snap(_data(attention=att)))["yours"]}
     assert (y["s/p/task/t1"]["kind"], y["s/p/task/t1"]["title"]) == ("task", "Mach")
     n = y["s/p/notice/T1/Achtung"]
-    assert (n["kind"], n["title"], n["detail"]) == ("notice", "Achtung", "warning")
+    assert (n["kind"], n["title"], n["detail"]) == ("notice", "Achtung", "Warnung")
 
 
 def test_local_request():
@@ -270,6 +270,16 @@ def test_train_item_with_candidates():
     assert it["ref"] == {"server": "s", "project": "p", "id": "train-1", "candidates": ["1.0", "1.1"]}
 
 
+def test_train_item_gets_background_when_present():
+    att = _att(questions=[{"project": "p", "id": "train-1", "question": "Frei?"},
+                          {"project": "p", "id": "train-2", "question": "Frei?"}])
+    data = _data(attention=att)
+    data["questions"] = [{"project": "p", "id": "train-1", "background": "Fixes for 1.0"}]
+    items = _yours(_snap(data))
+    assert items["s/p/question/train-1"]["background"] == "Fixes for 1.0"
+    assert "background" not in items["s/p/question/train-2"]
+
+
 def test_train_item_without_candidates_no_action():
     data = _data(attention=_att(questions=[{"project": "p", "id": "train-1", "question": "Frei?"}]))
     it = _yours(_snap(data))["s/p/question/train-1"]
@@ -438,3 +448,19 @@ def test_supervisor_time_is_local(monkeypatch):
     finally:
         monkeypatch.undo()
         time.tzset()
+
+
+def test_notice_level_labels_german_and_unknown_empty():
+    notices = [{"project": "p", "strand": "a", "time": f"T{n}", "level": lv, "title": f"t{n}"}
+               for n, lv in enumerate(["approval", "decision", "warning", "info", "weird"])]
+    items = _yours(_snap(_data(attention=_att(notices=notices))))
+    assert [items[f"s/p/notice/T{n}/t{n}"]["detail"] for n in range(5)] == [
+        "Freigabe", "Entscheidung", "Warnung", "Info", ""]
+
+
+def test_info_group_takes_notice_kind():
+    data = _data()
+    data["info"] = [{"project": "p", "kind": "notice", "time": "T1", "strand": "a", "text": "t: hello"},
+                    {"project": "p", "kind": "other", "time": "T2", "text": "x"}]
+    info = _proj(_snap(data))["info"]
+    assert [(i["kind"], i["title"]) for i in info] == [("notice", "t: hello")]

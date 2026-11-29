@@ -120,6 +120,9 @@ def _strand_base(srv: str, s: dict, now: datetime) -> dict | None:
     return None
 
 
+NOTICE_LEVELS = {"approval": "Freigabe", "decision": "Entscheidung", "warning": "Warnung", "info": "Info"}
+
+
 def _server_items(srv: str, st: ServerState, now: datetime) -> list[dict]:
     data = st.data if isinstance(st.data, dict) else {}
     out: list[dict | None] = []
@@ -145,6 +148,9 @@ def _server_items(srv: str, st: ServerState, now: datetime) -> list[dict]:
             cands = train.get((p, qid), {}).get("candidates")
             cands = [c for c in cands if isinstance(c, str)] if isinstance(cands, list) else []
             it["candidates"] = cands
+            bg = str(details.get((p, qid), {}).get("background") or "")
+            if bg:
+                it["background"] = bg
             ref["candidates"] = list(cands)
             if cands:
                 it["actions"] = ["approve", "suspend"]
@@ -176,7 +182,7 @@ def _server_items(srv: str, st: ServerState, now: datetime) -> list[dict]:
     for n in _dicts(att.get("notices")):
         p = n.get("project")
         it = _item(f"{srv}/{p}/notice/{n.get('time')}/{n.get('title')}", p, "yours", "notice",
-                   n.get("title"), n.get("level"), n.get("time"), srv)
+                   n.get("title"), NOTICE_LEVELS.get(n.get("level"), ""), n.get("time"), srv)
         it["ref"] = {"server": srv, "project": p, "time": n.get("time"), "title": n.get("title")}
         it["actions"] = ["dismiss"]
         out.append(it)
@@ -256,7 +262,7 @@ def _info_items(srv: str, data: dict) -> list[dict]:
     out = []
     for i in _dicts(data.get("info")):
         kind, p = i.get("kind"), i.get("project")
-        if kind not in ("ignored", "nudge"):
+        if kind not in ("ignored", "nudge", "notice"):
             continue
         out.append(_item(f"{srv}/{p}/info/{i.get('time')}/{kind}/{i.get('strand') or ''}", p, "info",
                          kind, i.get("text"), "", i.get("time"), srv))
