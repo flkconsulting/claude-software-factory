@@ -2,6 +2,13 @@
 
 All notable changes to this project are documented in this file.
 
+## [Unreleased]
+
+### Fixed
+- Watcher `Info` tab: info-level notices of the last 24 hours no longer drop out when more than 50 notices (any level) are shown; the 50-notice cap applies to the notice list only.
+- Watcher window: clicking the tray icon or a notification while the window is already in front keeps the selected tab; only opening a hidden or minimized window switches to `Bei dir`.
+- Watcher window: a long project name without break points no longer widens the window past 640 px; project chips are cut off with an ellipsis and show the full name as a tooltip.
+
 ## [0.9.1]
 
 ### Fixed
