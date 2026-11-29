@@ -191,6 +191,13 @@ function controls(i, off) {
     ta.addEventListener("input", () => { d.text = ta.value; });
     const r = row();
     r.appendChild(button("Antworten", off, () => runAct(i.key, "answer", d.text), "primary"));
+    if (i.recommendation) {
+      r.appendChild(button("Empfehlung übernehmen", off, () => {
+        d.text = i.recommendation;
+        ta.value = d.text;
+        ta.focus();
+      }));
+    }
     box.appendChild(r);
   }
   if (acts.includes("accept") || acts.includes("remarks")) reviewControls(box, i, off);
