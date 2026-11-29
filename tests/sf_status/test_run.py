@@ -203,3 +203,20 @@ def test_run_calls_review_process_after_train_but_not_in_dry_run(env, monkeypatc
     assert calls == []
     assert cli.main(["run"]) == 0
     assert calls == ["train", "review"]
+
+
+def test_run_calls_nudge_between_review_and_wake_but_not_in_dry_run(env, monkeypatch):
+    from sf_status import nudge, review, train, wake
+    env.configure(enabled=True)
+    env.register()
+    calls = []
+    monkeypatch.setattr(train, "process_answers", lambda *a: calls.append("train"))
+    monkeypatch.setattr(review, "process", lambda *a: calls.append("review"))
+    monkeypatch.setattr(nudge, "run", lambda *a: calls.append("nudge"))
+    real = wake.collect_triggers
+    monkeypatch.setattr(wake, "collect_triggers", lambda *a: calls.append("wake") or real(*a))
+    assert cli.main(["run", "--dry-run"]) == 0
+    assert calls == ["wake"]
+    calls.clear()
+    assert cli.main(["run"]) == 0
+    assert calls == ["train", "review", "nudge", "wake"]
