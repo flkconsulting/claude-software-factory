@@ -2,6 +2,11 @@
 
 All notable changes to this project are documented in this file.
 
+## [0.9.1]
+
+### Fixed
+- Watcher app tests in CI: `npm test` runs `node --test "test/*.test.js"` instead of `node --test test/`; Node 22 (CI) loaded the folder as a module and failed, newer Node versions accepted it.
+
 ## [0.9.0]
 
 ### Added
