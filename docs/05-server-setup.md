@@ -634,3 +634,18 @@ Deviations and their fixes:
 - After a base sync by bundle the bare remote was current, but the project folder on the server still had the old working branch; a strand would have started without the newly committed spec and plan. Fixed by hand with a fast-forward there; the supervisor now fetches and starts from `origin/<base>` (section "Remotes without GitHub access", step 6).
 - Stopping the old watcher with `kill` waited for its poll interval, because bash runs the trap only after a foreground `sleep` ends (fixed: the interval sleep runs in the background and is waited for).
 - Prompt suggestions in the strand's input line looked like typed answers (note in "Viewing the state").
+
+### Phone page acceptance
+
+The phone page was accepted on a test server next to a running older control setup, with a new private test page (`page init`), project `proj-a`, `write_minutes` 5 and `read_minutes` 3, answers given on a phone. All nine checks passed; the older setup and its page showed no change during the whole run.
+
+- Question, task, notice, image review (accepted and with remarks) and approval (approved with a plan commit `yes (human, <date>, page)`, rejected with reason) arrived as events with `source: page`.
+- Two channels: a Watcher answer closed the card at the next write, the phone answer to the same question arrived at the next read as `ignored` (`already answered`, source `page`).
+- Failures: with a page that does not exist, three failed writes gave one notice `Seite nicht beschreibbar` and three failed reads one notice `Antworten von der Seite kommen nicht an`; `run` kept running, and with the page restored both directions worked again without a further notice.
+- Off: without `page.slug` no `claude` call and no new line in `page/calls.jsonl`; a Watcher answer worked as before.
+
+Findings fixed during the run:
+- The claude.ai frame refuses `confirm()`, so "Freigeben" was never sent (now a two-tap confirm inside the page).
+- The read run skipped every document without `open: true`, which dropped dismissed notices (they carry no `open` field) and phone answers to items closed in the meantime (now it takes every document with page fields; closed items are deleted 24 hours after closing).
+- A read run whose tool calls failed answered "nothing new", so the read notice never came (now it reports `result` and counts as failed).
+- An unknown `page.model` falls back to `haiku` without a message; to provoke failures use a page that does not exist.
