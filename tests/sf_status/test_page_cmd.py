@@ -83,7 +83,7 @@ def test_run_with_page_off_leaves_same_files_each_run(env, fake_claude):
 def test_run_reads_before_triggers_and_writes_after(env, fake_claude):
     env.configure({"slug": SLUG})
     ask(env)
-    fake_claude.queue(Result({"entries": [{"path": "questions/alpha-s1-1", "updated_at": "x",
+    fake_claude.queue(Result({"result": "ok", "entries": [{"path": "questions/alpha-s1-1", "updated_at": "x",
                                            "fields": {"answer": "yes"}}]}, 0))
     assert cli.main(["run"]) == 0
     assert modes(fake_claude)[:2] == ["read", "write"]
@@ -256,7 +256,7 @@ def test_baseline_failure_exits_1(env, fake_claude, capsys):
 def test_baseline_then_run_does_not_report_old_answers(env, fake_claude, capsys):
     env.configure({"slug": SLUG})
     ask(env)
-    old = {"entries": [{"path": "questions/alpha-s1-1", "updated_at": "x", "fields": {"answer": "old"}}]}
+    old = {"result": "ok", "entries": [{"path": "questions/alpha-s1-1", "updated_at": "x", "fields": {"answer": "old"}}]}
     fake_claude.queue(Result(old, 0))
     assert cli.main(["page", "baseline"]) == 0
     assert capsys.readouterr().out.strip() == "baseline: 1 entries marked as seen"

@@ -56,8 +56,8 @@ SCHEMA_UPLOAD = {"type": "object", "required": ["result", "uploaded"],
                                 "uploaded": {"type": "array", "items": {
                                     "type": "object", "required": ["sha256", "opaque_id"],
                                     "properties": {"sha256": _STR, "opaque_id": _STR}}}}}
-SCHEMA_READ = {"type": "object", "required": ["entries"],
-               "properties": {"entries": {"type": "array", "items": {
+SCHEMA_READ = {"type": "object", "required": ["result", "entries"],
+               "properties": {"result": _RESULT, "reason": _STR, "entries": {"type": "array", "items": {
                    "type": "object", "required": ["path", "updated_at", "fields"],
                    "properties": {"path": _STR, "updated_at": _STR, "fields": {"type": "object"}}}}}}
 SCHEMA_INIT = {"type": "object", "required": ["result", "slug"],

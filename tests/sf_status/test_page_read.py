@@ -72,7 +72,7 @@ def entry(path, **fields):
 
 
 def read_ok(*entries):
-    return Result({"entries": list(entries)}, 0)
+    return Result({"result": "ok", "entries": list(entries)}, 0)
 
 
 def step(env, items, at=NOW, **kw):
@@ -246,8 +246,11 @@ def test_hit_sets_last_hit(filled, items, fake_claude):
     assert stored(filled)["last_hit"] == NOW.timestamp()
 
 
-@pytest.mark.parametrize("res", [Result(None, 0), Result({"entries": "x"}, 0), Result({"entries": []}, 1),
-                                 Result({}, 0)])
+@pytest.mark.parametrize("res", [Result(None, 0), Result({"result": "ok", "entries": "x"}, 0),
+                                 Result({"result": "ok", "entries": []}, 1), Result({}, 0),
+                                 # a tool error (page not found) must not pass as "nothing new" (F7)
+                                 Result({"result": "error", "entries": [], "reason": "not found"}, 0),
+                                 Result({"entries": []}, 0)])
 def test_read_garbage_is_failure(filled, items, fake_claude, res):
     fake_claude.queue(res)
     assert step(filled, items).startswith("page read: failed")
@@ -415,3 +418,13 @@ def test_refused_page_action_raises_a_notice(filled, items, fake_claude, monkeyp
     n = [e for e in kinds(filled, "notice") if e["strand"] == "server"]
     assert len(n) == 1 and n[0]["level"] == "warning" and n[0]["title"] == "Antwort von der Seite abgewiesen"
     assert "questions/proj-a-s1-1" in n[0]["text"] and "yes" not in n[0]["text"]
+
+
+def test_read_error_reason_reaches_the_notice(filled, items, fake_claude):
+    t = NOW
+    for _ in range(3):
+        fake_claude.queue(Result({"result": "error", "entries": [], "reason": "db_list: not found"}, 0))
+        assert step(filled, items, t).startswith("page read: failed")
+        t += 11 * MIN
+    ns = [e for e in kinds(filled, "notice") if e["title"] == "Antworten von der Seite kommen nicht an"]
+    assert len(ns) == 1 and "db_list: not found" in ns[0]["text"]

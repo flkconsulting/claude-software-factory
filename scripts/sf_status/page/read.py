@@ -183,6 +183,8 @@ def _fetch(cfg: PageConfig, state_dir: Path) -> tuple[list | None, str]:
         return None, "no usable answer from claude"
     if res.denied:
         return None, f"{res.denied} tool call(s) denied"
+    if so.get("result") != "ok":  # a failed db_list must not pass as "nothing new"
+        return None, str(so.get("reason") or "result is not ok")
     if not isinstance(so.get("entries"), list):
         return None, "entries is not a list"
     return so["entries"], ""

@@ -105,6 +105,8 @@ def test_instruction_texts_under_1kb_and_name_only_their_tools():
     # must still be read so it becomes an `ignored` event (F6)
     read = (PROMPTS / "read.txt").read_text()
     assert '"open": true' not in read and '"open": false' not in read
+    # a failed tool call must be reported, never be returned as "nothing new" (F7)
+    assert '"error"' in read and SCHEMA_READ["required"] == ["result", "entries"]
 
 
 class _Proc:
