@@ -19,6 +19,8 @@ TIME_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 NOTICE_TIME = "%Y%m%d-%H%M%S"
 BOARD_STATE = "board/state"
 NOTICES = "notices/"
+# deleted once they leave the target; the read run also takes closed ones, so they must not stay for ever
+DELETABLE = (NOTICES, "questions/", "tasks/", "approvals/", "reviews/")
 
 
 @dataclass
@@ -210,22 +212,20 @@ def _with_volatile(new: Target, path: str) -> dict:
 
 
 def delta(new: Target, written: dict | None, only_heartbeat: bool) -> tuple[dict[str, dict], list[str]]:
-    """(documents to merge, paths to delete). Heartbeat: board/state only. Deletions only under notices/.
-    A written document that left the target while last written with open true gets {"open": false}."""
+    """(documents to merge, paths to delete). Heartbeat: board/state only.
+    A written notice, question, task, approval or review that left the target is deleted (closed items leave
+    24 h after closing); strands and board documents are never deleted."""
     if only_heartbeat:
         return {BOARD_STATE: _with_volatile(new, BOARD_STATE)}, []
     written = written or {}
     to_set = {p: _with_volatile(new, p) for p in sorted(new.docs) if p == BOARD_STATE or new.docs[p] != written.get(p)}
-    for p in sorted(written):  # dropped out while still shown as open (e.g. writes paused): close it once
-        old = written[p]
-        if p not in new.docs and not p.startswith(NOTICES) and isinstance(old, dict) and old.get("open") is True:
-            to_set[p] = {"open": False}
-    to_delete = sorted(p for p in written if p.startswith(NOTICES) and p not in new.docs)
+    to_delete = sorted(p for p in written if p.startswith(DELETABLE) and p not in new.docs)
     return to_set, to_delete
 
 
 def ops(to_set: dict, to_delete: list, written: dict | None) -> list[dict]:
-    """Write operations: merge per document, delete per notice. Never page fields; `open` only when new or changed."""
+    """Write operations: merge per document, delete per deletable path. Never page fields; `open` only when new or
+    changed."""
     written = written or {}
     out = []
     for path in sorted(to_set):
@@ -234,5 +234,5 @@ def ops(to_set: dict, to_delete: list, written: dict | None) -> list[dict]:
         if old is not None and "open" in data and old.get("open") == data["open"]:
             del data["open"]
         out.append({"op": "merge", "path": path, "data": data})
-    out.extend({"op": "delete", "path": p} for p in to_delete if p.startswith(NOTICES))
+    out.extend({"op": "delete", "path": p} for p in to_delete if p.startswith(DELETABLE))
     return out

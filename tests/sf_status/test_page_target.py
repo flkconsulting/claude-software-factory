@@ -130,9 +130,10 @@ def test_board_tomorrow_note_quota(filled, items):
     assert t.volatile["board/state"]["cost"] == {"usd_today": 1.0, "opus_usd": 1.0}
 
 
-def test_delta_deletes_only_notices(filled, items):
+def test_delta_never_deletes_strands_or_board(filled, items):
     new = build(filled, items, make_state(), NOW)
-    written = {**new.docs, "strands/proj-a-gone": {"x": 1}, "notices/20261128-120000-abc123": {"title": "t"}}
+    written = {**new.docs, "strands/proj-a-gone": {"x": 1}, "board/old": {"x": 1},
+               "notices/20261128-120000-abc123": {"title": "t"}}
     to_set, to_delete = delta(new, written, False)
     assert to_delete == ["notices/20261128-120000-abc123"]
     assert list(to_set) == ["board/state"]
@@ -159,13 +160,14 @@ def test_ops_never_carry_page_fields_and_open_only_when_changed(filled, items):
     written = {p: {**d, "answer": "x", "done": True} for p, d in new.docs.items()}
     written["questions/proj-a-s1-1"]["open"] = False
     to_set = {p: {**d, "answer": "y", "decision": {}} for p, d in new.docs.items()}
-    result = ops(to_set, ["notices/a", "strands/x"], written)
+    result = ops(to_set, ["notices/a", "strands/x", "questions/q"], written)
     for o in result:
         assert not set(o.get("data", {})) & PAGE_FIELDS
     by = {o["path"]: o for o in result}
     assert "open" in by["questions/proj-a-s1-1"]["data"]
     assert "open" not in by["tasks/proj-a-t1"]["data"]
-    assert [o for o in result if o["op"] == "delete"] == [{"op": "delete", "path": "notices/a"}]
+    assert [o for o in result if o["op"] == "delete"] == [{"op": "delete", "path": "notices/a"},
+                                                          {"op": "delete", "path": "questions/q"}]
     assert all(o["op"] == "merge" for o in result if o["op"] != "delete")
     new_doc = ops({"tasks/proj-a-t1": new.docs["tasks/proj-a-t1"]}, [], {})
     assert new_doc[0]["data"]["open"] is True
@@ -210,15 +212,25 @@ def test_since_is_the_latest_request_time(filled, items):
     assert "since" not in PAGE_FIELDS
 
 
-def test_dropped_open_document_is_closed_once(filled, items):
+def test_dropped_out_items_are_deleted(filled, items):
+    """Questions, tasks, approvals and reviews that left the target (24 h after closing, or gone) are deleted:
+    the read run takes closed documents too (F6), so the page must not keep them for ever."""
     new = build(filled, items, make_state(), NOW)
-    written = {**new.docs, "questions/proj-a-old": {"id": "old", "open": True},
-               "approvals/proj-a-c9": {"short": "c9", "open": False}, "strands/proj-a-gone": {"x": 1},
-               "notices/20200101-000000-abcdef": {"title": "t"}}
+    gone = {"questions/proj-a-old": {"id": "old", "open": True}, "approvals/proj-a-c9": {"short": "c9", "open": False},
+            "tasks/proj-a-t9": {"id": "t9", "open": False}, "reviews/proj-a-s9": {"strand": "s9", "open": False}}
+    written = {**new.docs, **gone, "strands/proj-a-gone": {"x": 1}, "notices/20200101-000000-abcdef": {"title": "t"}}
     to_set, to_delete = delta(new, written, False)
-    assert to_set["questions/proj-a-old"] == {"open": False}
-    assert "approvals/proj-a-c9" not in to_set and "strands/proj-a-gone" not in to_set
-    assert to_delete == ["notices/20200101-000000-abcdef"]
-    by = {o["path"]: o for o in ops(to_set, to_delete, written)}
-    assert by["questions/proj-a-old"] == {"op": "merge", "path": "questions/proj-a-old", "data": {"open": False}}
-    assert "questions/proj-a-old" not in delta(new, {**written, "questions/proj-a-old": {"open": False}}, False)[0]
+    assert to_delete == sorted([*gone, "notices/20200101-000000-abcdef"])
+    assert list(to_set) == ["board/state"]
+    deletes = [o["path"] for o in ops(to_set, to_delete, written) if o["op"] == "delete"]
+    assert deletes == to_delete
+
+
+def test_closed_item_stays_until_it_drops_out(filled, items):
+    add(filled, {"kind": "answer", "question_id": "s1-1", "text": "A"}, timedelta(minutes=50))
+    t = build(filled, items, make_state(), NOW)
+    assert t.docs["questions/proj-a-s1-1"]["open"] is False and "questions/proj-a-s1-1" in t.index
+    assert delta(t, dict(t.docs), False)[1] == []
+    later = build(filled, items, make_state(), NOW + timedelta(hours=25))
+    assert "questions/proj-a-s1-1" in delta(later, dict(t.docs), False)[1]
+

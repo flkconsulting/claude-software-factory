@@ -100,7 +100,7 @@ def test_heartbeat_after_write_minutes_only_board_state(state, items, fake_claud
     assert stored(state)["last_write"] == (NOW + 21 * MIN).timestamp()
 
 
-def test_never_set_never_delete_outside_notices(state, items, fake_claude):
+def test_never_set_never_delete_strands(state, items, fake_claude):
     first_write(state, items, fake_claude)
     events.append(state, "proj-a", {"kind": "notice", "strand": "s1", "level": "info", "title": "t", "text": "x"}, NOW)
     fake_claude.queue(ok(3), ok(0))
@@ -116,7 +116,7 @@ def test_never_set_never_delete_outside_notices(state, items, fake_claude):
     for call in fake_claude.calls:
         for o in ops_of(call):
             assert o["op"] in ("merge", "delete")
-            assert o["op"] == "merge" or o["path"].startswith("notices/")
+            assert o["op"] == "merge" or not o["path"].startswith(("strands/", "board/"))
     assert all(o["path"] != "strands/proj-a-gone" for c in fake_claude.calls for o in ops_of(c))
 
 
@@ -329,17 +329,18 @@ def test_write_prompt_lists_every_page_of_a_collection():
     assert "limit 1000" in text and "nextCursor" in text
 
 
-def test_dropped_open_document_gets_open_false(state, items, fake_claude):
+def test_dropped_out_question_is_deleted_and_retried(state, items, fake_claude):
     first_write(state, items, fake_claude)
     st = stored(state)
     st["written"]["questions/proj-a-old"] = {"id": "old", "open": True}
     st["written"]["notices/20200101-000000-abcdef"] = {"x": 1}
     (state / "page" / "state.json").write_text(json.dumps(st))
-    fake_claude.queue(ok(3), err("no delete"))  # merges pass, the delete call fails: partial success
+    fake_claude.queue(ok(2), err("no delete"))  # merges pass, the delete call fails: partial success
     assert run(CFG, state, items, make_state(text="b"), NOW + MIN).startswith("page write: failed")
-    assert {"op": "merge", "path": "questions/proj-a-old", "data": {"open": False}} in ops_of(fake_claude.calls[1])
-    assert stored(state)["written"]["questions/proj-a-old"]["open"] is False
-    fake_claude.queue(ok(1), ok(1))
-    run(CFG, state, items, make_state(text="b"), NOW + 2 * MIN)
-    assert all(o["path"] != "questions/proj-a-old" for c in fake_claude.calls[3:] for o in ops_of(c))
+    assert {"op": "delete", "path": "questions/proj-a-old"} in ops_of(fake_claude.calls[2])
+    assert all(o["op"] == "delete" for o in ops_of(fake_claude.calls[2]))
+    assert "questions/proj-a-old" in stored(state)["written"]  # kept, so the next run deletes it again
+    fake_claude.queue(ok(1), ok(2))  # board/state again (the hash was not stored), then the deletes
+    assert run(CFG, state, items, make_state(text="b"), NOW + 2 * MIN) == "page write: 3 ops (delta)"
+    assert {"op": "delete", "path": "questions/proj-a-old"} in ops_of(fake_claude.calls[4])
     assert "questions/proj-a-old" not in stored(state)["written"]
