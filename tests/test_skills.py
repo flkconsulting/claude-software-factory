@@ -2,7 +2,7 @@ import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-SKILLS = ["delegate-work", "ship-release", "workflow-retrospective", "pre-check", "error-index"]
+SKILLS = ["delegate-work", "ship-release", "workflow-retrospective", "pre-check", "error-index", "konzept"]
 UMLAUTS = "\u00e4\u00f6\u00fc\u00c4\u00d6\u00dc\u00df"
 
 
@@ -56,6 +56,13 @@ def test_pre_check_contract():
     lowered = text.lower()
     for forbidden in ["%", "score", "confidence"]:
         assert forbidden not in lowered
+
+
+def test_konzept_contract():
+    text = (ROOT / "skills/konzept/SKILL.md").read_text(encoding="utf-8")
+    for needle in ["$ARGUMENTS", "superpowers:brainstorming", "one at a time", "clickable", "fresh reviewer",
+                   "model-choice", "approval"]:
+        assert needle in text, needle
 
 
 def test_error_index_contract():

@@ -1,6 +1,6 @@
 # software-factory
 
-A transferable way of working with Claude Code, packaged as a plugin: guard hooks for the model choice of helper agents and for the context load of long sessions, rule and project templates, five skills for delegating work, shipping releases, running retrospectives, checking evidence before planning (`pre-check`) and keeping an error index (`error-index`), and a guided setup command for new projects.
+A transferable way of working with Claude Code, packaged as a plugin: guard hooks for the model choice of helper agents and for the context load of long sessions, rule and project templates, six skills for delegating work, shipping releases, running retrospectives, checking evidence before planning (`pre-check`), keeping an error index (`error-index`) and starting a new concept (`konzept`), and a guided setup command for new projects.
 
 Two variants: **A** runs everything on one machine, with subagents and git worktrees (Stage 1). **B** adds a server with tmux strands, a status board and an optional supervisor (Stage 2, additional and switchable off). See [Server](#server).
 
@@ -66,6 +66,7 @@ Variant B (Stage 2) runs longer work on a dedicated server: strands in tmux, a c
 | Skill `workflow-retrospective` | Key figures and at most three evidenced improvements | `skills/workflow-retrospective/` |
 | Skill `pre-check` | Five evidence questions before a plan or implementation, no scoring | `skills/pre-check/` |
 | Skill `error-index` | Searchable per-project list of solved error causes with a small script | `skills/error-index/` |
+| Skill `konzept` | Starts a new concept: `/software-factory:konzept <topic>` runs brainstorming with single questions, a concept with clickable drafts and a fresh reviewer before the approval | `skills/konzept/` |
 | Templates | Global and project instructions, planning folder, rules (model choice, session handover, briefing, final report, structured questions) | `templates/` |
 | `sf-status` | Server state, status board, wake triggers, supervisor run, strand launch and answers (variant B) | `scripts/bin/sf-status`, `scripts/sf_status/` |
 | Heavy-run limiter | Runs a heavy command only while one of N slots is free (variant B) | `scripts/heavy-run.sh` |
