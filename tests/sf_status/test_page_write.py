@@ -344,3 +344,25 @@ def test_dropped_out_question_is_deleted_and_retried(state, items, fake_claude):
     assert run(CFG, state, items, make_state(text="b"), NOW + 2 * MIN) == "page write: 3 ops (delta)"
     assert {"op": "delete", "path": "questions/proj-a-old"} in ops_of(fake_claude.calls[4])
     assert "questions/proj-a-old" not in stored(state)["written"]
+
+
+def test_write_prompt_has_the_no_op_rule():
+    from sf_status.page.claude import PROMPTS
+    text = (PROMPTS / "write.txt").read_text(encoding="utf-8")
+    assert "no op is left" in text
+    assert "do not call" in text and "written 0" in text
+
+
+def test_delete_group_of_stale_paths_finishes_with_written_zero(state, items, fake_claude):
+    first_write(state, items, fake_claude)
+    st = stored(state)
+    st["written"]["notices/20200101-000000-abcdef"] = {"x": 1}
+    st["written"]["questions/proj-a-old"] = {"id": "old", "open": False}
+    (state / "page" / "state.json").write_text(json.dumps(st))
+    fake_claude.queue(ok(2), ok(0))  # merges, then the model finds nothing left to delete
+    assert run(CFG, state, items, make_state(text="b"), NOW + MIN) == "page write: 4 ops (delta)"
+    assert all(o["op"] == "delete" for o in ops_of(fake_claude.calls[2]))
+    after = stored(state)
+    assert "notices/20200101-000000-abcdef" not in after["written"]
+    assert "questions/proj-a-old" not in after["written"]
+    assert "write_fail" not in after and "pause_until" not in after

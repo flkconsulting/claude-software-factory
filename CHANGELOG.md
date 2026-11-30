@@ -2,6 +2,11 @@
 
 All notable changes to this project are documented in this file.
 
+## [Unreleased]
+
+### Fixed
+- Phone page write: a delete group whose documents already left the page (project removed, notice gone) no longer fails forever. The write prompt now says to skip `db_write` and answer `ok` with `written` 0 when no op is left to send, so the stale paths leave `written` in `page/state.json` and the next documents are written again.
+
 ## [0.10.0]
 
 ### Added
