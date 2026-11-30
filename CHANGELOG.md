@@ -2,7 +2,7 @@
 
 All notable changes to this project are documented in this file.
 
-## [Unreleased]
+## [0.10.2]
 
 ### Added
 - Skill `konzept`: `/software-factory:konzept <topic>` starts a new concept (brainstorming with questions one at a time, a concept with clickable drafts, a fresh reviewer, then the approval). It does not switch the session model.
