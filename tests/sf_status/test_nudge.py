@@ -36,15 +36,18 @@ def fx(tmp_path, proj, monkeypatch):
         sent: list = []
         resent: list = []
         history_has_nudge = True
+        arrived = False
+        asked: list = []
         sessions = [("proj-a-s1", str(proj.folder))]
     f = Fx()
-    f.sent, f.resent = [], []
+    f.sent, f.resent, f.asked = [], [], []
     monkeypatch.setattr(nudge, "SEND_WAIT_S", 0)
     monkeypatch.setattr(effects, "tmux_sessions", lambda: f.sessions)
     monkeypatch.setattr(effects, "capture_pane", lambda s: f.screen)
     monkeypatch.setattr(effects, "child_process_names", lambda s: f.children)
     monkeypatch.setattr(effects, "tmux_send", lambda s, t: f.sent.append((s, t)) or True)
     monkeypatch.setattr(effects, "capture_history", lambda s: nudge.NUDGE_TEXT if f.history_has_nudge else "")
+    monkeypatch.setattr(effects, "message_arrived", lambda *a: f.asked.append(a) or f.arrived)
     monkeypatch.setattr(launch, "resend", lambda cfg, project, strand, seq, wait_s=20: f.resent.append((strand, seq)) or 0)
     return f
 
@@ -166,6 +169,32 @@ def test_undelivered_resent_then_notice(cfg_nudge, proj, state, fx):
     assert [n["title"] for n in notices] == ["follow-up 2 to s1 not delivered"]
     n = kinds(state, "nudge")
     assert len(n) == 1 and n[0]["case"] == "undelivered" and fx.resent == [("s1", 2)]
+
+
+def test_undelivered_but_arrived_is_never_resent(cfg_nudge, proj, state, fx):
+    fx.screen = "idle\n"
+    nudge.run(cfg_nudge, [proj], state, at(0))
+    undelivered(state, 2, 1)
+    fx.arrived = True
+    for m in (7, 17, 30):
+        nudge.run(cfg_nudge, [proj], state, at(m))
+    assert fx.resent == [] and kinds(state, "notice") == []
+    assert [(e["strand"], e["seq"]) for e in kinds(state, "delivered")] == [("s1", 2)]
+    session, text, since = fx.asked[0]
+    assert session == "proj-a-s1"
+    assert text == f"Read follow-up 2 in {state / 'start' / 'proj-a' / 's1.md'}."
+    assert at(-5) < since < at(1) - timedelta(seconds=20)  # covers the wait of the first delivery
+
+
+def test_resent_and_arrived_late_gives_no_notice(cfg_nudge, proj, state, fx):
+    fx.screen = "idle\n"
+    nudge.run(cfg_nudge, [proj], state, at(0))
+    undelivered(state, 2, 1)
+    nudge.run(cfg_nudge, [proj], state, at(7))
+    assert fx.resent == [("s1", 2)]
+    fx.arrived = True
+    nudge.run(cfg_nudge, [proj], state, at(17))
+    assert kinds(state, "notice") == [] and len(kinds(state, "delivered")) == 1
 
 
 def test_undelivered_first_run_only_records(cfg_nudge, proj, state, fx):

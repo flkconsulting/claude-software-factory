@@ -1,4 +1,5 @@
 import json
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
@@ -16,6 +17,8 @@ class Fake:
         self.deliver_ok = True
         self.field = ""  # capture-pane output with escapes
         self.enters = []
+        self.arrived = False  # the session transcript holds the pointer
+        self.asked = []  # message_arrived calls
 
 
 @pytest.fixture
@@ -33,6 +36,7 @@ def fake(monkeypatch):
     monkeypatch.setattr(effects, "capture_history", lambda s: f.pane)
     monkeypatch.setattr(effects, "capture_pane_escapes", lambda s: f.field)
     monkeypatch.setattr(effects, "send_enter", lambda s: f.enters.append(s) or True)
+    monkeypatch.setattr(effects, "message_arrived", lambda *a: f.asked.append(a) or f.arrived)
     return f
 
 
@@ -245,6 +249,41 @@ def test_deliver_counts_only_sent_pointer(cfg, project, worktree, fake):
     assert fake.enters == []
     evs, _ = events.read(Path(cfg.state_dir), "demo")
     assert [(e["kind"], e["seq"]) for e in evs] == [("delivered", 1)]
+
+
+def test_deliver_accepts_pointer_in_transcript_when_the_pane_never_shows_it(cfg, project, worktree, fake, monkeypatch):
+    # Claude Code uses the alternate screen: no scrollback, a 9-line window shows the pointer for under a second
+    sf = start_file(cfg)
+    live(fake, worktree)
+    sent_at = datetime(2026, 12, 1, 9, 20, 50, tzinfo=timezone.utc)
+    monkeypatch.setattr(effects, "now", lambda: sent_at)
+    fake.deliver_ok = False
+    fake.arrived = True
+    assert launch.deliver(cfg, project, "alpha", "x", wait_s=0) == 0
+    assert fake.asked == [("demo-alpha", f"Read follow-up 1 in {sf}.", sent_at)]
+    evs, _ = events.read(Path(cfg.state_dir), "demo")
+    assert [(e["kind"], e["seq"]) for e in evs] == [("delivered", 1)]
+
+
+def test_resend_accepts_pointer_in_transcript(cfg, project, worktree, fake):
+    start_file(cfg)
+    live(fake, worktree)
+    assert launch.deliver(cfg, project, "alpha", "First", wait_s=0) == 0
+    fake.deliver_ok = False
+    fake.arrived = True
+    assert launch.resend(cfg, project, "alpha", 1, wait_s=0) == 0
+
+
+def test_resend_enter_only_accepts_pointer_in_transcript(cfg, project, worktree, fake):
+    sf = start_file(cfg)
+    live(fake, worktree)
+    fake.deliver_ok = False
+    assert launch.deliver(cfg, project, "alpha", "First", wait_s=0) == 1
+    fake.sent.clear()
+    fake.field = f"{SEP}\n\u276f Read follow-up 1 in {sf}.\n{SEP}\n"
+    fake.arrived = True
+    assert launch.resend(cfg, project, "alpha", 1, wait_s=0) == 0
+    assert fake.sent == [] and fake.enters == ["demo-alpha"]
 
 
 def test_resend_sends_only_pointer_of_existing_followup(cfg, project, worktree, fake):

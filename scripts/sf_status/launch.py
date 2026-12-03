@@ -4,6 +4,7 @@ import os
 import shlex
 import sys
 import time
+from datetime import datetime
 from pathlib import Path
 
 from . import collect, effects, events, pane, train
@@ -25,6 +26,11 @@ def _fail(message: str) -> int:
 
 def _start_file(cfg: ServerConfig, project: Project, short: str) -> Path:
     return Path(cfg.state_dir) / "start" / project.name / f"{short}.md"
+
+
+def followup_pointer(cfg: ServerConfig, project: Project, strand: str, seq: int) -> str:
+    """The line typed into a strand; its full text stays in the start file."""
+    return f"Read follow-up {seq} in {_start_file(cfg, project, strand)}."
 
 
 def launch(cfg: ServerConfig, project: Project, short: str, model: str, worktree: Path, topic: str) -> int:
@@ -87,26 +93,28 @@ def deliver(cfg: ServerConfig, project: Project, strand: str, text: str, wait_s:
             f.write(f"{'' if body.endswith(chr(10)) else chr(10)}\n{FOLLOWUP_HEADING}{seq}\n\n{text.rstrip()}\n")
     except OSError as e:
         return _fail(f"cannot append to {start_file}: {e}")
-    pointer = f"Read follow-up {seq} in {start_file}."
+    pointer = followup_pointer(cfg, project, strand, seq)
+    since = effects.now()
     if not effects.tmux_send(session, pointer):
         return _fail(f"cannot send to tmux session {session}")
-    return _confirm(cfg, project, strand, session, seq, pointer, start_file, wait_s)
+    return _confirm(cfg, project, strand, session, seq, pointer, start_file, wait_s, since)
 
 
 def _confirm(cfg: ServerConfig, project: Project, strand: str, session: str, seq: int, pointer: str,
-             start_file: Path, wait_s: float, need: int = 1, enter_sent: bool = False) -> int:
-    """Wait until the pointer is in the scrollback and no longer in the input field.
+             start_file: Path, wait_s: float, since: datetime, need: int = 1, enter_sent: bool = False) -> int:
+    """Wait until the pointer is in the session transcript (sent at `since` or later), or in the pane and no
+    longer in the input field.
 
-    Poll during the wait: a fast strand answers within seconds and scrolls the pointer out of the visible
-    pane, so a single look at the end would miss it. A pointer stuck in the input field (Enter swallowed)
-    gets one Enter, never a second typing. A dimmed suggestion in the field is not input.
-    `need` is how often the pointer must be in the scrollback (a resend needs one more than before)."""
+    The pane alone is not enough: Claude Code uses the alternate screen, so tmux keeps no scrollback, and in a
+    small window the answer pushes the pointer out of view in under a second. A pointer stuck in the input
+    field (Enter swallowed) gets one Enter, never a second typing. A dimmed suggestion in the field is not input.
+    `need` is how often the pointer must be in the pane (a resend needs one more than before)."""
     wanted = "".join(pointer.split())  # the pane may wrap the line
     deadline = time.monotonic() + wait_s
     while True:
         seen = "".join((effects.capture_history(session) or "").split()).count(wanted) >= need
         stuck = wanted in "".join(pane.input_field(effects.capture_pane_escapes(session) or "").split())
-        if seen and not stuck:
+        if (seen and not stuck) or effects.message_arrived(session, pointer, since):
             break
         if stuck and not enter_sent:
             enter_sent = True
@@ -139,15 +147,16 @@ def resend(cfg: ServerConfig, project: Project, strand: str, seq: int, wait_s: f
     session = f"{project.name}-{strand}"
     if session not in [name for name, _ in effects.tmux_sessions()]:
         return _fail(f"tmux session {session} does not exist")
-    pointer = f"Read follow-up {seq} in {start_file}."
+    pointer = followup_pointer(cfg, project, strand, seq)
     wanted = "".join(pointer.split())
+    since = effects.now()
     before = "".join((effects.capture_history(session) or "").split()).count(wanted)
     if wanted in "".join(pane.input_field(effects.capture_pane_escapes(session) or "").split()):
         # an earlier send is still in the input field: only Enter, never type it again
         if not effects.send_enter(session):
             return _fail(f"cannot send to tmux session {session}")
-        return _confirm(cfg, project, strand, session, seq, pointer, start_file, wait_s, need=max(before, 1),
-                        enter_sent=True)
+        return _confirm(cfg, project, strand, session, seq, pointer, start_file, wait_s, since,
+                        need=max(before, 1), enter_sent=True)
     if not effects.tmux_send(session, pointer):
         return _fail(f"cannot send to tmux session {session}")
-    return _confirm(cfg, project, strand, session, seq, pointer, start_file, wait_s, need=before + 1)
+    return _confirm(cfg, project, strand, session, seq, pointer, start_file, wait_s, since, need=before + 1)

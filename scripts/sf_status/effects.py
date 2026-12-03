@@ -103,28 +103,93 @@ def send_enter(session: str) -> bool:
     return bool(r and r.returncode == 0)
 
 
-def child_process_names(session: str) -> list[str]:
-    """Command names of all processes below the pane processes of a session; [] on any failure."""
+def _session_processes(session: str) -> tuple[list[str], list[tuple[str, str]]]:
+    """Pane process ids of a session and (pid, command name) of all processes below them; empty on any failure."""
     r = _run(["tmux", "list-panes", "-t", f"{session}:", "-F", "#{pane_pid}"])
     if r is None or r.returncode != 0:
-        return []
-    roots = {ln.strip() for ln in r.stdout.splitlines() if ln.strip().isdigit()}
+        return [], []
+    roots = [ln.strip() for ln in r.stdout.splitlines() if ln.strip().isdigit()]
     ps = _run(["ps", "-A", "-o", "pid=,ppid=,comm="])
     if not roots or ps is None or ps.returncode != 0:
-        return []
+        return roots, []
     kids: dict[str, list[tuple[str, str]]] = {}
     for ln in ps.stdout.splitlines():
         parts = ln.split(None, 2)
         if len(parts) == 3:
             kids.setdefault(parts[1], []).append((parts[0], parts[2].strip()))
-    names, seen, todo = [], set(roots), list(roots)
+    below, seen, todo = [], set(roots), list(roots)
     while todo:
         for pid, comm in kids.get(todo.pop(), []):
             if pid not in seen:
                 seen.add(pid)
-                names.append(comm)
+                below.append((pid, comm))
                 todo.append(pid)
-    return names
+    return roots, below
+
+
+def child_process_names(session: str) -> list[str]:
+    """Command names of all processes below the pane processes of a session; [] on any failure."""
+    return [comm for _, comm in _session_processes(session)[1]]
+
+
+def _transcripts(session: str) -> list[Path]:
+    """Transcripts of the Claude Code sessions running in a tmux session. Claude Code keeps one file
+    ~/.claude/sessions/<pid>.json per running process; it names the session id."""
+    roots, below = _session_processes(session)
+    base = Path.home() / ".claude"
+    found = []
+    for pid in roots + [pid for pid, _ in below]:
+        try:
+            data = json.loads((base / "sessions" / f"{pid}.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        sid = data.get("sessionId") if isinstance(data, dict) else None
+        if isinstance(sid, str) and re.fullmatch(r"[0-9A-Za-z-]+", sid):
+            found += (base / "projects").glob(f"*/{sid}.jsonl")
+    return found
+
+
+def _typed_text(record: dict) -> str | None:
+    """Text of a transcript record that is a message typed into the session: sent (`user`), waiting in the
+    queue while the session works (`enqueue`) or taken from the queue (`queued_command`)."""
+    if record.get("isSidechain"):
+        return None
+    kind = record.get("type")
+    value = None
+    if kind == "user" and isinstance(record.get("message"), dict):
+        value = record["message"].get("content")
+        if isinstance(value, list) and len(value) == 1 and isinstance(value[0], dict):
+            value = value[0].get("text")
+    elif kind == "queue-operation" and record.get("operation") == "enqueue":
+        value = record.get("content")
+    elif kind == "attachment" and isinstance(record.get("attachment"), dict):
+        if record["attachment"].get("type") == "queued_command":
+            value = record["attachment"].get("prompt")
+    return value if isinstance(value, str) else None
+
+
+def message_arrived(session: str, text: str, since: datetime) -> bool:
+    """True if a transcript of the tmux session holds exactly this typed message, not older than `since`.
+    False means no proof (also on any failure), not proof of the opposite."""
+    wanted = text.split()
+    needle = json.dumps(text, ensure_ascii=False)[1:-1]  # cheap filter before parsing a line
+    try:
+        for path in _transcripts(session):
+            with open(path, encoding="utf-8", errors="replace") as f:
+                for line in f:
+                    if needle not in line:
+                        continue
+                    try:
+                        record = json.loads(line)
+                        typed = _typed_text(record) if isinstance(record, dict) else None
+                        if typed is not None and typed.split() == wanted and \
+                                datetime.fromisoformat(record["timestamp"].replace("Z", "+00:00")) >= since:
+                            return True
+                    except (ValueError, KeyError, TypeError, AttributeError):
+                        continue
+    except (OSError, RuntimeError):
+        return False
+    return False
 
 
 # Variables that identify the running (outer) session; auth, provider and config variables are not listed.

@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented in this file.
 
+## [0.10.3]
+
+### Fixed
+- `sf-status deliver` no longer reports `undelivered` for a follow-up that arrived. Claude Code uses the alternate screen, so tmux keeps no scrollback, and in a small window the pointer is visible for less than a second. The transcript of the strand's session (found through `~/.claude/sessions/<pid>.json`) now counts as proof too, also for a message waiting in the queue.
+- Nudging: an `undelivered` follow-up that is in the transcript is marked `delivered` instead of being sent a second time.
+
 ## [0.10.2]
 
 ### Added

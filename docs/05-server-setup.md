@@ -273,7 +273,7 @@ Setting `server.nudge` (default `false`; see "Server settings"). With it on, eac
 
 - A running strand that sits idle with a hung background shell (screen shows "shell still running" or "waiting for ... notification", no `pytest`, `playwright` or `vitest` child process) gets one line typed: "Your background run has ended or hangs; check its output and restart it if needed, with tee and until." At most once per hour per strand; every nudge is an event `nudge` (the Watcher shows it under `Info`). After 40 minutes without `done` one warning notice appears.
 - A follow-up step (`sf-status follow-up --project <project> --strand <short> --id <id> --on done|blocked --who supervisor|human "<step>"`; `<step>` is free text, one line of at most 200 characters, and becomes the title of the human task) is due when its strand reaches that state: for `supervisor` the supervisor wakes as `follow-up:<id>`; for `human` a task `fu-<id>` appears (unless an open task has the same title). `follow-up` itself needs `server.nudge true`.
-- A follow-up whose pointer did not arrive (`undelivered` event) is resent once after 5 minutes and reported with a notice after 15 minutes.
+- A follow-up whose pointer did not arrive (`undelivered` event) is resent once after 5 minutes and reported with a notice after 15 minutes. Before both steps the transcript of the strand's session is checked: if the pointer is in it, a `delivered` event is written and nothing is sent again.
 
 Its state is in `<state-dir>/markers/nudge.json`. Without the setting nothing of this runs.
 

@@ -4,7 +4,7 @@ State lives in markers/nudge.json. Every check is wrapped: one failure never sto
 """
 import re
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from . import collect, effects, events, launch, pane
@@ -15,6 +15,7 @@ NUDGE_GAP = 3600
 HUNG_NOTICE_AFTER = 40 * 60
 RESEND_AFTER = 5 * 60
 UNDELIVERED_NOTICE_AFTER = 15 * 60
+SENT_BEFORE = 120  # the pointer was sent at most this long before its `undelivered` event
 WINDOW = 6 * 3600
 CHILDREN = ("pytest", "playwright", "vitest")  # npm/node also run under Claude Code itself (MCP): they do not count
 HUNG_RE = re.compile(r"shell still running|waiting for .{0,80}notification", re.I)
@@ -159,6 +160,13 @@ def check_delivery(cfg: ServerConfig, items: list[Project], state_dir: Path, mar
             if entry.get("done"):
                 continue
             if (strand, seq) in resolved or ts - t0 > WINDOW:
+                entry["done"] = True
+                continue
+            if events.valid_id(strand) and effects.message_arrived(
+                    f"{project.name}-{strand}", launch.followup_pointer(cfg, project, strand, seq),
+                    datetime.fromtimestamp(t0, timezone.utc) - timedelta(seconds=SENT_BEFORE)):
+                # it did arrive, only the pane did not show it: sending it again would repeat the order
+                events.append(state_dir, project.name, {"kind": "delivered", "strand": strand, "seq": seq}, now)
                 entry["done"] = True
                 continue
             age = ts - t0
