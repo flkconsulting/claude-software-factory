@@ -377,10 +377,6 @@ One short call of the page model per content change or per `write_minutes` (hear
 
 Remove `page.slug` (or the whole `page` section). From the next `run` there are no `claude` calls for the page. `<state-dir>/page/` stays; delete it if you do not need it. The page itself stays in your Claude account until you delete the artifact there.
 
-### Not part of this release
-
-Moving an existing live setup (cut-over of a running server to the page, shadow run, republishing an existing page with the template) is a separate step.
-
 ## Local steps
 
 Some steps cannot run on the server, for example building and installing a VS Code extension. A strand announces such a step, a chat session on your laptop runs it and reports the result back. The server never sends command text: the request carries only the step name, and the local session runs only what the project's `AGENTS.md` lists for that step.
@@ -649,3 +645,38 @@ Findings fixed during the run:
 - The read run skipped every document without `open: true`, which dropped dismissed notices (they carry no `open` field) and phone answers to items closed in the meantime (now it takes every document with page fields; closed items are deleted 24 hours after closing).
 - A read run whose tool calls failed answered "nothing new", so the read notice never came (now it reports `result` and counts as failed).
 - An unknown `page.model` falls back to `haiku` without a message; to provoke failures use a page that does not exist.
+
+### Cut-over of a running project
+
+A running project (`proj-a`, control setup on `server-a`, many strands over weeks) was moved from an older control setup to the Factory in stages: mirror, shadow run, seed, cut-over with a way back, then the coupled scripts. The old setup stayed the source of truth until the switch.
+
+Mirror and shadow run:
+
+- A wrapper in the old setup's own repo forwarded its commands (report, question, task, note, start, tomorrow, quota) to `sf-status`; a switch file turned it on per project, so it was deployed off first, then on. Mapping gaps found by review: the strand name `supervisor` is reserved in `sf-status` (old names pass unchanged), question ids that are not `<strand>-<n>` are skipped and logged, priorities map to `high`/`normal`/`low`.
+- The shadow run wrote to a test page, with the supervisor off. Checks twice a day: events of both systems matched per strand and kind (118 events matched), no traceback, last state per strand equal. Known skips: automatic reports and image reviews written straight to the old page, notes to the supervisor while it was off.
+- Seed: the wave plan carried only open rows (`ja` became `yes` verbatim); finished legacy rows were dropped, an unapproved row stayed parked. Running strands got a `start` and `report` event, open tasks were created with priority and `--why`.
+
+Cut-over (one script, log kept, supervisor `nudge` on):
+
+- Backups of state, config, settings and the old page HTML first; then the old cron lines were commented out, the supervisor switched on, `heavy_slots` raised, stale triggers moved aside, `wake fast-forward`.
+- Way back: a prepared script restores the backups and the old cron lines from the saved crontab, and the old page is republished from the saved HTML. It was never run.
+- The phone page was republished with the template into the existing artifact (capabilities kept), so the phone link did not change.
+- The state directory had to be in `additionalDirectories` of the work user's `settings.json`, otherwise strands and supervisor stop at read prompts.
+
+Step 8 acceptance: a question answered on the phone and one in the Watcher (`source` `page` and `watcher`), an approval committed on the planning branch, a strand report on the board, a plausible supervisor log, and the cost below.
+
+Coupled scripts moved over: the plan pages script and its helper read `STATUS.md`, `attention.json` and the wave plan instead of the frozen old files (errors via `sf-status notice`; the next cron run was checked); the registry check reports with `sf-status report`; the skills and docs that named the old commands were rewritten after a text draft was approved.
+
+Strands already running at the switch kept their old brief. Each got a pointer start file (`start/proj-a/<short>.md`), its tmux session was renamed to `<project>-<short>` (the Factory expects that name), and a follow-up asked it to also write `reports/proj-a/<short>.md` with `DONE` or `BLOCKED`.
+
+Cost over 24 h (list-price equivalent): the old control setup with its page about 12 USD a day; with the Factory 5.0 USD (supervisor 16 runs 3.04, page 1.96). The separate plan-page job was unchanged.
+
+Findings fixed during the run:
+- A page write failed endlessly after `project remove` because the delta held only deletes of documents no longer listed, and the write prompt left them out, so no `db_write` was possible (now: if no op is left, no `db_write` and `written 0`; 0.10.1). Stale notices needed the same fix.
+- `deliver` reported "undelivered" although the pointer had arrived: Claude Code uses the alternate screen, so tmux history is empty and in a 9-line window the pointer is visible for under a second, shorter than the 1 s poll. The session transcript is now accepted as proof, also before a resend (0.10.3).
+- Question ids of the old setup that were not `<strand>-<n>` were not mirrored (the wrapper maps `<strand>-<n>`, others are logged).
+
+Open after the run:
+- Two sets of heavy-run locks (old and new) exist until the old strands have finished.
+- Chat-started strands count against `max_strands`, contrary to the brief.
+- Wave names are grouped case-sensitively on the page (cosmetic).
