@@ -118,6 +118,7 @@ If the server may not reach your normal remote, give it a bare repository that y
    ```
 
    Name only `<state-dir>`, not the whole home folder.
+9. If you use the Software-Factory-Watcher on your laptop, add the project there as well: `sf-status project add` registers it only on the server, and the Watcher shows server strands only for projects listed in `watcher.projects` of the laptop's `~/.claude/software-factory.json` (see the README, section "Software-Factory-Watcher"). Add `{"name": "<name>", "server": "<server-name>", "clone": "<path-to-clone>"}`; `clone` puts your local chat in that folder under the project. Without the entry the Watcher shows only the local chat of the folder, never the strands on the server. The Watcher reads the file at each poll, so no restart is needed.
 
 ## 8. Cron
 
