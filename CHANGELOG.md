@@ -2,7 +2,7 @@
 
 All notable changes to this project are documented in this file.
 
-## [Unreleased]
+## [0.10.5]
 
 ### Changed
 - Skill `konzept` and working method: for a user interface the skill `frontend-design` leads the design, ahead of house style guides and other design skills, and a concept or a reworked screen comes with at least three clearly different variants; what the human picks becomes the new house rule.
