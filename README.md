@@ -1,6 +1,6 @@
 # software-factory
 
-A transferable way of working with Claude Code, packaged as a plugin: guard hooks for the model choice of helper agents and for the context load of long sessions, rule and project templates, seven skills for delegating work, shipping releases, running retrospectives, checking evidence before planning (`pre-check`), keeping an error index (`error-index`), starting a new concept (`konzept`) and designing user interfaces (`frontend-design`, taken over from Anthropic's plugin of the same name), and a guided setup command for new projects.
+A transferable way of working with Claude Code, packaged as a plugin: guard hooks for the model choice of helper agents and for the context load of long sessions, rule and project templates, eight skills for delegating work, shipping releases, running retrospectives, checking evidence before planning (`pre-check`), keeping an error index (`error-index`), starting a new concept (`konzept`), designing user interfaces (`frontend-design`, taken over from Anthropic's plugin of the same name) and removing AI traces from German text (`humanize-de`), and a guided setup command for new projects.
 
 Two variants: **A** runs everything on one machine, with subagents and git worktrees (Stage 1). **B** adds a server with tmux strands, a status board and an optional supervisor (Stage 2, additional and switchable off). See [Server](#server).
 
@@ -68,6 +68,7 @@ Variant B (Stage 2) runs longer work on a dedicated server: strands in tmux, a c
 | Skill `error-index` | Searchable per-project list of solved error causes with a small script | `skills/error-index/` |
 | Skill `konzept` | Starts a new concept: `/software-factory:konzept <topic>` runs brainstorming with single questions, a concept with clickable drafts and a fresh reviewer before the approval | `skills/konzept/` |
 | Skill `frontend-design` | Distinctive visual design for new or reworked user interfaces (design plan, review against the brief, build, self-critique); unchanged copy of `frontend-design` 1.1.1 from `claude-plugins-official`, Apache-2.0 | `skills/frontend-design/` |
+| Skill `humanize-de` | Removes AI traces from German text (website, LinkedIn, letters) with few targeted edits: twelve patterns, a threshold below which the text comes back unchanged, and untouchable claims, headings and lists | `skills/humanize-de/` |
 | Templates | Global and project instructions, planning folder, rules (model choice, session handover, briefing, final report, structured questions) | `templates/` |
 | `sf-status` | Server state, status board, wake triggers, supervisor run, strand launch and answers (variant B) | `scripts/bin/sf-status`, `scripts/sf_status/` |
 | Heavy-run limiter | Runs a heavy command only while one of N slots is free (variant B) | `scripts/heavy-run.sh` |

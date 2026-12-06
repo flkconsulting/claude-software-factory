@@ -2,6 +2,11 @@
 
 All notable changes to this project are documented in this file.
 
+## [Unreleased]
+
+### Added
+- Skill `humanize-de`: removes AI traces from German text (website, LinkedIn, letters) with few targeted edits. Twelve patterns (dash chains, fake candour, announcement sentences, piled-up antitheses and more), a threshold of 0-2 hits below which the text comes back unchanged, one edit per hit, and claims, headings and lists that stay untouched. Before/after pairs in `skills/humanize-de/examples.md`.
+
 ## [0.10.5]
 
 ### Changed

@@ -2,7 +2,7 @@ import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-SKILLS = ["delegate-work", "ship-release", "workflow-retrospective", "pre-check", "error-index", "konzept"]
+SKILLS = ["delegate-work", "ship-release", "workflow-retrospective", "pre-check", "error-index", "konzept", "humanize-de"]
 # Taken over unchanged from another plugin; keeps its own wording and licence file.
 VENDORED = ["frontend-design"]
 UMLAUTS = "\u00e4\u00f6\u00fc\u00c4\u00d6\u00dc\u00df"
@@ -74,6 +74,19 @@ def test_konzept_contract():
     for needle in ["$ARGUMENTS", "superpowers:brainstorming", "one at a time", "clickable", "fresh reviewer",
                    "model-choice", "approval", "frontend-design", "at least three"]:
         assert needle in text, needle
+
+
+def test_humanize_de_contract():
+    folder = ROOT / "skills" / "humanize-de"
+    text = (folder / "SKILL.md").read_text(encoding="utf-8")
+    for needle in ["0-2", "unchanged", "examples.md", "Output contract", "Untouchable", "Fundstellen"]:
+        assert needle in text, needle
+    for n in range(1, 13):
+        assert f"| G{n} |" in text, f"G{n}"
+    assert len(text.splitlines()) <= 150
+    examples = (folder / "examples.md").read_text(encoding="utf-8")
+    for n in range(1, 13):
+        assert f"## G{n} " in examples, f"G{n}"
 
 
 def test_error_index_contract():
