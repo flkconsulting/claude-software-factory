@@ -20,12 +20,12 @@
 ## From idea to release
 
 1. **Conversation.** The human describes a problem. Claude asks until the why is clear.
-2. **Concept with mock-ups.** Claude writes a concept with clickable drafts; a fresh reviewer reads it as a future developer.
+2. **Concept with mock-ups.** Claude writes a concept with clickable drafts; a fresh reviewer reads it as a future developer. For a user interface the skill `frontend-design` leads, ahead of house style guides, and there are at least three clearly different variants (`skills/konzept/`).
 3. **Approval.** The human answers only the questions that lie with them and approves.
 4. **Cross-section.** New concepts are checked against the existing ones; shared building blocks are built first.
 5. **Wave plan.** What can run in parallel goes into one wave, with ownership per strand (which files, which migration numbers) and a start condition.
 6. **Strands.** Each strand writes its own plan and implements it with helper agents. Heavy runs (full test run, end-to-end, build) at most two at a time.
-7. **Screenshot acceptance.** Strands with a user interface present their pictures; the human says "fine" or writes on the picture.
+7. **Screenshot acceptance.** Strands with a user interface present their pictures; the human says "fine" or writes on the picture. A new or reworked screen comes in at least three variants; a fix of a single detail needs only one.
 8. **Merge.** One wave is merged together, followed by a full test run.
 9. **Release.** Build, trial run, backup, roll-out with an acceptance list, only with the human's approval (`skills/ship-release/`). Projects on the server can run a weekly release train: the supervisor asks once a week which version goes onto the test environment (`docs/05-server-setup.md`, section "Release train").
 

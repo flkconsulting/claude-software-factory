@@ -10,8 +10,14 @@ New concept: $ARGUMENTS
 If no topic is given, ask for it in one sentence first.
 
 1. Start with superpowers:brainstorming; ask the questions one at a time until the why is clear.
-2. Write the concept with clickable drafts.
+2. Write the concept with clickable drafts. If the concept has a user interface, follow the section "User interfaces" below.
 3. Have it read by a fresh reviewer (a helper agent; model per the model-choice rule).
 4. Only then ask the human for approval.
+
+## User interfaces
+
+- The skill `frontend-design` leads the design. It comes before house style guides and other design skills (for example `apfel`, `apple-design`): those supply facts such as building blocks, data and accessibility, but they do not narrow the variants.
+- Build at least three clearly different variants as clickable drafts on real (made-up) data. One of them may stay close to the house style; the others take more freedom.
+- Name per variant where it leaves the house style. The human picks one, several or none; what is picked becomes the new house rule.
 
 The model of the session is the human's choice (for example `/model <name>` before calling this skill); this skill does not switch it.
