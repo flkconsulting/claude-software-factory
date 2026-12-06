@@ -2,6 +2,11 @@
 
 All notable changes to this project are documented in this file.
 
+## [Unreleased]
+
+### Added
+- Skill `frontend-design`: distinctive visual design for new or reworked user interfaces, taken over unchanged from the `frontend-design` plugin 1.1.1 (`claude-plugins-official`, Anthropic) with its Apache-2.0 licence file. If that plugin is installed too, the same skill appears twice; one of the two can be removed.
+
 ## [0.10.3]
 
 ### Fixed

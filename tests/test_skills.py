@@ -3,6 +3,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 SKILLS = ["delegate-work", "ship-release", "workflow-retrospective", "pre-check", "error-index", "konzept"]
+# Taken over unchanged from another plugin; keeps its own wording and licence file.
+VENDORED = ["frontend-design"]
 UMLAUTS = "\u00e4\u00f6\u00fc\u00c4\u00d6\u00dc\u00df"
 
 
@@ -19,12 +21,21 @@ def frontmatter(path):
 
 def test_skill_frontmatter():
     found = sorted(p.parent.name for p in (ROOT / "skills").glob("*/SKILL.md"))
-    assert found == sorted(SKILLS)
+    assert found == sorted(SKILLS + VENDORED)
     for name in SKILLS:
         data = frontmatter(ROOT / "skills" / name / "SKILL.md")
         assert data["name"] == name
         assert len(data["description"]) >= 80
         assert data["description"].startswith("Use when")
+
+
+def test_vendored_skills_keep_their_licence():
+    for name in VENDORED:
+        folder = ROOT / "skills" / name
+        data = frontmatter(folder / "SKILL.md")
+        assert data["name"] == name
+        assert data["license"] == "Complete terms in LICENSE.txt"
+        assert "Apache License" in (folder / "LICENSE.txt").read_text(encoding="utf-8")
 
 
 def test_skills_have_no_umlauts():
