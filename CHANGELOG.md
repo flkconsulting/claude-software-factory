@@ -2,7 +2,7 @@
 
 All notable changes to this project are documented in this file.
 
-## [Unreleased]
+## [0.12.0]
 
 ### Added
 - Workbench (second server): `server.workbenches` and `server.name` in the configuration; `server-a` starts strands on a second server over ssh and collects their events, reports and memory every cron run (`sf-status export`, hidden helper `sf-status arrived`). The workbench never needs a key for `server-a`. Notice "workbench unreachable" after two failed pickups in a row.

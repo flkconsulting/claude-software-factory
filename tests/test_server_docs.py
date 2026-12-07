@@ -139,8 +139,8 @@ def test_server_doc_documents_workbench():
         assert needle in text, needle
 
 
-def test_changelog_unreleased_mentions_workbench():
+def test_changelog_0_12_0_mentions_workbench():
     text = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
-    section = text.split("## [Unreleased]", 1)[1].split("\n## [", 1)[0]
+    section = text.split("## [0.12.0]", 1)[1].split("\n## [", 1)[0]
     assert "### Added" in section and "### Changed" in section
     assert "orkbench" in section and "75" in section
