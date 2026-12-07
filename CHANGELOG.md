@@ -9,6 +9,7 @@ All notable changes to this project are documented in this file.
 
 ### Changed
 - `sf-status`: the wave plan may live in its own planning repository (absolute `wave_plan`, e.g. `--wave-plan /home/user/proj-a-planning/wave-plan.md`); the clean check and the approval commit run in the repository of the wave plan file, so the project repository stays untouched.
+- Phone page: the strands (grouped by wave) now come before the notices.
 
 ## [0.12.0]
 
