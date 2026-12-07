@@ -439,7 +439,8 @@ def _parse_docker_ps(stdout: str) -> list[dict]:
         labels = row.get("Labels") if isinstance(row.get("Labels"), str) else ""
         project = next((x[len(_COMPOSE_LABEL):] for x in labels.split(",") if x.startswith(_COMPOSE_LABEL)), "")
         result.append({"id": row["ID"], "name": str(row.get("Names") or ""), "project": project,
-                       "image": str(row.get("Image") or ""), "created": _docker_created(str(row.get("CreatedAt") or ""))})
+                       "image": str(row.get("Image") or ""), "created": _docker_created(str(row.get("CreatedAt") or "")),
+                       "image_id": str(row.get("ImageID") or "")})
     return result
 
 
@@ -447,7 +448,7 @@ _DOCKER_PS = ["docker", "ps", "-a", "--no-trunc", "--format", "{{json .}}"]
 
 
 def docker_ps(host: "Workbench | None" = None) -> list[dict] | None:
-    """All containers (running or not) as {"id","name","project","image","created"}; None if docker or ssh fails."""
+    """All containers (running or not) as {"id","name","project","image","created","image_id"}; None if docker or ssh fails."""
     if host is not None:
         r = ssh(host.ssh, shlex.join(_DOCKER_PS), 30)
         return _parse_docker_ps(r[1]) if r is not None and r[0] == 0 else None
@@ -456,12 +457,67 @@ def docker_ps(host: "Workbench | None" = None) -> list[dict] | None:
 
 
 def docker_rm(ids: list[str], host: "Workbench | None" = None) -> bool:
-    """`docker rm -f <ids>` (never `-v`: volumes stay); True if docker accepted it."""
+    """`docker rm -f -v <ids>`: anonymous volumes go with the container; named volumes stay. True if docker accepted it."""
     if not ids:
         return True
-    argv = ["docker", "rm", "-f", *ids]
+    argv = ["docker", "rm", "-f", "-v", *ids]
     if host is not None:
         r = ssh(host.ssh, shlex.join(argv), 60)
         return r is not None and r[0] == 0
     r = _run(argv, timeout=60)
     return r is not None and r.returncode == 0
+
+
+def _docker_run(argv: list[str], host: "Workbench | None", timeout: int) -> tuple[int, str] | None:
+    """(returncode, stdout) of a docker call locally or over quoted ssh; None if it could not run."""
+    if host is not None:
+        r = ssh(host.ssh, shlex.join(argv), timeout)
+        return (r[0], r[1]) if r is not None else None
+    p = _run(argv, timeout=timeout)
+    return (p.returncode, p.stdout) if p is not None else None
+
+
+def docker_images(host: "Workbench | None" = None) -> list[dict] | None:
+    """All images as {"repo","tag","id"} (full ids); None if docker or ssh fails."""
+    r = _docker_run(["docker", "images", "--no-trunc", "--format", "{{json .}}"], host, 30)
+    if r is None or r[0] != 0:
+        return None
+    result: list[dict] = []
+    for line in r[1].splitlines():
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(row, dict) and isinstance(row.get("ID"), str) and row["ID"]:
+            result.append({"repo": str(row.get("Repository") or ""), "tag": str(row.get("Tag") or ""), "id": row["ID"]})
+    return result
+
+
+def docker_rmi(refs: list[str], host: "Workbench | None" = None) -> bool:
+    """`docker rmi <refs>` without `-f` (images in use stay); True if docker accepted it."""
+    if not refs:
+        return True
+    r = _docker_run(["docker", "rmi", *refs], host, 120)
+    return r is not None and r[0] == 0
+
+
+def docker_image_prune(host: "Workbench | None" = None) -> bool:
+    """`docker image prune -f` (dangling images only); True if docker accepted it."""
+    r = _docker_run(["docker", "image", "prune", "-f"], host, 120)
+    return r is not None and r[0] == 0
+
+
+def docker_builder_prune(host: "Workbench | None" = None) -> str | None:
+    """`docker builder prune -f --filter until=72h`: reclaimed space ("1.2GB", "0B" if none reported); None on failure."""
+    r = _docker_run(["docker", "builder", "prune", "-f", "--filter", "until=72h"], host, 300)
+    if r is None or r[0] != 0:
+        return None
+    m = re.search(r"Total reclaimed space:\s*(\S+)", r[1])
+    return m.group(1) if m else "0B"
+
+
+def docker_root_dir() -> str | None:
+    """Local docker data root (`docker info`); None if empty or docker fails."""
+    r = _docker_run(["docker", "info", "--format", "{{.DockerRootDir}}"], None, 30)
+    text = r[1].strip() if r is not None and r[0] == 0 else ""
+    return text or None

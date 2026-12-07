@@ -136,3 +136,8 @@ def _no_docker(monkeypatch):
     from sf_status import effects
     monkeypatch.setattr(effects, "docker_ps", lambda host=None: None)
     monkeypatch.setattr(effects, "docker_rm", lambda ids, host=None: False)
+    monkeypatch.setattr(effects, "docker_images", lambda host=None: None)
+    monkeypatch.setattr(effects, "docker_rmi", lambda refs, host=None: False)
+    monkeypatch.setattr(effects, "docker_image_prune", lambda host=None: False)
+    monkeypatch.setattr(effects, "docker_builder_prune", lambda host=None: None)
+    monkeypatch.setattr(effects, "docker_root_dir", lambda: None)

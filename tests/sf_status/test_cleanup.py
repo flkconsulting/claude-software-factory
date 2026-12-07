@@ -9,6 +9,8 @@ from sf_status.pickup import Snapshot
 from sf_status.projects import Project
 
 REAL_PS, REAL_RM = effects.docker_ps, effects.docker_rm  # the autouse fixture stubs them per test
+REAL_IMAGES, REAL_RMI, REAL_IMAGE_PRUNE = effects.docker_images, effects.docker_rmi, effects.docker_image_prune
+REAL_BUILDER_PRUNE, REAL_ROOT_DIR = effects.docker_builder_prune, effects.docker_root_dir
 NOW = datetime(2026, 12, 7, 12, 0, tzinfo=timezone.utc)
 
 
@@ -193,7 +195,7 @@ def test_effects_docker_ps_parses_and_rm_quotes(monkeypatch):
     assert got[0]["project"] == "proj-a-x" and got[1]["project"] == ""
     assert got[0]["created"] == "2026-12-07T10:00:00Z" and got[1]["created"] == "2026-12-07T06:00:00Z"
     assert effects.docker_rm(["abc"]) is True
-    assert seen[-1] == ["docker", "rm", "-f", "abc"]
+    assert seen[-1] == ["docker", "rm", "-f", "-v", "abc"]
 
 
 def test_effects_docker_remote_uses_quoted_ssh(monkeypatch):
@@ -204,8 +206,82 @@ def test_effects_docker_remote_uses_quoted_ssh(monkeypatch):
     wb = Workbench("server-b", "user@server-b", "proj-a", Path("/home/user/proj-a"))
     assert effects.docker_ps(wb) == []
     assert effects.docker_rm(["a;b", "c"], wb) is True
-    assert calls[1] == ("user@server-b", "docker rm -f 'a;b' c")
+    assert calls[1] == ("user@server-b", "docker rm -f -v 'a;b' c")
     assert effects.docker_rm([], wb) is True and len(calls) == 2
+
+
+def _fake_run(monkeypatch, code=0, out=""):
+    import subprocess
+    seen = []
+
+    def fake_run(args, timeout=10, env=None):
+        seen.append(args)
+        return subprocess.CompletedProcess(args, code, out, "")
+    monkeypatch.setattr(effects, "_run", fake_run)
+    return seen
+
+
+def test_effects_docker_images_parses_rows(monkeypatch):
+    out = ('{"Repository":"proj-a-x","Tag":"proj-a-alpha","ID":"sha256:aa"}\n'
+           'garbage\n'
+           '{"Repository":"<none>","Tag":"<none>","ID":"sha256:bb"}\n')
+    seen = _fake_run(monkeypatch, 0, out)
+    monkeypatch.setattr(effects, "docker_images", REAL_IMAGES)
+    got = effects.docker_images()
+    assert got == [{"repo": "proj-a-x", "tag": "proj-a-alpha", "id": "sha256:aa"},
+                   {"repo": "<none>", "tag": "<none>", "id": "sha256:bb"}]
+    assert seen[-1] == ["docker", "images", "--no-trunc", "--format", "{{json .}}"]
+    _fake_run(monkeypatch, 1, "")
+    assert effects.docker_images() is None
+
+
+def test_effects_rmi_without_force_and_remote_quoting(monkeypatch):
+    seen = _fake_run(monkeypatch)
+    monkeypatch.setattr(effects, "docker_rmi", REAL_RMI)
+    assert effects.docker_rmi(["proj-a-x:proj-a-alpha"]) is True
+    assert seen[-1] == ["docker", "rmi", "proj-a-x:proj-a-alpha"]
+    calls = []
+    monkeypatch.setattr(effects, "ssh", lambda t, cmd, timeout=30, stdin=None: calls.append((t, cmd)) or (0, "", ""))
+    wb = Workbench("server-b", "user@server-b", "proj-a", Path("/home/user/proj-a"))
+    assert effects.docker_rmi(["a;b"], wb) is True
+    assert calls == [("user@server-b", "docker rmi 'a;b'")]
+    assert effects.docker_rmi([], wb) is True and len(calls) == 1 and len(seen) == 1
+
+
+def test_effects_image_prune(monkeypatch):
+    seen = _fake_run(monkeypatch)
+    monkeypatch.setattr(effects, "docker_image_prune", REAL_IMAGE_PRUNE)
+    assert effects.docker_image_prune() is True
+    assert seen[-1] == ["docker", "image", "prune", "-f"]
+    _fake_run(monkeypatch, 1)
+    assert effects.docker_image_prune() is False
+
+
+def test_effects_builder_prune_reports_reclaimed(monkeypatch):
+    monkeypatch.setattr(effects, "docker_builder_prune", REAL_BUILDER_PRUNE)
+    seen = _fake_run(monkeypatch, 0, "Deleted build cache objects:\nabc\n\nTotal reclaimed space: 1.2GB\n")
+    assert effects.docker_builder_prune() == "1.2GB"
+    assert seen[-1] == ["docker", "builder", "prune", "-f", "--filter", "until=72h"]
+    _fake_run(monkeypatch, 0, "")
+    assert effects.docker_builder_prune() == "0B"
+    _fake_run(monkeypatch, 1, "")
+    assert effects.docker_builder_prune() is None
+
+
+def test_effects_docker_root_dir(monkeypatch):
+    monkeypatch.setattr(effects, "docker_root_dir", REAL_ROOT_DIR)
+    _fake_run(monkeypatch, 0, "/var/lib/docker\n")
+    assert effects.docker_root_dir() == "/var/lib/docker"
+    _fake_run(monkeypatch, 0, "\n")
+    assert effects.docker_root_dir() is None
+    _fake_run(monkeypatch, 1, "")
+    assert effects.docker_root_dir() is None
+
+
+def test_docker_ps_carries_image_id(monkeypatch):
+    _fake_run(monkeypatch, 0, '{"ID":"abc","ImageID":"sha256:aa"}\n{"ID":"def"}\n')
+    monkeypatch.setattr(effects, "docker_ps", REAL_PS)
+    assert [x["image_id"] for x in effects.docker_ps()] == ["sha256:aa", ""]
 
 
 def test_restart_after_done_report_counts_as_running(tmp_path):
