@@ -6,6 +6,10 @@ All notable changes to this project are documented in this file.
 
 ### Added
 - `sf-status page update [--slug] [--model] [--force]`: republishes the page template into the existing phone page (same link, title, database and assets) and checks the page afterwards. It remembers the template it published per page and does nothing when the template did not change. Run it on the server that owns the page after every update of the Factory.
+- `server.role` (`main` or `local`, default `local`). On a `main` server `sf-status run` warns once when Docker keeps its data on the same disk as `/`; the move is described in `docs/05-server-setup.md`, section "Docker data on a data disk".
+
+### Changed
+- Cleanup (every role, every reachable workbench): besides containers it now removes images of finished strands (tags `<project>-<short>` and `<project>-<short>-*`), old test builds `X.Y.Z-test.N` (per repository and version only the highest `N` stays) and build cache older than 72 hours. Containers are removed with `docker rm -f -v` (anonymous volumes go, named volumes stay). Release tags, `probe`, unknown tags and images in use are never removed.
 
 ## [0.12.2]
 

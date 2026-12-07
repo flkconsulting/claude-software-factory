@@ -591,7 +591,17 @@ Before a strand starts, `launch` reads `MemAvailable` of the target server. Belo
 
 ### Cleanup
 
-The cron run removes what finished strands leave behind. Only containers whose compose project equals `<project>-<short>` or starts with `<project>-<short>-` are touched; if several strands match, the longest name wins, and only that strand's state counts (state is its last start or report event; `done` and `blocked` mean finished). Also removed are testcontainers ryuk containers (image `testcontainers/ryuk`) older than 2 hours. The command is `docker rm -f` without volumes; foreign containers are never touched. This relies on the compose project name being the worktree folder name `<project>-<short>`, which holds when the basename of the project folder equals the project name. If your stack names its compose project differently, nothing is removed.
+The cron run removes what finished strands leave behind. It applies to every role, also a local installation, and to every reachable workbench.
+
+**Containers.** Only containers whose compose project equals `<project>-<short>` or starts with `<project>-<short>-` are touched; if several strands match, the longest name wins, and only that strand's state counts (state is its last start or report event; `done` and `blocked` mean finished). Also removed are testcontainers ryuk containers (image `testcontainers/ryuk`) older than 2 hours. The command is `docker rm -f -v`: anonymous volumes of the container go with it, named volumes stay. Foreign containers are never touched. This relies on the compose project name being the worktree folder name `<project>-<short>`, which holds when the basename of the project folder equals the project name. If your stack names its compose project differently, nothing is removed.
+
+**Images and build cache.** After the containers:
+
+- Images of a finished strand: tags equal to `<project>-<short>` or starting with `<project>-<short>-` (same matching as for containers).
+- Test builds `X.Y.Z-test.N`: per repository and version only the highest `N` stays.
+- Dangling images and build cache older than 72 hours are pruned.
+
+Never removed: release tags, the tag `probe`, tags the cleanup does not know, and every image that a remaining container (also a stopped one) uses. Images are removed with `docker rmi`, never forced.
 
 ### Workbench unreachable
 
@@ -602,6 +612,22 @@ The notice "workbench unreachable" (after 2 failed pickups in a row) means: chec
 Remove the `workbenches` entry from the configuration and empty the `server` column: everything runs locally as before. Let running strands on `server-b` finish first, or fetch them with `sf-status export`; their events stay in the event file on `server-a` (field `host`). `server-b` itself is not touched.
 
 Skills and rules outside this repository (for example project skills that start strands or roll out versions) are adapted separately; this guide does not change them.
+
+## Docker data on a data disk
+
+A main server (`server.role` = `main`) keeps Docker's data (`data-root`) on its own data disk, not on the system disk: images, build cache and volumes of many strands fill the system disk quickly and stop the server. Workbenches and local installations keep the default `/var/lib/docker`.
+
+On a main server, `sf-status run` warns once with a notice "Docker data on the system disk" when `docker info` reports a root directory on the same disk as `/`. The warning is rearmed when the data has moved and later moves back. Without `"role": "main"` in the `server` section nothing is checked.
+
+Move Docker's data (as admin; no strand with containers may be running, let them finish first):
+
+1. `sudo systemctl stop docker docker.socket`
+2. `sudo rsync -aHAX /var/lib/docker/ <data-disk>/docker/`
+3. Set the root in `/etc/docker/daemon.json` (merge with existing keys): `{"data-root": "<data-disk>/docker"}`
+4. `sudo systemctl start docker`
+5. Check: `docker info --format '{{.DockerRootDir}}'` prints `<data-disk>/docker`, and `docker images` lists the images.
+
+Way back: stop Docker (as in step 1), remove `daemon.json` (or the `data-root` key), start Docker. `/var/lib/docker` stays in place until you have accepted the move; delete it only after that.
 
 ## Switching off
 
