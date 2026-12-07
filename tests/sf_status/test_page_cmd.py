@@ -264,3 +264,81 @@ def test_baseline_then_run_does_not_report_old_answers(env, fake_claude, capsys)
     fake_claude.queue(Result(old, 0))
     assert cli.main(["run"]) == 0
     assert not [e for e in events.read(env.state, "alpha")[0] if e["kind"] == "answer"]
+
+
+# ---- page update ----------------------------------------------------------------
+
+PUBLISHED = Result({"result": "ok", "version": "v-2"}, 0)
+CHECKED = Result({"result": "ok", "has_db": True, "has_assets": True}, 0)
+
+
+def test_update_republishes_configured_page_then_checks_it(env, fake_claude, capsys):
+    env.configure({"slug": SLUG})
+    fake_claude.queue(PUBLISHED, CHECKED)
+    assert cli.main(["page", "update"]) == 0
+    assert capsys.readouterr().out.strip() == f"page {SLUG}: republished from the template, version v-2"
+    assert modes(fake_claude) == ["update", "verify"]
+    mode, prompt, _ = fake_claude.calls[0]
+    assert SLUG in prompt.split("<<<DATEN")[0]
+    (staged,) = fake_claude.read_files[0]
+    assert Path(staged).name == "index.html" and not staged.startswith(str(env.state))
+    assert fake_claude.contents[0][staged] == env.template.read_bytes() and not Path(staged).exists()
+    calls = [json.loads(x) for x in (env.state / "page" / "calls.jsonl").read_text().splitlines()]
+    assert [(c["mode"], c["ok"]) for c in calls] == [("update", True)]
+
+
+def test_update_same_template_twice_calls_claude_once(env, fake_claude, capsys):
+    env.configure({"slug": SLUG})
+    fake_claude.queue(PUBLISHED, CHECKED)
+    assert cli.main(["page", "update"]) == 0
+    capsys.readouterr()
+    assert cli.main(["page", "update"]) == 0
+    assert "already on template" in capsys.readouterr().out and modes(fake_claude) == ["update", "verify"]
+
+
+def test_update_after_template_change_or_with_force_publishes_again(env, fake_claude):
+    env.configure({"slug": SLUG})
+    fake_claude.queue(PUBLISHED, CHECKED, PUBLISHED, CHECKED, PUBLISHED, CHECKED)
+    assert cli.main(["page", "update"]) == 0
+    env.template.write_text("<html>page 2</html>")
+    assert cli.main(["page", "update"]) == 0
+    assert cli.main(["page", "update", "--force"]) == 0
+    assert modes(fake_claude) == ["update", "verify"] * 3
+
+
+def test_update_record_belongs_to_the_slug(env, fake_claude):
+    env.configure({"slug": SLUG})
+    fake_claude.queue(PUBLISHED, CHECKED, PUBLISHED, CHECKED)
+    assert cli.main(["page", "update"]) == 0
+    assert cli.main(["page", "update", "--slug", NEW_SLUG]) == 0
+    assert modes(fake_claude) == ["update", "verify"] * 2
+    assert NEW_SLUG in fake_claude.calls[2][1].split("<<<DATEN")[0]
+
+
+@pytest.mark.parametrize("answers", [
+    [Result(None, 0)],
+    [Result({"result": "error", "version": "", "reason": "conflict"}, 0)],
+    [Result({"result": "ok", "version": "v-2"}, 1)],
+    [PUBLISHED, Result({"result": "ok", "has_db": False, "has_assets": True}, 0)],
+])
+def test_update_failure_is_stderr_exit_1_and_not_recorded(env, fake_claude, capsys, answers):
+    env.configure({"slug": SLUG})
+    fake_claude.queue(*answers)
+    assert cli.main(["page", "update"]) == 1
+    cap = capsys.readouterr()
+    assert cap.out == "" and "page update failed" in cap.err
+    assert not (env.state / "page" / "template.json").exists()
+
+
+def test_update_without_slug_or_with_bad_slug_makes_no_call(env, fake_claude, capsys):
+    env.configure(None)
+    assert cli.main(["page", "update"]) == 1
+    assert cli.main(["page", "update", "--slug", "nope"]) == 2
+    assert fake_claude.calls == [] and "--slug" in capsys.readouterr().err
+
+
+def test_update_without_template_fails_cleanly(env, fake_claude, capsys, monkeypatch):
+    env.configure({"slug": SLUG})
+    monkeypatch.setattr("sf_status.page.TEMPLATE", env.template.parent / "missing.html")
+    assert cli.main(["page", "update"]) == 1
+    assert "template" in capsys.readouterr().err and fake_claude.calls == []

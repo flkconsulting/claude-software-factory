@@ -1384,6 +1384,10 @@ def _add_page(sub) -> None:
     i.add_argument("--slug", default=None)
     i.add_argument("--model", choices=PAGE_MODELS, default="haiku")
     psub.add_parser("baseline", help="mark everything on the page as seen without recording it")
+    u = psub.add_parser("update", help="republish the page template into the existing page (same link and data)")
+    u.add_argument("--slug", default=None, help="another page than the configured one")
+    u.add_argument("--model", choices=PAGE_MODELS, default="haiku")
+    u.add_argument("--force", action="store_true", help="publish even if this template was published already")
 
 
 def _page_init(args) -> int:
@@ -1424,9 +1428,33 @@ def _page_baseline(args) -> int:
     return 0
 
 
+def _page_update(args) -> int:
+    if args.slug is not None and not SLUG_RE.fullmatch(args.slug):
+        print("sf-status: --slug is not a valid artifact slug", file=sys.stderr)
+        return 2
+    slug = args.slug
+    if slug is None:
+        pcfg = load_page_config()
+        if not pcfg.enabled:
+            print("sf-status: no page slug configured; pass --slug", file=sys.stderr)
+            return 1
+        slug = pcfg.slug
+    state_dir = Path(load_server_config().state_dir)
+    status, value = page.update(slug, args.model, state_dir, force=args.force)
+    if status == "error":
+        print(f"sf-status: page update failed: {_one_line(value)}", file=sys.stderr)
+        return 1
+    if status == "current":
+        print(f"page {slug}: already on template {value[:12]}, nothing published (--force publishes anyway)")
+    else:
+        print(f"page {slug}: republished from the template, version {value}")
+    return 0
+
+
 def _run_page(args) -> int:
+    steps = {"init": _page_init, "baseline": _page_baseline, "update": _page_update}
     try:
-        return _page_init(args) if args.page_command == "init" else _page_baseline(args)
+        return steps[args.page_command](args)
     except Exception as e:
         print(f"sf-status: page {args.page_command} failed: {type(e).__name__}: {_one_line(str(e))}", file=sys.stderr)
         return 1

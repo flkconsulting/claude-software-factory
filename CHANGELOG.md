@@ -2,6 +2,11 @@
 
 All notable changes to this project are documented in this file.
 
+## [Unreleased]
+
+### Added
+- `sf-status page update [--slug] [--model] [--force]`: republishes the page template into the existing phone page (same link, title, database and assets) and checks the page afterwards. It remembers the template it published per page and does nothing when the template did not change. Run it on the server that owns the page after every update of the Factory.
+
 ## [0.12.2]
 
 ### Changed

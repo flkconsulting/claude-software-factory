@@ -21,15 +21,17 @@ ALLOWED = {
     "read": ("db_list", "db_get"),
     "init": ("publish_files", "declare_capabilities", "read_declaration", "db_list"),
     "verify": ("db_list", "db_get", "read_declaration"),
+    "update": ("get_artifact", "list_files", "publish_files"),
 }
 # Writing modes run under "auto": db_write, upload_asset and declare_capabilities are refused under dontAsk
 # and default without a human (2.1.318); the earlier page has written under auto for weeks. Reading stays
 # dontAsk: only the --allowedTools entries run, every other call is a permission denial.
-PERMISSION_MODE = {"write": "auto", "upload": "auto", "init": "auto", "read": "dontAsk", "verify": "dontAsk"}
+PERMISSION_MODE = {"write": "auto", "upload": "auto", "init": "auto", "update": "auto", "read": "dontAsk",
+                   "verify": "dontAsk"}
 # A file named in a Read rule: absolute, no rule syntax (comma, brackets, wildcards), no "..".
 _READ_PATH = re.compile(r"^/[A-Za-z0-9._/@+-]+$")
-MAX_TURNS = {"write": 6, "upload": 6, "read": 10, "init": 6, "verify": 4}
-TIMEOUT = {"write": 120, "upload": 120, "read": 240, "init": 240, "verify": 120}
+MAX_TURNS = {"write": 6, "upload": 6, "read": 10, "init": 6, "verify": 4, "update": 6}
+TIMEOUT = {"write": 120, "upload": 120, "read": 240, "init": 240, "verify": 120, "update": 240}
 
 ALL_ARTIFACT_TOOLS = (
     "copy_asset", "copy_file", "create_from_type", "db_get", "db_list", "db_profiles", "db_query",
@@ -62,6 +64,8 @@ SCHEMA_READ = {"type": "object", "required": ["result", "entries"],
                    "properties": {"path": _STR, "updated_at": _STR, "fields": {"type": "object"}}}}}}
 SCHEMA_INIT = {"type": "object", "required": ["result", "slug"],
                "properties": {"result": _RESULT, "slug": _STR, "reason": _STR}}
+SCHEMA_UPDATE = {"type": "object", "required": ["result", "version"],
+                 "properties": {"result": _RESULT, "version": _STR, "reason": _STR}}
 SCHEMA_VERIFY = {"type": "object", "required": ["result", "has_db", "has_assets"],
                  "properties": {"result": _RESULT, "has_db": {"type": "boolean"},
                                 "has_assets": {"type": "boolean"}, "reason": _STR}}

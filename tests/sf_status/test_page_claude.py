@@ -41,7 +41,7 @@ def test_every_mode_is_tool_locked(mode):
     # No --tools: any value keeps the CLI from starting the artifact server (2.1.318).
     # The built-in tools are removed through --disallowedTools instead.
     argv = build_argv(mode, "haiku", SCHEMA_WRITE)
-    expected = "auto" if mode in ("write", "upload", "init") else "dontAsk"
+    expected = "auto" if mode in ("write", "upload", "init", "update") else "dontAsk"
     assert argv[argv.index("--permission-mode") + 1] == expected
     assert "--tools" not in argv
     denied = set(argv[argv.index("--disallowedTools") + 1].split(","))
@@ -92,7 +92,7 @@ def test_prompt_slug_fixed_and_data_in_one_block():
 
 
 def test_instruction_texts_under_1kb_and_name_only_their_tools():
-    for mode in ("write", "read", "upload", "init", "verify"):
+    for mode in ("write", "read", "upload", "init", "verify", "update"):
         text = (PROMPTS / f"{mode}.txt").read_text(encoding="utf-8")
         assert len(text.encode()) <= 1024
         assert mode == "init" or "__SLUG__" in text
@@ -215,3 +215,13 @@ def test_staged_missing_file_raises_and_cleans_up(tmp_path, monkeypatch):
         with pc.staged([str(tmp_path / "missing.png")]):
             pass
     assert made and not Path(made[0]).exists()
+
+
+def test_update_mode_may_only_read_the_artifact_and_republish():
+    # republishing into the existing page: no db_write, no delete, no new artifact capabilities
+    argv = build_argv("update", "haiku", pc.SCHEMA_UPDATE, read_files=("/s/r/index.html",))
+    allowed = argv[argv.index("--allowedTools") + 1].split(",")
+    assert allowed == [ARTIFACT + "get_artifact", ARTIFACT + "list_files", ARTIFACT + "publish_files",
+                       "Read(//s/r/index.html)"]
+    text = (PROMPTS / "update.txt").read_text(encoding="utf-8")
+    assert "base_version" in text and "shared_live" in text and "no title" in text and "no remove" in text

@@ -246,7 +246,7 @@ PYTHONPATH=scripts python3 -m sf_status watch act --key "<key from watch snapsho
 
 ## Phone page
 
-An optional page for the phone (a private Claude artifact with a German UI) shows strands, questions, tasks, notices, image reviews and approvals of a server and takes your answers. It is off until `page.slug` is set in `~/.claude/software-factory.json`. Create it with `sf-status page init`, write the printed slug into the `page` section and, on a server whose page already holds answers, run `sf-status page baseline` once before the first `run`. Answers become ordinary events (`source: page`); the first decision wins, as in the terminal and the Watcher. Setup, settings, schema, security and cost: [the server setup](docs/05-server-setup.md#phone-page).
+An optional page for the phone (a private Claude artifact with a German UI) shows strands, questions, tasks, notices, image reviews and approvals of a server and takes your answers. It is off until `page.slug` is set in `~/.claude/software-factory.json`. Create it with `sf-status page init`, write the printed slug into the `page` section and, on a server whose page already holds answers, run `sf-status page baseline` once before the first `run`. After an update of the Factory, `sf-status page update` brings a new page template onto the existing page. Answers become ordinary events (`source: page`); the first decision wins, as in the terminal and the Watcher. Setup, settings, schema, security and cost: [the server setup](docs/05-server-setup.md#phone-page).
 
 ## Documentation
 
