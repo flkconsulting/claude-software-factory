@@ -7,7 +7,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from . import collect, effects, events, pane, train
+from . import brake, collect, effects, events, pane, train
 from .config import ServerConfig
 from .projects import Project, project_for_path
 
@@ -31,6 +31,13 @@ def _start_file(cfg: ServerConfig, project: Project, short: str) -> Path:
 def followup_pointer(cfg: ServerConfig, project: Project, strand: str, seq: int) -> str:
     """The line typed into a strand; its full text stays in the start file."""
     return f"Read follow-up {seq} in {_start_file(cfg, project, strand)}."
+
+
+def _release(state_dir: Path, host: str) -> None:
+    try:
+        brake.release(state_dir, host, effects.now())
+    except OSError:
+        pass  # the reservation expires by itself after brake.RESERVE_MINUTES
 
 
 def launch(cfg: ServerConfig, project: Project, short: str, model: str, worktree: Path, topic: str) -> int:
@@ -63,16 +70,31 @@ def launch(cfg: ServerConfig, project: Project, short: str, model: str, worktree
             return _fail(f"a train strand is already running ({others[0]})")
     if len(running) >= cfg.max_strands:
         return _fail(f"project {project.name!r} already has {len(running)} running strands (max_strands {cfg.max_strands})")
+    state_dir = Path(cfg.state_dir)
+    try:
+        with brake.start_lock(state_dir):
+            at = effects.now()
+            result = brake.evaluate(cfg, cfg.name, brake.parse_meminfo(effects.read_meminfo()),
+                                    brake.load_reservations(state_dir, at), at)
+            if result.ok:
+                brake.reserve(state_dir, cfg.name, at)
+    except (OSError, RuntimeError) as e:
+        return _fail(f"memory brake failed: {e}")
+    if not result.ok:
+        print(f"sf-status: {result.reason}", file=sys.stderr)
+        return brake.EXIT_WAIT
     prompt = f"Read {start_file} and carry out the task completely."
     command = (f"{CLEAN_ENV}CLAUDE_CODE_AUTO_COMPACT_WINDOW={int(cfg.auto_compact_window)} claude -n {shlex.quote(short)} "
                f"--model {model} --permission-mode auto {shlex.quote(prompt)}; exec bash")
     if not effects.tmux_new_session(session, str(worktree), command):
+        _release(state_dir, cfg.name)
         return _fail(f"cannot start tmux session {session}")
     try:
         events.append(Path(cfg.state_dir), project.name,
                       {"kind": "start", "strand": short, "topic": topic, "model": model,
                        "text": f"Strand started in tmux session {session} with model {model}."})
     except (OSError, ValueError) as e:
+        _release(state_dir, cfg.name)
         return _fail(f"strand started but the start event was not written: {e}")
     return 0
 

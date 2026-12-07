@@ -10,7 +10,7 @@ from dataclasses import fields
 from pathlib import Path
 from typing import Callable
 
-from . import approvals, budget, checks, collect, effects, events, launch, nudge, page, planning, projects, render, review, supervisor, train, wake
+from . import approvals, brake, budget, checks, collect, effects, events, launch, nudge, page, planning, projects, render, review, supervisor, train, wake
 from .config import DEFAULT_STATE_DIR, ServerConfig, load_server_config
 from .page.config import PAGE_MODELS, SLUG_RE, load_page_config
 from .planning import load_releases, load_tickets
@@ -1172,6 +1172,27 @@ def _run_launch(args) -> int:
                          Path(os.path.realpath(os.path.expanduser(args.worktree))), args.topic)
 
 
+def _add_pick_host(sub) -> None:
+    p = sub.add_parser("pick-host", help="print the host with the most free memory that passes the memory brake; exit 75 if none")
+    p.add_argument("--project", required=True)
+    p.add_argument("--short", required=True)
+
+
+def _run_pick_host(args) -> int:
+    cfg = _config()
+    if cfg is None:
+        return 1
+    now = effects.now()
+    reservations = brake.load_reservations(Path(cfg.state_dir), now)
+    results = {cfg.name: brake.evaluate(cfg, cfg.name, brake.parse_meminfo(effects.read_meminfo()), reservations, now)}
+    host = brake.choose_host(cfg, results)
+    if host is None:
+        print("sf-status: no host passes the memory brake", file=sys.stderr)
+        return brake.EXIT_WAIT
+    print(host)
+    return 0
+
+
 def _add_deliver(sub) -> None:
     p = sub.add_parser("deliver", help="append a follow-up to the start file and point the strand to it")
     _common(p)
@@ -1353,6 +1374,7 @@ COMMANDS: dict[str, tuple[Callable, Callable[[argparse.Namespace], int]]] = {
     "wake": (_add_wake, _run_wake),
     "supervise": (_add_supervise, _run_supervise),
     "launch": (_add_launch, _run_launch),
+    "pick-host": (_add_pick_host, _run_pick_host),
     "deliver": (_add_deliver, _run_deliver),
     "local": (_add_local, _run_local),
     "page": (_add_page, _run_page),

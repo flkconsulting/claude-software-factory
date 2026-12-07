@@ -20,6 +20,16 @@ def _run(args: list[str], timeout: int = 10, env: dict | None = None) -> subproc
         return None
 
 
+def read_meminfo(host=None) -> str | None:
+    """Text of /proc/meminfo; None if unreadable. A remote host (a Workbench) is read in a later step: None."""
+    if host is not None:
+        return None
+    try:
+        return Path("/proc/meminfo").read_text(encoding="utf-8")
+    except OSError:
+        return None
+
+
 def git_config(folder: Path, key: str) -> str | None:
     """Value of a git config key in a repository; None if unset or git is missing."""
     r = _run(["git", "-C", str(folder), "config", "--get", key])

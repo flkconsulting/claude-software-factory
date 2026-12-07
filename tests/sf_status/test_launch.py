@@ -1,10 +1,11 @@
+import dataclasses
 import json
 from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
 
-from sf_status import cli, collect, effects, events, launch, projects
+from sf_status import brake, cli, collect, effects, events, launch, projects
 from sf_status.projects import Project
 
 
@@ -24,6 +25,8 @@ class Fake:
 @pytest.fixture
 def fake(monkeypatch):
     f = Fake()
+    f.meminfo = "MemTotal: 33554432 kB\nMemAvailable: 33554432 kB\n"  # 32 GB free
+    monkeypatch.setattr(effects, "read_meminfo", lambda host=None: f.meminfo)
     monkeypatch.setattr(effects, "tmux_sessions", lambda: list(f.sessions))
     monkeypatch.setattr(effects, "tmux_new_session", lambda *a: f.started.append(a) or True)
 
@@ -73,6 +76,57 @@ def test_launch_command_line(cfg, project, worktree, fake):
     evs, _ = events.read(Path(cfg.state_dir), "demo")
     assert [e["kind"] for e in evs] == ["start"] and evs[0]["strand"] == "alpha" and evs[0]["topic"] == "topic"
     assert evs[0]["model"] == "sonnet"
+
+
+def _server_a(cfg):
+    return dataclasses.replace(cfg, name="server-a")
+
+
+def test_launch_refuses_low_memory(cfg, project, worktree, fake, capsys):
+    cfg = _server_a(cfg)
+    start_file(cfg)
+    fake.meminfo = "MemTotal: 33554432 kB\nMemAvailable: 6395494 kB\n"  # 6.1 GB
+    assert launch.launch(cfg, project, "alpha", "sonnet", worktree, "t") == 75
+    assert fake.started == []
+    err = capsys.readouterr().err
+    assert "sf-status: host server-a has 6.1 GB available, min_free_gb is 8: not started" in err
+    assert brake.load_reservations(Path(cfg.state_dir), effects.now()) == {}
+
+
+def test_launch_unreadable_memory_refuses(cfg, project, worktree, fake, capsys):
+    cfg = _server_a(cfg)
+    start_file(cfg)
+    fake.meminfo = None
+    assert launch.launch(cfg, project, "alpha", "sonnet", worktree, "t") == 75
+    assert fake.started == []
+    assert "cannot read free memory of server-a" in capsys.readouterr().err
+
+
+def test_launch_reserves_memory(cfg, project, worktree, fake):
+    cfg = _server_a(cfg)
+    start_file(cfg)
+    assert launch.launch(cfg, project, "alpha", "sonnet", worktree, "t") == 0
+    assert len(brake.load_reservations(Path(cfg.state_dir), effects.now())["server-a"]) == 1
+
+
+def test_launch_second_start_sees_reservation(cfg, project, worktree, fake, tmp_path, capsys):
+    cfg = _server_a(cfg)
+    start_file(cfg)
+    start_file(cfg, "beta")
+    wt2 = tmp_path / "repo-beta"
+    wt2.mkdir()
+    fake.meminfo = "MemTotal: 33554432 kB\nMemAvailable: 12582912 kB\n"  # 12 GB: one start fits, 7 GB left
+    assert launch.launch(cfg, project, "alpha", "sonnet", worktree, "t") == 0
+    assert launch.launch(cfg, project, "beta", "sonnet", wt2, "t") == 75
+    assert len(fake.started) == 1
+
+
+def test_launch_releases_reservation_on_tmux_failure(cfg, project, worktree, fake, monkeypatch):
+    cfg = _server_a(cfg)
+    start_file(cfg)
+    monkeypatch.setattr(effects, "tmux_new_session", lambda *a: False)
+    assert launch.launch(cfg, project, "alpha", "sonnet", worktree, "t") == 1
+    assert brake.load_reservations(Path(cfg.state_dir), effects.now())["server-a"] == []
 
 
 def test_launch_quotes_paths(cfg, project, tmp_path, fake):
@@ -459,6 +513,17 @@ def test_launch_unregistered_project_returns_1(home, capsys):
 
 def test_launch_requires_model(home):
     assert cli.main(["launch", "--project", "nope", "--short", "a", "--worktree", "/tmp", "--topic", "t"]) == 2
+
+
+def test_pick_host_cli_exit_75_when_low(home, fake, capsys):
+    fake.meminfo = "MemTotal: 33554432 kB\nMemAvailable: 1048576 kB\n"  # 1 GB
+    assert cli.main(["pick-host", "--project", "demo", "--short", "a"]) == 75
+    assert "sf-status: no host passes the memory brake" in capsys.readouterr().err
+
+
+def test_pick_host_cli_prints_local_host(home, fake, capsys):
+    assert cli.main(["pick-host", "--project", "demo", "--short", "a"]) == 0
+    assert capsys.readouterr().out.strip() == "local"
 
 
 def test_deliver_unregistered_project_returns_1(home, capsys):
