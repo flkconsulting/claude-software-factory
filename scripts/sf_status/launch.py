@@ -8,7 +8,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable
 
-from . import brake, collect, effects, events, pane, train
+from . import brake, effects, events, pane, projects, slots, train
 from .config import ServerConfig, Workbench, find_workbench
 from .projects import SYSTEM_STRAND, Project, project_for_path
 
@@ -69,78 +69,111 @@ def _workbenches(cfg: ServerConfig, project: Project) -> list[Workbench]:
 
 
 def _limits(cfg: ServerConfig, project: Project, short: str, live: list[tuple[str, str]],
-            target: Workbench | None) -> str | None:
-    """Name, train and max_strands checks over all hosts of the project.
+            target: Workbench | None) -> tuple[str | None, list[tuple[Workbench, list[tuple[str, str]] | None]]]:
+    """Name and train checks over all hosts of the project; (problem, the workbench listings it fetched).
 
-    A start on a workbench (`target`) needs every workbench of the project to answer; a local start counts
-    what the workbenches report and ignores a workbench that does not answer."""
+    A start on a workbench (`target`) needs every workbench of the project to answer; a local start ignores a
+    workbench that does not answer."""
     state_dir = Path(cfg.state_dir)
     session = f"{project.name}-{short}"
     listings = [(wb, effects.remote_tmux_sessions(wb.ssh)) for wb in _workbenches(cfg, project)]
     if target is not None:
         for wb, listing in listings:
             if listing is None:
-                return f"cannot check {wb.name}"
+                return f"cannot check {wb.name}", listings
     if session in [name for name, _ in live]:
-        return f"tmux session {session} already exists"
+        return f"tmux session {session} already exists", listings
     for wb, listing in listings:
         if session in [name for name, _ in listing or []]:
-            return f"tmux session {session} already exists on {wb.name}"
+            return f"tmux session {session} already exists on {wb.name}", listings
     if short.startswith(train.TRAIN_PREFIX):
         if target is not None:
-            return f"train strands run on {cfg.name} only"
+            return f"train strands run on {cfg.name} only", listings
         others = [s for s in train.open_train_strands(project, state_dir, live) if s != short]
         if others:
-            return f"a train strand is already running ({others[0]})"
-    running = len(collect.running_strand_sessions([project], project.name, state_dir, live))
-    for wb, listing in listings:
-        if listing:
-            running += len(collect.running_strand_sessions(
-                [dataclasses.replace(project, folder=str(wb.clone))], project.name, state_dir, listing))
-    if running >= cfg.max_strands:
-        return f"project {project.name!r} already has {running} running strands (max_strands {cfg.max_strands})"
-    return None
+            return f"a train strand is already running ({others[0]})", listings
+    return None, listings
 
 
-def record_wait(cfg: ServerConfig, project: str, short: str, waiting: bool, now: datetime | None = None) -> None:
-    """Keep the memory-wait mark of a strand (markers/brake.json, read by the `memory:` wake) and give the
-    one notice per waiting phase; shared by `pick-host` and `launch` (exit 75). Never raises."""
+def _slot_check(cfg: ServerConfig, project: Project, host: str, listing: list[tuple[str, str]],
+                extra: int = 0) -> Callable[[], str | None]:
+    """Check for `_brake`, run under the start lock: why `host` has no free strand slot, or None."""
+    def check() -> str | None:
+        items = projects.load(Path(cfg.state_dir))
+        if project.name not in [p.name for p in items]:
+            items = [*items, project]
+        if slots.free(cfg, items, host, listing, extra):
+            return None
+        return (f"host {host} has no free strand slot ({slots.used(cfg, items, host, listing)}/"
+                f"{slots.capacity(cfg, host)}): not started")
+    return check
+
+
+_WAIT_MARKS = {"memory": "brake.json", "slot": "slots.json"}
+
+
+def record_wait(cfg: ServerConfig, project: str, short: str, waiting: bool, now: datetime | None = None,
+                kind: str = "memory") -> None:
+    """Keep the wait mark of a strand and give the one notice per waiting phase; shared by `pick-host` and
+    `launch` (exit 75). kind "memory": markers/brake.json, read by the `memory:` wake; kind "slot":
+    markers/slots.json (no free strand slot). Clearing touches only the mark of `kind`. Never raises."""
     state_dir = Path(cfg.state_dir)
     now = now or effects.now()
     key = f"{project}/{short}"
-    path = state_dir / "markers" / "brake.json"
+    path = state_dir / "markers" / _WAIT_MARKS[kind]
     try:
         marker = {k: v for k, v in events.load_json(path).items() if v is True}
         if waiting and key not in marker:  # the first wait of a phase: one notice, the marker follows it
+            if kind == "slot":
+                title = f"{short}: waiting for a free slot"
+                text = f"No host has a free strand slot for strand {short}; it starts when a strand finishes."
+            else:
+                title = f"{short}: waiting for memory"
+                text = (f"No host has {cfg.min_free_gb} GB of free memory for strand {short}; "
+                        "it starts when memory is free.")
             events.append(state_dir, project, {
-                "kind": "notice", "strand": SYSTEM_STRAND, "level": "info",
-                "title": f"{short}: waiting for memory",
-                "text": f"No host has {cfg.min_free_gb} GB of free memory for strand {short}; "
-                        "it starts when memory is free."}, now)
+                "kind": "notice", "strand": SYSTEM_STRAND, "level": "info", "title": title, "text": text}, now)
             events.save_json(path, {**marker, key: True})
         elif not waiting and key in marker:
             del marker[key]
             events.save_json(path, marker)
     except (OSError, ValueError) as e:
-        print(f"sf-status: cannot record the memory wait: {e}", file=sys.stderr)
+        print(f"sf-status: cannot record the {kind} wait: {e}", file=sys.stderr)
 
 
-def _brake(cfg: ServerConfig, state_dir: Path, host: str, wb: Workbench | None) -> tuple[brake.BrakeResult, str | None]:
-    """Check the memory of `host` and reserve under the start lock; (result, reservation entry if it passed)."""
+def _brake(cfg: ServerConfig, state_dir: Path, host: str, wb: Workbench | None,
+           slot_check: Callable[[], str | None]) -> tuple[brake.BrakeResult | None, str | None, str | None]:
+    """Under the start lock: check the strand slots of `host` (`slot_check`), then its memory, then reserve.
+
+    Returns (memory result, reservation entry if it passed, slot message if no slot is free); with a slot
+    message the memory is not checked and nothing is reserved."""
     with brake.start_lock(state_dir):
+        full = slot_check()
+        if full:
+            return None, None, full
         at = effects.now()
         result = brake.evaluate(cfg, host, brake.parse_meminfo(effects.read_meminfo(wb) if wb else effects.read_meminfo()),
                                 brake.load_reservations(state_dir, at), at)
-        return result, brake.reserve(state_dir, host, at) if result.ok else None
+        return result, brake.reserve(state_dir, host, at) if result.ok else None, None
+
+
+def _wait(cfg: ServerConfig, project: Project, short: str, result: brake.BrakeResult | None,
+          slot_full: str | None) -> int:
+    """Exit 75 of a start that has to wait: report why and keep the mark of that kind."""
+    print(f"sf-status: {slot_full or result.reason}", file=sys.stderr)
+    record_wait(cfg, project.name, short, True, kind="slot" if slot_full else "memory")
+    return brake.EXIT_WAIT
 
 
 def launch(cfg: ServerConfig, project: Project, short: str, model: str, worktree: Path | str, topic: str,
-           host: str | None = None) -> int:
+           host: str | None = None, slot: str | None = None) -> int:
     wb = None
     if host is not None and host != cfg.name:
         wb = find_workbench(cfg, host)
         if wb is None or wb.project != project.name:
             return _fail(f"{host!r} is not a workbench of project {project.name!r}")
+    if slot == "test" and wb is not None:
+        return _fail(f"--slot test runs on {cfg.name} only")
     problem = _gate(cfg, project, short, model)
     if problem:
         return _fail(problem)
@@ -159,19 +192,20 @@ def launch(cfg: ServerConfig, project: Project, short: str, model: str, worktree
     if project_for_path([project], worktree) != project.name:
         return _fail(f"worktree {worktree} does not belong to project {project.name!r}")
     session = f"{project.name}-{short}"
-    problem = _limits(cfg, project, short, effects.tmux_sessions(), None)
+    live = effects.tmux_sessions()
+    problem, _ = _limits(cfg, project, short, live, None)
     if problem:
         return _fail(problem)
     state_dir = Path(cfg.state_dir)
     try:
-        result, entry = _brake(cfg, state_dir, cfg.name, None)
+        result, entry, slot_full = _brake(cfg, state_dir, cfg.name, None,
+                                          _slot_check(cfg, project, cfg.name, live, 1 if slot == "test" else 0))
     except (OSError, RuntimeError) as e:
         return _fail(f"memory brake failed: {e}")
-    if not result.ok:
-        print(f"sf-status: {result.reason}", file=sys.stderr)
-        record_wait(cfg, project.name, short, True)
-        return brake.EXIT_WAIT
-    record_wait(cfg, project.name, short, False)
+    if slot_full or not result.ok:
+        return _wait(cfg, project, short, result, slot_full)
+    for kind in _WAIT_MARKS:
+        record_wait(cfg, project.name, short, False, kind=kind)
     if not effects.tmux_new_session(session, str(worktree), _command(cfg, short, model, str(start_file))):
         _release(state_dir, cfg.name, entry)
         return _fail(f"cannot start tmux session {session}")
@@ -197,9 +231,10 @@ def _launch_remote(cfg: ServerConfig, project: Project, short: str, model: str, 
     if project_for_path([remote_project], Path(worktree)) != project.name:
         return _fail(f"worktree {worktree} does not belong to project {project.name!r} on {wb.name}")
     session = f"{project.name}-{short}"
-    problem = _limits(cfg, project, short, effects.tmux_sessions(), wb)
+    problem, listings = _limits(cfg, project, short, effects.tmux_sessions(), wb)
     if problem:
         return _fail(problem)
+    target_listing = next(listing for w, listing in listings if w.name == wb.name)
     hook = effects.remote_has_pre_push(wb, clone)
     if hook is None:
         return _fail(f"cannot check the pre-push hook in {clone} on {wb.name}")
@@ -212,14 +247,14 @@ def _launch_remote(cfg: ServerConfig, project: Project, short: str, model: str, 
         return _fail(f"worktree {worktree} does not exist on {wb.name}")
     state_dir = Path(cfg.state_dir)
     try:
-        result, entry = _brake(cfg, state_dir, wb.name, wb)
+        result, entry, slot_full = _brake(cfg, state_dir, wb.name, wb,
+                                          _slot_check(cfg, project, wb.name, target_listing))
     except (OSError, RuntimeError) as e:
         return _fail(f"memory brake failed: {e}")
-    if not result.ok:
-        print(f"sf-status: {result.reason}", file=sys.stderr)
-        record_wait(cfg, project.name, short, True)
-        return brake.EXIT_WAIT
-    record_wait(cfg, project.name, short, False)
+    if slot_full or not result.ok:
+        return _wait(cfg, project, short, result, slot_full)
+    for kind in _WAIT_MARKS:
+        record_wait(cfg, project.name, short, False, kind=kind)
     done = False
     try:
         remote_state = effects.remote_state_dir(wb)

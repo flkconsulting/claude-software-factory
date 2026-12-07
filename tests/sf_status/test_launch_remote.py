@@ -166,31 +166,37 @@ def _running(env, fake_ssh, local, remote_n):
     fake_ssh.sessions[TARGET] = [(f"proj-a-r{i}", f"{CLONE}-r{i}") for i in range(remote_n)]
 
 
-def test_max_strands_counts_both_hosts(env, fake_ssh, capsys):
+def test_workbench_full_waits(env, fake_ssh, capsys):
     start_file(env.cfg)
-    env.cfg = dataclasses.replace(env.cfg, max_strands=4)
-    _running(env, fake_ssh, 2, 2)
-    assert go(env) == 1
-    err = capsys.readouterr().err
-    assert "max_strands 4" in err and "4 running strands" in err
+    wb = dataclasses.replace(env.cfg.workbenches[0], max_strands=2)
+    env.cfg = dataclasses.replace(env.cfg, workbenches=(wb,))
+    _running(env, fake_ssh, 0, 2)
+    assert go(env) == 75
+    assert "host server-b has no free strand slot (2/2)" in capsys.readouterr().err
     assert not [c for c in fake_ssh.calls if c[0] == "scp"]
 
 
-def test_max_strands_counts_remote_in_local_launch_too(env, fake_ssh, capsys, tmp_path):
+def test_local_start_ignores_workbench_load(env, fake_ssh, tmp_path):
     start_file(env.cfg)
     env.cfg = dataclasses.replace(env.cfg, max_strands=4)
-    _running(env, fake_ssh, 2, 2)
+    _running(env, fake_ssh, 0, 4)
     wt = tmp_path / "repo-alpha"
     wt.mkdir()
-    assert launch.launch(env.cfg, env.project, "alpha", "sonnet", wt, "t") == 1
-    assert "max_strands 4" in capsys.readouterr().err and env.started == []
+    assert launch.launch(env.cfg, env.project, "alpha", "sonnet", wt, "t") == 0
 
 
-def test_no_per_host_limit(env, fake_ssh):
+def test_test_slot_refused_on_workbench(env, fake_ssh, capsys):
     start_file(env.cfg)
-    env.cfg = dataclasses.replace(env.cfg, max_strands=5)
-    _running(env, fake_ssh, 0, 4)
-    assert go(env) == 0
+    assert launch.launch(env.cfg, env.project, "alpha", "sonnet", WORKTREE, "t", host="server-b", slot="test") == 1
+    assert "--slot test runs on server-a only" in capsys.readouterr().err
+    assert not fake_ssh.calls
+
+
+def test_unreadable_workbench_listing_refuses_start(env, fake_ssh, capsys):
+    start_file(env.cfg)
+    fake_ssh.sessions[TARGET] = None
+    assert go(env) == 1
+    assert "cannot check server-b" in capsys.readouterr().err
 
 
 def test_train_strand_refused_on_workbench(env, fake_ssh, capsys):

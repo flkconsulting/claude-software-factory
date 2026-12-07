@@ -171,14 +171,53 @@ def test_launch_refuses_existing_session(cfg, project, worktree, fake, capsys):
     assert fake.started == [] and "already exists" in capsys.readouterr().err
 
 
-def test_launch_refuses_over_max_strands(cfg, project, worktree, fake, tmp_path, capsys):
-    import dataclasses
+def test_launch_waits_when_server_full(cfg, project, worktree, fake, tmp_path, capsys):
     cfg = dataclasses.replace(cfg, max_strands=2)
     start_file(cfg)
     fake.sessions = [("demo-one", str(tmp_path / "repo-one")), ("demo-two", str(tmp_path / "repo-two")),
                      ("other-x", "/nowhere")]
-    assert launch.launch(cfg, project, "alpha", "sonnet", worktree, "t") == 1
-    assert fake.started == [] and "max_strands" in capsys.readouterr().err
+    assert launch.launch(cfg, project, "alpha", "sonnet", worktree, "t") == 75
+    assert fake.started == [] and "no free strand slot (2/2)" in capsys.readouterr().err
+
+
+def test_launch_counts_other_projects_on_server(cfg, project, worktree, fake, tmp_path):
+    cfg = dataclasses.replace(cfg, max_strands=2)
+    other_folder = tmp_path / "other"
+    other_folder.mkdir()
+    other = dataclasses.replace(project, name="other", folder=str(other_folder))
+    projects._save(Path(cfg.state_dir), [other])
+    start_file(cfg)
+    fake.sessions = [("demo-one", str(tmp_path / "repo-one")), ("other-x", str(tmp_path / "other-x"))]
+    assert launch.launch(cfg, project, "alpha", "sonnet", worktree, "t") == 75
+    assert fake.started == []
+
+
+def test_slot_wait_notice_once_and_no_memory_mark(cfg, project, worktree, fake, tmp_path):
+    cfg = dataclasses.replace(cfg, max_strands=1)
+    start_file(cfg)
+    state = Path(cfg.state_dir)
+    fake.sessions = [("demo-one", str(tmp_path / "repo-one"))]
+    assert launch.launch(cfg, project, "alpha", "sonnet", worktree, "t") == 75
+    assert launch.launch(cfg, project, "alpha", "sonnet", worktree, "t") == 75
+    titles = [e["title"] for e in events.read(state, "demo")[0] if e["kind"] == "notice"]
+    assert titles == ["alpha: waiting for a free slot"]
+    assert not (state / "markers" / "brake.json").exists()
+    assert json.loads((state / "markers" / "slots.json").read_text()) == {"demo/alpha": True}
+    fake.sessions = []
+    assert launch.launch(cfg, project, "alpha", "sonnet", worktree, "t") == 0
+    assert "demo/alpha" not in json.loads((state / "markers" / "slots.json").read_text())
+
+
+def test_test_slot_one_over_max(cfg, project, worktree, fake, tmp_path):
+    cfg = dataclasses.replace(cfg, max_strands=2)
+    start_file(cfg)
+    fake.sessions = [("demo-one", str(tmp_path / "repo-one")), ("demo-two", str(tmp_path / "repo-two"))]
+    assert launch.launch(cfg, project, "alpha", "sonnet", worktree, "t") == 75
+    assert launch.launch(cfg, project, "alpha", "sonnet", worktree, "t", slot="test") == 0
+    fake.sessions.append(("demo-alpha", str(worktree)))
+    start_file(cfg, "beta")
+    (tmp_path / "repo-beta").mkdir()
+    assert launch.launch(cfg, project, "beta", "sonnet", tmp_path / "repo-beta", "t", slot="test") == 75
 
 
 def test_launch_refuses_foreign_worktree(cfg, project, fake, tmp_path, capsys):
@@ -462,8 +501,8 @@ def test_finished_strands_do_not_count_toward_max_strands(cfg, project, fake, tm
     assert launch.launch(cfg1, project, "b", "sonnet", wt, "t") == 0
     cfg2, wt = _max_one(cfg, project, tmp_path, fake, "running")
     fake.started.clear()
-    assert launch.launch(cfg2, project, "b", "sonnet", wt, "t") == 1
-    assert fake.started == [] and "max_strands" in capsys.readouterr().err
+    assert launch.launch(cfg2, project, "b", "sonnet", wt, "t") == 75
+    assert fake.started == [] and "no free strand slot" in capsys.readouterr().err
 
 
 def test_launch_refuses_main_checkout_via_symlink(cfg, project, fake, tmp_path, capsys):

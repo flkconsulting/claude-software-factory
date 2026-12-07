@@ -1174,6 +1174,8 @@ def _add_launch(sub) -> None:
     p.add_argument("--worktree", required=True)
     p.add_argument("--topic", required=True)
     p.add_argument("--host", help="server to start on (a workbench name); default and this server's name: here")
+    p.add_argument("--slot", choices=("test",),
+                   help="test strand: may use one slot above max_strands (this server only)")
 
 
 def _run_launch(args) -> int:
@@ -1187,7 +1189,7 @@ def _run_launch(args) -> int:
         worktree = args.worktree  # a path on the workbench: neither expanded nor resolved here
     else:
         worktree = Path(os.path.realpath(os.path.expanduser(args.worktree)))
-    return launch.launch(cfg, project, args.short, args.model, worktree, args.topic, host=args.host)
+    return launch.launch(cfg, project, args.short, args.model, worktree, args.topic, host=args.host, slot=args.slot)
 
 
 def _add_prepare(sub) -> None:
