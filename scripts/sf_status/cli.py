@@ -1261,6 +1261,8 @@ def _add_export(sub) -> None:
                                       "(read only; a second server pulls it over ssh)")
     p.add_argument("--project", required=True)
     p.add_argument("--since", type=int, default=0, help="byte offset of the event file to read from")
+    p.add_argument("--clone", type=Path, help="clone path the main server knows for this project; "
+                                              "strand worktrees named after it count for the stall signals")
 
 
 def _run_export(args) -> int:
@@ -1270,7 +1272,7 @@ def _run_export(args) -> int:
     project = _project(args.project, Path(cfg.state_dir))
     if project is None:
         return 1
-    print(json.dumps(export.build(cfg, project, max(args.since, 0)), sort_keys=True, ensure_ascii=False))
+    print(json.dumps(export.build(cfg, project, max(args.since, 0), clone=args.clone), sort_keys=True, ensure_ascii=False))
     return 0
 
 

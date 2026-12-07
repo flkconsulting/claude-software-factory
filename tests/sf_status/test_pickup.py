@@ -64,7 +64,7 @@ def test_events_picked_with_host_and_original_time(fake_ssh, cfg2, items, tmp_pa
     assert len(got) == 1
     assert got[0]["host"] == "server-b" and got[0]["time"] == "2026-12-07T09:01:00Z"
     assert got[0]["picked_at"] == "2026-12-07T10:00:00Z" and got[0]["project"] == "proj-a"
-    assert fake_ssh.calls[0][:3] == ("ssh", TARGET, "sf-status export --project proj-a --since 0")
+    assert fake_ssh.calls[0][:3] == ("ssh", TARGET, "sf-status export --project proj-a --since 0 --clone /home/user/proj-a")
 
 
 def test_second_pickup_starts_at_offset_no_duplicates(fake_ssh, cfg2, items, tmp_path):
@@ -72,7 +72,7 @@ def test_second_pickup_starts_at_offset_no_duplicates(fake_ssh, cfg2, items, tmp
     run(cfg2, items, tmp_path)
     serve(fake_ssh, answer(events=[], offset=123))
     run(cfg2, items, tmp_path)
-    assert fake_ssh.calls[-1][2] == "sf-status export --project proj-a --since 123"
+    assert fake_ssh.calls[-1][2] == "sf-status export --project proj-a --since 123 --clone /home/user/proj-a"
     assert len(stored(tmp_path)) == 1
 
 
@@ -160,7 +160,7 @@ def test_recovery_notice_exactly_once_offset_continues(fake_ssh, cfg2, items, tm
     serve(fake_ssh, answer(events=[ev(2)], offset=70))
     run(cfg2, items, tmp_path)
     run(cfg2, items, tmp_path)
-    assert fake_ssh.calls[2][2].endswith("--since 40") and fake_ssh.calls[3][2].endswith("--since 40")
+    assert fake_ssh.calls[2][2].endswith("--since 40 --clone /home/user/proj-a") and fake_ssh.calls[3][2].endswith("--since 40 --clone /home/user/proj-a")
     titles = [n["title"] for n in stored(tmp_path, "notice")]
     assert titles == ["server-b: workbench unreachable", "server-b: workbench reachable again"]
     assert stored(tmp_path, "notice")[1]["level"] == "info"

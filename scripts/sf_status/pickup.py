@@ -5,6 +5,7 @@ before the marker that remembers the offset, and duplicates (crash between the t
 file there was truncated) are suppressed by the hash of the original event.
 """
 import json
+import shlex
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -142,7 +143,7 @@ def _pickup_one(wb: Workbench, project: Project, state_dir: Path, now: datetime,
     fails = entry.get("fails") if _is_int(entry.get("fails")) else 0
     down = entry.get("down") is True
     version_noticed = entry.get("version_noticed") is True
-    data = _parse(effects.ssh(wb.ssh, f"{wb.remote} export --project {project.name} --since {offset}", TIMEOUT_S))
+    data = _parse(effects.ssh(wb.ssh, f"{wb.remote} export --project {project.name} --since {offset} --clone {shlex.quote(str(wb.clone))}", TIMEOUT_S))
     if data is None:
         return _failed(wb, project, state_dir, now, marker)
 

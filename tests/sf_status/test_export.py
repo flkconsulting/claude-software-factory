@@ -119,6 +119,31 @@ def test_export_signals_no_raw_text(state, cfg, proj, tmp_path, monkeypatch):
     assert "SECRET" not in json.dumps(out)
 
 
+def test_export_signals_follow_clone_path_of_main_server(state, cfg, tmp_path, monkeypatch):
+    # registered with the real folder; worktrees named after the clone path the main server knows (a symlink)
+    real = projects.Project(name="proj-a", title="Proj A", folder=str(tmp_path / "real-folder"))
+    events.append(state, "proj-a", {"kind": "start", "strand": "x", "topic": "t", "text": "go"})
+    monkeypatch.setattr(effects, "tmux_sessions", lambda: [("proj-a-x", str(tmp_path / "proj-a-x"))])
+    monkeypatch.setattr(effects, "capture_pane", lambda s: "pane")
+    monkeypatch.setattr(effects, "child_process_names", lambda s: [])
+    monkeypatch.setattr(effects, "last_transcript_message", lambda s: None)
+    assert export.build(cfg, real, 0)["signals"] == {}
+    from sf_status import stall
+    got = export.build(cfg, real, 0, clone=tmp_path / "proj-a")["signals"]
+    assert got == {"proj-a-x": {"pane_hash": stall.pane_hash("pane"), "last_message": None, "children": []}}
+
+
+def test_export_cli_passes_clone(state, cfg, proj, monkeypatch, capsys):
+    seen = {}
+    monkeypatch.setattr(cli, "_config", lambda: cfg)
+    monkeypatch.setattr(cli, "_project", lambda name, state_dir: proj)
+    monkeypatch.setattr(export, "build", lambda c, p, since, clone=None: seen.update(clone=clone) or {})
+    assert cli.main(["export", "--project", "proj-a", "--clone", "/home/user/proj-a"]) == 0
+    assert str(seen["clone"]) == "/home/user/proj-a"
+    assert cli.main(["export", "--project", "proj-a"]) == 0
+    assert seen["clone"] is None
+
+
 def test_export_signals_source_failures_fill_none(state, cfg, proj, tmp_path, monkeypatch):
     events.append(state, "proj-a", {"kind": "start", "strand": "x", "topic": "t", "text": "go"})
     monkeypatch.setattr(effects, "tmux_sessions", lambda: [("proj-a-x", str(tmp_path / "proj-a"))])

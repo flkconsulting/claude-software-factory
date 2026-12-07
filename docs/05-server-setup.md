@@ -566,7 +566,7 @@ Occasion: one server runs out of memory when several strands and test stacks run
 
 ### Collecting instead of pushing
 
-`server-a` fetches; `server-b` never calls `server-a`. Every cron run (every 3 minutes) `server-a` asks each workbench for new events, reports, stall signals and its memory with `sf-status export --project <name> --since <byte offset>` and merges them into its own event file (field `host` names the server). A broken answer or a timeout counts as a failed pickup and never blocks the local part of the run. Raw transcripts never travel over ssh. After 2 failed pickups in a row a notice "workbench unreachable" appears once; when a pickup works again, one recovery notice follows.
+`server-a` fetches; `server-b` never calls `server-a`. Every cron run (every 3 minutes) `server-a` asks each workbench for new events, reports, stall signals and its memory with `sf-status export --project <name> --since <byte offset> --clone <clone>` (`clone` from its workbench entry) and merges them into its own event file (field `host` names the server). A broken answer or a timeout counts as a failed pickup and never blocks the local part of the run. Raw transcripts never travel over ssh. After 2 failed pickups in a row a notice "workbench unreachable" appears once; when a pickup works again, one recovery notice follows.
 
 Do not give `server-b` a key or a login for `server-a`. Check it from the workbench; this command must fail:
 
@@ -591,7 +591,7 @@ Commands that take the host:
 - `sf-status prepare --host <name> --project <name> --short <short> --branch <branch> [--base <base>]` creates the worktree `<folder>-<short>` on that server and prints its path (without `--host`: here).
 - `sf-status launch ... --host <name>` starts the strand there.
 - `sf-status deliver --host <name> ...` overrides the host of a follow-up; by default it goes to the host of the strand's start event.
-- `sf-status export --project <name> --since <n>` is what `server-a` runs over ssh on the workbench; `sf-status arrived` is a hidden helper used the same way (it checks over ssh whether a follow-up arrived).
+- `sf-status export --project <name> --since <n> --clone <clone>` is what `server-a` runs over ssh on the workbench; `--clone` lets the workbench find the strand worktrees named after the clone path `server-a` knows (for example a symlink), even when the project is registered there under its real folder; `sf-status arrived` is a hidden helper used the same way (it checks over ssh whether a follow-up arrived).
 
 ### Memory brake
 

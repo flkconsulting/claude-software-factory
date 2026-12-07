@@ -1,6 +1,7 @@
 """`sf-status export`: what another server needs from this one (events, reports, stall signals, memory).
 
 Read only. The other server pulls it over ssh; no raw pane or transcript text leaves this server."""
+import dataclasses
 import json
 from pathlib import Path
 
@@ -67,9 +68,12 @@ def _events(state_dir: Path, project: str, since: int) -> tuple[list[dict], int,
     return got, offset, reset
 
 
-def _signals(project: Project, sessions: list[tuple[str, str]]) -> dict[str, dict]:
+def _signals(project: Project, sessions: list[tuple[str, str]], clone: Path | None = None) -> dict[str, dict]:
+    """Signals of the strand sessions; `clone` is the clone path the main server knows (it may name the worktrees
+    while this server registered the project under another spelling, e.g. the real folder of a symlink)."""
+    known = [project] + ([dataclasses.replace(project, folder=str(clone))] if clone is not None else [])
     out: dict[str, dict] = {}
-    for name, (owner, strand) in collect.strand_sessions([project], sessions).items():
+    for name, (owner, strand) in collect.strand_sessions(known, sessions).items():
         if owner != project.name or strand is None or strand == collect.SUPERVISOR_STRAND:
             continue
         pane = effects.capture_pane(name)
@@ -85,7 +89,7 @@ def _mem() -> dict | None:
     return {"total_kb": mem.total_kb, "available_kb": mem.available_kb} if mem else None
 
 
-def build(cfg: ServerConfig, project: Project, since: int) -> dict:
+def build(cfg: ServerConfig, project: Project, since: int, clone: Path | None = None) -> dict:
     state_dir = Path(cfg.state_dir)
     got, offset, reset = _events(state_dir, project.name, since)
     sessions = effects.tmux_sessions()
@@ -98,6 +102,6 @@ def build(cfg: ServerConfig, project: Project, since: int) -> dict:
         "events": got,
         "reports": _reports(state_dir, project.name),
         "sessions": [{"name": n, "path": p} for n, p in sessions],
-        "signals": _signals(project, sessions),
+        "signals": _signals(project, sessions, clone),
         "mem": _mem(),
     }

@@ -2,6 +2,11 @@
 
 All notable changes to this project are documented in this file.
 
+## [0.13.1]
+
+### Fixed
+- Stall detection for strands on a workbench: the main server never got a screen fingerprint when the workbench had registered the project under another spelling of its folder than the `clone` in the workbench entry (for example the real folder behind a symlink, while the strand worktrees are named after the symlink). The board then never reported a stalled workbench strand. `sf-status export` takes `--clone <path>`, and the main server passes the `clone` of its workbench entry. Main server and workbenches must run the same version (as before).
+
 ## [0.13.0]
 
 ### Added
