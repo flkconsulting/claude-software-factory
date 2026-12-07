@@ -6,6 +6,10 @@ import signal
 import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from .config import Workbench
 
 
 def now() -> datetime:
@@ -20,7 +24,7 @@ def _run(args: list[str], timeout: int = 10, env: dict | None = None) -> subproc
         return None
 
 
-def read_meminfo(host=None) -> str | None:
+def read_meminfo(host: "Workbench | None" = None) -> str | None:
     """Text of /proc/meminfo; None if unreadable. A remote host (a Workbench) is read in a later step: None."""
     if host is not None:
         return None

@@ -27,7 +27,7 @@ def test_parse_meminfo():
 
 def test_parse_meminfo_garbage():
     for text in ("", None, "MemAvailable: x kB", "MemTotal: 1 kB\n", "MemAvailable: 1 kB\n",
-                 "MemTotal: 1 kB\nMemAvailable: 1.5 kB\n", "Welcome to server-a\n"):
+                 "MemTotal: 1 kB\nMemAvailable: 1.5 kB\n", "Welcome to server-a\n", "MemTotal: \u00b2 kB\nMemAvailable: 1 kB"):
         assert brake.parse_meminfo(text) is None
 
 

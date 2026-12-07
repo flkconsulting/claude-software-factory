@@ -54,7 +54,7 @@ def parse_meminfo(text: str | None) -> Mem | None:
         key, _, rest = line.partition(":")
         if key in ("MemTotal", "MemAvailable"):
             parts = rest.split()
-            if len(parts) != 2 or parts[1] != "kB" or not parts[0].isdigit():
+            if len(parts) != 2 or parts[1] != "kB" or not (parts[0].isascii() and parts[0].isdigit()):
                 return None
             found[key] = int(parts[0])
     if "MemTotal" not in found or "MemAvailable" not in found:
