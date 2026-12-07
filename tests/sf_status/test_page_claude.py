@@ -92,7 +92,7 @@ def test_prompt_slug_fixed_and_data_in_one_block():
 
 
 def test_instruction_texts_under_1kb_and_name_only_their_tools():
-    for mode in ("write", "read", "upload", "init", "verify", "update"):
+    for mode in ("write", "read", "upload", "init", "verify", "update", "info"):
         text = (PROMPTS / f"{mode}.txt").read_text(encoding="utf-8")
         assert len(text.encode()) <= 1024
         assert mode == "init" or "__SLUG__" in text
@@ -217,13 +217,14 @@ def test_staged_missing_file_raises_and_cleans_up(tmp_path, monkeypatch):
     assert made and not Path(made[0]).exists()
 
 
-def test_update_mode_may_only_read_the_artifact_and_republish():
+def test_update_modes_only_read_the_artifact_or_republish_it():
     # republishing into the existing page: no db_write, no delete, no new artifact capabilities
     argv = build_argv("update", "haiku", pc.SCHEMA_UPDATE, read_files=("/s/r/index.html",))
     allowed = argv[argv.index("--allowedTools") + 1].split(",")
-    assert allowed == [ARTIFACT + "get_artifact", ARTIFACT + "list_files", ARTIFACT + "publish_files",
-                       "Read(//s/r/index.html)"]
+    assert allowed == [ARTIFACT + "list_files", ARTIFACT + "publish_files", "Read(//s/r/index.html)"]
+    argv = build_argv("info", "haiku", pc.SCHEMA_INFO)
+    assert argv[argv.index("--allowedTools") + 1].split(",") == [ARTIFACT + "get_artifact"]
+    assert argv[argv.index("--permission-mode") + 1] == "dontAsk"
     text = (PROMPTS / "update.txt").read_text(encoding="utf-8")
-    assert "base_version" in text and "shared_live" in text and "no remove" in text
-    # without a title the template's <title> replaces the page's own tab title (seen live 07.12.)
-    assert "title = the title from step 1" in text
+    assert "base_version from the block" in text and "title from the block" in text
+    assert "shared_live" in text and "no remove" in text

@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import hashlib
+import html
 import json
+import re
 import shutil
 from pathlib import Path
 
@@ -90,33 +92,67 @@ def _record(state_dir: Path, slug: str, sha: str) -> None:
     tmp.replace(work / PUBLISHED)
 
 
+_TITLE_TAG = re.compile(r"<title>.*?</title>", re.IGNORECASE | re.DOTALL)
+_READ_MODES = ("owner", "users", "org", "public")
+
+
+def with_title(page_html: str, title: str) -> str:
+    """The template with the page's own tab title: the platform keeps the artifact's title, but the
+    document's <title> is what the template says (seen live 07.12.)."""
+    return _TITLE_TAG.sub(lambda _m: f"<title>{html.escape(title, quote=False)}</title>", page_html, count=1)
+
+
+def _failure(res, what: str) -> str:
+    so = res.structured
+    if so is None:
+        return f"{what}: no usable answer from claude"
+    if res.denied:
+        return f"{what}: {res.denied} tool call(s) denied"
+    if so.get("result") != "ok":
+        return f"{what}: {so.get('reason') or 'result is not ok'}"
+    return ""
+
+
 def update(slug: str, model: str, state_dir: Path, force: bool = False) -> tuple[str, str]:
-    """Republish the template into the existing page (same slug, title passed again, database and assets).
-    Returns ("current", sha) without calling claude when this template was already published there,
-    ("updated", version) after a publish whose page still has its database and assets, or ("error", reason)."""
+    """Republish the template into the existing page: same slug, database and assets; its own title is
+    written into the published copy and passed again. Returns ("current", sha) without calling claude
+    when this template was already published there; ("updated", version) or ("unchanged", version) when
+    the platform kept the version (content already identical) after a publish whose page still has its
+    database and assets; or ("error", reason). Nothing is recorded on an error."""
     if not TEMPLATE.is_file():
         return "error", f"page template not found: {TEMPLATE}"
     sha = template_sha()
     if not force and published_sha(state_dir, slug) == sha:
         return "current", sha
+    work = page_dir(state_dir)
+    res = claude.invoke(claude.build_prompt("info", slug, {}), mode="info", model=model,
+                        schema=claude.SCHEMA_INFO, cwd=work)
+    reason = _failure(res, "reading the page")
+    info = res.structured or {}
+    title, base, read = (info.get(k) for k in ("title", "version", "read"))
+    if not reason and not (isinstance(title, str) and title.strip() and "\n" not in title and len(title) <= 200):
+        reason = "reading the page: no usable title"
+    if not reason and not (isinstance(base, str) and base.strip()):
+        reason = "reading the page: no version"
+    if not reason and read not in _READ_MODES:
+        reason = f"reading the page: unknown read mode {read!r}"
+    if reason:
+        claude.log_call(state_dir, "info", False, reason, res.denied)
+        return "error", reason
     try:  # publish_files attaches no file under ~/.claude: send a staged copy named index.html
         with claude.staged([TEMPLATE]) as (folder, copies):
             folder_page = Path(copies[0]).with_name("index.html")
             Path(copies[0]).rename(folder_page)
-            prompt = claude.build_prompt("update", slug, {"file": str(folder_page)})
-            res = claude.invoke(prompt, mode="update", model=model, schema=claude.SCHEMA_UPDATE, cwd=folder,
-                                read_files=(str(folder_page),))
-    except OSError as e:
-        return "error", f"template not staged: {e.strerror or e}"
-    so = res.structured
-    if so is None:
-        reason = "no usable answer from claude"
-    elif res.denied:
-        reason = f"{res.denied} tool call(s) denied"
-    elif so.get("result") != "ok":
-        reason = str(so.get("reason") or "result is not ok")
-    else:
-        reason = ""
+            folder_page.write_text(with_title(folder_page.read_text(encoding="utf-8"), title), encoding="utf-8")
+            data = {"file": str(folder_page), "base_version": base, "title": title, "read": read}
+            res = claude.invoke(claude.build_prompt("update", slug, data), mode="update", model=model,
+                                schema=claude.SCHEMA_UPDATE, cwd=folder, read_files=(str(folder_page),))
+    except (OSError, UnicodeDecodeError) as e:
+        return "error", f"template not staged: {getattr(e, 'strerror', None) or e}"
+    reason = _failure(res, "publishing")
+    version = (res.structured or {}).get("version")
+    if not reason and not (isinstance(version, str) and version.strip()):
+        reason = "publishing: no version returned"
     claude.log_call(state_dir, "update", not reason, reason, res.denied)
     if reason:
         return "error", reason
@@ -124,4 +160,4 @@ def update(slug: str, model: str, state_dir: Path, force: bool = False) -> tuple
     if not ok:
         return "error", f"published, but the check afterwards failed: {why}"
     _record(state_dir, slug, sha)
-    return "updated", str(so.get("version") or "")
+    return ("unchanged" if version == base else "updated"), version

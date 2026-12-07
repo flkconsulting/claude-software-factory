@@ -268,58 +268,82 @@ def test_baseline_then_run_does_not_report_old_answers(env, fake_claude, capsys)
 
 # ---- page update ----------------------------------------------------------------
 
+INFO = Result({"result": "ok", "title": "Board <one> & two", "version": "v-1", "read": "owner"}, 0)
 PUBLISHED = Result({"result": "ok", "version": "v-2"}, 0)
 CHECKED = Result({"result": "ok", "has_db": True, "has_assets": True}, 0)
+ROUND = (INFO, PUBLISHED, CHECKED)
 
 
-def test_update_republishes_configured_page_then_checks_it(env, fake_claude, capsys):
+def block(prompt):
+    return json.loads(prompt.split("<<<DATEN\n")[1].split("\nDATEN>>>")[0])
+
+
+def test_update_republishes_with_the_page_title_then_checks_it(env, fake_claude, capsys):
+    env.template.write_text("<html><head><title>Software Factory</title></head>page</html>")
     env.configure({"slug": SLUG})
-    fake_claude.queue(PUBLISHED, CHECKED)
+    fake_claude.queue(*ROUND)
     assert cli.main(["page", "update"]) == 0
     assert capsys.readouterr().out.strip() == f"page {SLUG}: republished from the template, version v-2"
-    assert modes(fake_claude) == ["update", "verify"]
-    mode, prompt, _ = fake_claude.calls[0]
-    assert SLUG in prompt.split("<<<DATEN")[0]
-    (staged,) = fake_claude.read_files[0]
+    assert modes(fake_claude) == ["info", "update", "verify"]
+    assert all(SLUG in c[1].split("<<<DATEN")[0] for c in fake_claude.calls)
+    (staged,) = fake_claude.read_files[1]
+    data = block(fake_claude.calls[1][1])
+    assert data == {"file": staged, "base_version": "v-1", "title": "Board <one> & two", "read": "owner"}
     assert Path(staged).name == "index.html" and not staged.startswith(str(env.state))
-    assert fake_claude.contents[0][staged] == env.template.read_bytes() and not Path(staged).exists()
+    sent = fake_claude.contents[1][staged].decode()
+    assert sent == "<html><head><title>Board &lt;one&gt; &amp; two</title></head>page</html>"
+    assert not Path(staged).exists()
     calls = [json.loads(x) for x in (env.state / "page" / "calls.jsonl").read_text().splitlines()]
     assert [(c["mode"], c["ok"]) for c in calls] == [("update", True)]
 
 
+def test_update_same_version_back_is_reported_as_unchanged(env, fake_claude, capsys):
+    env.configure({"slug": SLUG})
+    fake_claude.queue(INFO, Result({"result": "ok", "version": "v-1"}, 0), CHECKED)
+    assert cli.main(["page", "update"]) == 0
+    assert capsys.readouterr().out.strip() == f"page {SLUG}: already had this content, version v-1 kept"
+    assert (env.state / "page" / "template.json").exists()
+
+
 def test_update_same_template_twice_calls_claude_once(env, fake_claude, capsys):
     env.configure({"slug": SLUG})
-    fake_claude.queue(PUBLISHED, CHECKED)
+    fake_claude.queue(*ROUND)
     assert cli.main(["page", "update"]) == 0
     capsys.readouterr()
     assert cli.main(["page", "update"]) == 0
-    assert "already on template" in capsys.readouterr().out and modes(fake_claude) == ["update", "verify"]
+    assert "already on template" in capsys.readouterr().out and modes(fake_claude) == ["info", "update", "verify"]
 
 
 def test_update_after_template_change_or_with_force_publishes_again(env, fake_claude):
     env.configure({"slug": SLUG})
-    fake_claude.queue(PUBLISHED, CHECKED, PUBLISHED, CHECKED, PUBLISHED, CHECKED)
+    fake_claude.queue(*ROUND * 3)
     assert cli.main(["page", "update"]) == 0
     env.template.write_text("<html>page 2</html>")
     assert cli.main(["page", "update"]) == 0
     assert cli.main(["page", "update", "--force"]) == 0
-    assert modes(fake_claude) == ["update", "verify"] * 3
+    assert modes(fake_claude) == ["info", "update", "verify"] * 3
 
 
 def test_update_record_belongs_to_the_slug(env, fake_claude):
     env.configure({"slug": SLUG})
-    fake_claude.queue(PUBLISHED, CHECKED, PUBLISHED, CHECKED)
+    fake_claude.queue(*ROUND * 2)
     assert cli.main(["page", "update"]) == 0
     assert cli.main(["page", "update", "--slug", NEW_SLUG]) == 0
-    assert modes(fake_claude) == ["update", "verify"] * 2
-    assert NEW_SLUG in fake_claude.calls[2][1].split("<<<DATEN")[0]
+    assert modes(fake_claude) == ["info", "update", "verify"] * 2
+    assert NEW_SLUG in fake_claude.calls[3][1].split("<<<DATEN")[0]
 
 
 @pytest.mark.parametrize("answers", [
     [Result(None, 0)],
-    [Result({"result": "error", "version": "", "reason": "conflict"}, 0)],
-    [Result({"result": "ok", "version": "v-2"}, 1)],
-    [PUBLISHED, Result({"result": "ok", "has_db": False, "has_assets": True}, 0)],
+    [Result({"result": "error", "title": "", "version": "", "read": "", "reason": "not found"}, 0)],
+    [Result({"result": "ok", "title": "", "version": "v-1", "read": "owner"}, 0)],
+    [Result({"result": "ok", "title": "T", "version": "", "read": "owner"}, 0)],
+    [Result({"result": "ok", "title": "T", "version": "v-1", "read": "everyone"}, 0)],
+    [INFO, Result(None, 0)],
+    [INFO, Result({"result": "error", "version": "", "reason": "conflict"}, 0)],
+    [INFO, Result({"result": "ok", "version": "v-2"}, 1)],
+    [INFO, Result({"result": "ok", "version": ""}, 0)],
+    [INFO, PUBLISHED, Result({"result": "ok", "has_db": False, "has_assets": True}, 0)],
 ])
 def test_update_failure_is_stderr_exit_1_and_not_recorded(env, fake_claude, capsys, answers):
     env.configure({"slug": SLUG})
@@ -328,6 +352,7 @@ def test_update_failure_is_stderr_exit_1_and_not_recorded(env, fake_claude, caps
     cap = capsys.readouterr()
     assert cap.out == "" and "page update failed" in cap.err
     assert not (env.state / "page" / "template.json").exists()
+    assert len(fake_claude.calls) == len(answers)
 
 
 def test_update_without_slug_or_with_bad_slug_makes_no_call(env, fake_claude, capsys):
@@ -342,3 +367,9 @@ def test_update_without_template_fails_cleanly(env, fake_claude, capsys, monkeyp
     monkeypatch.setattr("sf_status.page.TEMPLATE", env.template.parent / "missing.html")
     assert cli.main(["page", "update"]) == 1
     assert "template" in capsys.readouterr().err and fake_claude.calls == []
+
+
+def test_with_title_replaces_only_the_first_title():
+    from sf_status.page import with_title
+    assert with_title("<TITLE>a</TITLE><svg><title>b</title></svg>", "X") == "<title>X</title><svg><title>b</title></svg>"
+    assert with_title("<html>no title</html>", "X") == "<html>no title</html>"

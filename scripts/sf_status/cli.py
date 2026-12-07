@@ -1446,6 +1446,8 @@ def _page_update(args) -> int:
         return 1
     if status == "current":
         print(f"page {slug}: already on template {value[:12]}, nothing published (--force publishes anyway)")
+    elif status == "unchanged":
+        print(f"page {slug}: already had this content, version {value} kept")
     else:
         print(f"page {slug}: republished from the template, version {value}")
     return 0
