@@ -91,7 +91,7 @@ def _record(state_dir: Path, slug: str, sha: str) -> None:
 
 
 def update(slug: str, model: str, state_dir: Path, force: bool = False) -> tuple[str, str]:
-    """Republish the template into the existing page (same slug, title, database and assets).
+    """Republish the template into the existing page (same slug, title passed again, database and assets).
     Returns ("current", sha) without calling claude when this template was already published there,
     ("updated", version) after a publish whose page still has its database and assets, or ("error", reason)."""
     if not TEMPLATE.is_file():

@@ -224,4 +224,6 @@ def test_update_mode_may_only_read_the_artifact_and_republish():
     assert allowed == [ARTIFACT + "get_artifact", ARTIFACT + "list_files", ARTIFACT + "publish_files",
                        "Read(//s/r/index.html)"]
     text = (PROMPTS / "update.txt").read_text(encoding="utf-8")
-    assert "base_version" in text and "shared_live" in text and "no title" in text and "no remove" in text
+    assert "base_version" in text and "shared_live" in text and "no remove" in text
+    # without a title the template's <title> replaces the page's own tab title (seen live 07.12.)
+    assert "title = the title from step 1" in text
