@@ -10,8 +10,8 @@ from dataclasses import fields
 from pathlib import Path
 from typing import Callable
 
-from . import approvals, brake, budget, checks, cleanup, collect, dockerroot, effects, events, export, launch, nudge, page, pickup, planning, prepare, projects, render, review, supervisor, train, wake
-from .config import DEFAULT_STATE_DIR, ServerConfig, load_server_config
+from . import approvals, brake, budget, checks, cleanup, collect, dockerroot, effects, events, export, launch, nudge, page, pickup, planning, prepare, projects, render, review, slots, supervisor, train, wake
+from .config import DEFAULT_STATE_DIR, ServerConfig, Workbench, load_server_config
 from .page.config import PAGE_MODELS, SLUG_RE, load_page_config
 from .planning import load_releases, load_tickets
 
@@ -1216,7 +1216,7 @@ def _run_prepare(args) -> int:
 
 
 def _add_pick_host(sub) -> None:
-    p = sub.add_parser("pick-host", help="print the host with the most free memory that passes the memory brake; exit 75 if none")
+    p = sub.add_parser("pick-host", help="print the host with a free strand slot and the most free memory that passes the memory brake; exit 75 if none")
     p.add_argument("--project", required=True)
     p.add_argument("--short", required=True)
 
@@ -1227,19 +1227,30 @@ def _run_pick_host(args) -> int:
         return 1
     state_dir = Path(cfg.state_dir)
     now = effects.now()
+    items = projects.load(state_dir)
+    if args.project not in [p.name for p in items]:
+        items = [*items, projects.Project(name=args.project, title=args.project, folder="/nonexistent")]
     reservations = brake.load_reservations(state_dir, now)
-    results = {cfg.name: brake.evaluate(cfg, cfg.name, brake.parse_meminfo(effects.read_meminfo()), reservations, now)}
-    for wb in cfg.workbenches:
-        if wb.project == args.project:
-            results[wb.name] = brake.evaluate(cfg, wb.name, brake.parse_meminfo(effects.read_meminfo(wb)),
-                                              reservations, now)
+    hosts: list[tuple[str, Workbench | None, list[tuple[str, str]] | None]] = [(cfg.name, None, effects.tmux_sessions())]
+    hosts += [(wb.name, wb, effects.remote_tmux_sessions(wb.ssh)) for wb in cfg.workbenches if wb.project == args.project]
+    results = {}
+    any_slot = False
+    for name, wb, listing in hosts:
+        if not slots.free(cfg, items, name, listing):
+            continue
+        any_slot = True
+        results[name] = brake.evaluate(cfg, name, brake.parse_meminfo(effects.read_meminfo(wb) if wb else effects.read_meminfo()),
+                                       reservations, now)
     host = brake.choose_host(cfg, results)
-    launch.record_wait(cfg, args.project, args.short, host is None, now)
-    if host is None:
-        print("sf-status: no host passes the memory brake", file=sys.stderr)
-        return brake.EXIT_WAIT
-    print(host)
-    return 0
+    if host is not None:
+        launch.record_wait(cfg, args.project, args.short, False, now, kind="memory")
+        launch.record_wait(cfg, args.project, args.short, False, now, kind="slot")
+        print(host)
+        return 0
+    launch.record_wait(cfg, args.project, args.short, True, now, kind="memory" if any_slot else "slot")
+    launch.record_wait(cfg, args.project, args.short, False, now, kind="slot" if any_slot else "memory")
+    print("sf-status: no host has a free strand slot and passes the memory brake", file=sys.stderr)
+    return brake.EXIT_WAIT
 
 
 def _add_export(sub) -> None:

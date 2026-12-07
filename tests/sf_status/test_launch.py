@@ -572,7 +572,7 @@ def test_launch_requires_model(home):
 def test_pick_host_cli_exit_75_when_low(home, fake, capsys):
     fake.meminfo = "MemTotal: 33554432 kB\nMemAvailable: 1048576 kB\n"  # 1 GB
     assert cli.main(["pick-host", "--project", "demo", "--short", "a"]) == 75
-    assert "sf-status: no host passes the memory brake" in capsys.readouterr().err
+    assert "sf-status: no host has a free strand slot and passes the memory brake" in capsys.readouterr().err
 
 
 def test_pick_host_cli_prints_local_host(home, fake, capsys):

@@ -331,8 +331,15 @@ def pick(tmp_path, monkeypatch, fake_ssh):
             {"name": "server-c", "ssh": "user@server-c", "project": "proj-a", "clone": "/srv/proj-a"},
             {"name": "server-d", "ssh": "user@server-d", "project": "proj-z", "clone": "/srv/proj-z"},
         ]}}), encoding="utf-8")
+    (sdir / "server").mkdir()
+    (sdir / "server" / "projects.json").write_text(json.dumps({"projects": [
+        {"name": "proj-a", "title": "Proj A", "folder": "/home/user/repo"}]}), encoding="utf-8")
     state = types_ns()
     state.mem = {"server-a": 10, "server-b": 20, "server-c": None, "server-d": 99}
+    state.sessions = []
+    monkeypatch.setattr(effects, "tmux_sessions", lambda: list(state.sessions))
+    fake_ssh.sessions["user@server-b"] = []
+    fake_ssh.sessions["user@server-c"] = []
     asked = []
 
     def read(host=None):
@@ -373,6 +380,49 @@ def test_pick_host_wait_notice_once_per_phase(pick, capsys):
     assert [n["title"] for n in notices(state_dir)].count("alpha: waiting for memory") == 2
     assert json.loads((Path(state_dir) / "markers" / "brake.json").read_text()) == {
         "proj-a/alpha": True, "proj-a/beta": True}
+
+
+def _fill_main(pick, n=4):
+    pick.sessions = [(f"proj-a-m{i}", f"/home/user/repo-m{i}") for i in range(n)]
+
+
+def test_pick_host_skips_full_main(pick, capsys):
+    _fill_main(pick)
+    pick.mem.update({"server-a": 30, "server-b": 10})
+    assert cli.main(["pick-host", "--project", "proj-a", "--short", "alpha"]) == 0
+    assert capsys.readouterr().out.strip() == "server-b"
+
+
+def test_pick_host_unreadable_listing_not_chosen(pick, fake_ssh, capsys):
+    _fill_main(pick)
+    fake_ssh.sessions["user@server-b"] = None
+    assert cli.main(["pick-host", "--project", "proj-a", "--short", "alpha"]) == 75
+    assert capsys.readouterr().out.strip() == ""
+
+
+def test_pick_host_slot_wait_kind(pick, fake_ssh, capsys):
+    state_dir = Path(cli._config().state_dir)
+    _fill_main(pick)
+    fake_ssh.sessions["user@server-b"] = [(f"proj-a-r{i}", f"{CLONE}-r{i}") for i in range(4)]
+    fake_ssh.sessions["user@server-c"] = [(f"proj-a-r{i}", f"/srv/proj-a-r{i}") for i in range(4)]
+    pick.mem.update({"server-a": 30, "server-b": 30})
+    assert cli.main(["pick-host", "--project", "proj-a", "--short", "alpha"]) == 75
+    assert "no host has a free strand slot and passes the memory brake" in capsys.readouterr().err
+    assert [n["title"] for n in notices(state_dir)] == ["alpha: waiting for a free slot"]
+    assert json.loads((state_dir / "markers" / "slots.json").read_text()) == {"proj-a/alpha": True}
+    assert not (state_dir / "markers" / "brake.json").exists()
+    # slots free, memory too low: the memory wait, as before
+    pick.sessions = []
+    fake_ssh.sessions["user@server-b"] = []
+    fake_ssh.sessions["user@server-c"] = []
+    pick.mem.update({"server-a": 2, "server-b": 3})
+    assert cli.main(["pick-host", "--project", "proj-a", "--short", "beta"]) == 75
+    assert [n["title"] for n in notices(state_dir)][-1] == "beta: waiting for memory"
+    assert json.loads((state_dir / "markers" / "brake.json").read_text()) == {"proj-a/beta": True}
+    # success clears both marks of that strand
+    pick.mem["server-b"] = 30
+    assert cli.main(["pick-host", "--project", "proj-a", "--short", "alpha"]) == 0
+    assert json.loads((state_dir / "markers" / "slots.json").read_text()) == {}
 
 
 # ---- delivery to a strand on server-b ---------------------------------------
