@@ -599,7 +599,7 @@ The cron run removes what finished strands leave behind. It applies to every rol
 
 - Images of a finished strand: tags equal to `<project>-<short>` or starting with `<project>-<short>-` (same matching as for containers).
 - Test builds `X.Y.Z-test.N`: per repository and version only the highest `N` stays.
-- Dangling images and build cache older than 72 hours are pruned.
+- Build cache older than 72 hours is pruned; after images were removed, dangling images are pruned too.
 
 Never removed: release tags, the tag `probe`, tags the cleanup does not know, and every image that a remaining container (also a stopped one) uses. Images are removed with `docker rmi`, never forced.
 

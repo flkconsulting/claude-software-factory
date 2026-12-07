@@ -512,7 +512,7 @@ def docker_builder_prune(host: "Workbench | None" = None) -> str | None:
     r = _docker_run(["docker", "builder", "prune", "-f", "--filter", "until=72h"], host, 300)
     if r is None or r[0] != 0:
         return None
-    m = re.search(r"Total reclaimed space:\s*(\S+)", r[1])
+    m = re.search(r"Total(?: reclaimed space)?:\s*(\S+)", r[1])
     return m.group(1) if m else "0B"
 
 

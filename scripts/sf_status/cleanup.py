@@ -6,8 +6,8 @@ with `<project>-<short>-`) of a strand whose last report is done/blocked, and te
 older than RYUK_HOURS. A stack belongs to the strand with the longest matching name; everything else stays.
 
 Images: after the containers, tags named like a finished strand's stack and all but the highest `X.Y.Z-test.N`
-of each (repository, X.Y.Z) are removed (`docker rmi`, never forced), then dangling images and old build cache are
-pruned. Release tags, `probe`, `<none>` and every image a remaining container (also stopped) uses always stay.
+of each (repository, X.Y.Z) are removed (`docker rmi`, never forced), then (if any image was removed) dangling images and
+old build cache are pruned. Release tags, `probe`, `<none>` and every image a remaining container (also stopped) uses always stay.
 """
 import re
 from datetime import datetime, timedelta, timezone
@@ -56,10 +56,11 @@ def _competing(project: str, strands: dict[str, str], foreign: dict[str, str] | 
 
 
 def in_use(images: list[dict], containers: list[dict]) -> set[str]:
-    """IDs of images a container uses (by image id, repo:tag, repo with tag latest, or id prefix)."""
+    """IDs of images a container uses (by image id, repo:tag, repo with tag latest, or id prefix with or without
+    `sha256:`). `image_id` is used only if present (`docker ps --format json` has no such field)."""
     used: set[str] = set()
     for cont in containers:
-        ref = str(cont.get("image") or "")
+        ref = str(cont.get("image") or "").removeprefix("sha256:")  # a moved tag: docker ps shows the bare id
         cid = str(cont.get("image_id") or "")
         for im in images:
             iid = im["id"]
@@ -142,7 +143,7 @@ def strand_states(state_dir: Path, project: str) -> dict[str, str]:
 def _clean_host(state_dir: Path, now: datetime, host_name: str, wb, scope: list[str],
                 all_states: dict[str, dict[str, str]]) -> None:
     containers = effects.docker_ps(wb)
-    if containers is None:
+    if containers is None or not scope:
         return
     chosen: dict[str, str] = {}  # container id -> project that asked for it
     for project in scope:
@@ -170,12 +171,16 @@ def _clean_host(state_dir: Path, now: datetime, host_name: str, wb, scope: list[
         refs += test_image_plan(images, used)
         refs = list(dict.fromkeys(refs))
         if refs:
-            if effects.docker_rmi(refs, wb):
-                n_images = len(refs)
-                if not effects.docker_image_prune(wb):
-                    _log(state_dir, f"cleanup {host_name}: docker image prune failed")
-            else:
-                _log(state_dir, f"cleanup {host_name}: docker rmi failed for {len(refs)} images")
+            failed = 0
+            for ref in refs:  # one by one: a single bad ref must not block the rest
+                if effects.docker_rmi([ref], wb):
+                    n_images += 1
+                else:
+                    failed += 1
+            if failed:
+                _log(state_dir, f"cleanup {host_name}: docker rmi failed for {failed} images")
+            if n_images and not effects.docker_image_prune(wb):
+                _log(state_dir, f"cleanup {host_name}: docker image prune failed")
     cache = effects.docker_builder_prune(wb)
     if cache is None:
         _log(state_dir, f"cleanup {host_name}: docker builder prune failed")

@@ -85,12 +85,13 @@ def env(tmp_path):
 
 
 class FakeDocker:
-    def __init__(self, monkeypatch, listing=None, rm_ok=True, images=None, builder=None, rmi_ok=True):
+    def __init__(self, monkeypatch, listing=None, rm_ok=True, images=None, builder=None, rmi_ok=True, rmi_bad=()):
         self.listing = listing if listing is not None else {}
         self.rm_ok = rm_ok
         self.rm_calls = []
         self.images = images if images is not None else {}
         self.rmi_ok = rmi_ok
+        self.rmi_bad = set(rmi_bad)
         self.builder = builder
         self.rmi_calls = []
         self.prune_calls = []
@@ -103,7 +104,7 @@ class FakeDocker:
 
     def _rmi(self, refs, host=None):
         self.rmi_calls.append((host.name if host else None, list(refs)))
-        return self.rmi_ok
+        return self.rmi_ok and not (self.rmi_bad & set(refs))
 
     def _prune(self, host=None):
         self.prune_calls.append(host.name if host else None)
@@ -284,6 +285,8 @@ def test_effects_builder_prune_reports_reclaimed(monkeypatch):
     seen = _fake_run(monkeypatch, 0, "Deleted build cache objects:\nabc\n\nTotal reclaimed space: 1.2GB\n")
     assert effects.docker_builder_prune() == "1.2GB"
     assert seen[-1] == ["docker", "builder", "prune", "-f", "--filter", "until=72h"]
+    _fake_run(monkeypatch, 0, "ID\tRECLAIMABLE\nabc\ttrue\nTotal:\t1.2GB\n")  # buildx output
+    assert effects.docker_builder_prune() == "1.2GB"
     _fake_run(monkeypatch, 0, "")
     assert effects.docker_builder_prune() == "0B"
     _fake_run(monkeypatch, 1, "")
@@ -300,10 +303,20 @@ def test_effects_docker_root_dir(monkeypatch):
     assert effects.docker_root_dir() is None
 
 
-def test_docker_ps_carries_image_id(monkeypatch):
+def test_docker_ps_image_id_is_optional(monkeypatch):
+    """Real `docker ps --format json` has no ImageID; it is parsed only if present."""
     _fake_run(monkeypatch, 0, '{"ID":"abc","ImageID":"sha256:aa"}\n{"ID":"def"}\n')
     monkeypatch.setattr(effects, "docker_ps", REAL_PS)
     assert [x["image_id"] for x in effects.docker_ps()] == ["sha256:aa", ""]
+
+
+def test_in_use_container_image_as_sha256_id_without_image_id():
+    images = [img("repo", "proj-a-alpha", "sha256:abcdef123"), img("repo", "2.1.1", "sha256:abcdef123"),
+              img("other", "1", "sha256:999999")]
+    cs = [c("1", image="sha256:abcdef123")]
+    assert cleanup.in_use(images, cs) == {"sha256:abcdef123"}
+    assert _plan(images, cs) == []
+    assert cleanup.in_use(images, [c("1", image="sha256:abc")]) == {"sha256:abcdef123"}
 
 
 def test_restart_after_done_report_counts_as_running(tmp_path):
@@ -413,3 +426,32 @@ def test_run_image_calls_failing_on_workbench_logged_not_raised(env, monkeypatch
     assert notices(state)[-1]["title"] == "cleaned 1 containers on server-b"
     log = (state / "run.log").read_text()
     assert "docker images failed" in log and "docker builder prune failed" in log
+
+
+def test_run_without_registered_project_does_nothing(env, monkeypatch):
+    cfg, _projects, state = env
+    fake = FakeDocker(monkeypatch, {None: [c("1", "proj-a-alpha")]})
+    cleanup.run(cfg, [], state, NOW, {})
+    assert fake.rm_calls == [] and notices(state) == []
+    assert not (state / "run.log").exists()  # no IndexError logged
+
+
+def test_one_bad_ref_does_not_block_the_others(env, monkeypatch):
+    cfg, projects, state = env
+    events.append(state, "proj-a", {"kind": "report", "strand": "beta", "state": "done", "text": "x"})
+    fake = FakeDocker(monkeypatch, {None: []},
+                      images={None: [img("repo", "proj-a-alpha", "1"), img("repo", "proj-a-beta", "2")]},
+                      rmi_bad={"repo:proj-a-alpha"})
+    cleanup.run(cfg, projects, state, NOW, {})
+    assert fake.rmi_calls == [(None, ["repo:proj-a-alpha"]), (None, ["repo:proj-a-beta"])]
+    assert fake.prune_calls == [None]
+    assert notices(state)[0]["title"] == "cleaned 1 images on server-a"
+    assert "docker rmi failed for 1 images" in (state / "run.log").read_text()
+
+
+def test_all_refs_failing_no_prune_no_notice(env, monkeypatch):
+    cfg, projects, state = env
+    fake = FakeDocker(monkeypatch, {None: []}, images={None: [img("repo", "proj-a-alpha", "1")]}, rmi_ok=False)
+    cleanup.run(cfg, projects, state, NOW, {})
+    assert fake.prune_calls == [] and notices(state) == []
+    assert "docker rmi failed for 1 images" in (state / "run.log").read_text()
