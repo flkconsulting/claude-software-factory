@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from sf_status.cli import main
-from sf_status.config import ServerConfig, load_server_config
+from sf_status.config import ServerConfig, Workbench, find_workbench, host_names, load_server_config
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 
@@ -127,3 +127,54 @@ def test_nudge_can_be_enabled_and_bad_value_ignored(tmp_path):
     assert load_server_config(tmp_path).nudge is True
     write_cfg(tmp_path, {"server": {"nudge": "yes"}})
     assert load_server_config(tmp_path).nudge is False
+
+
+WB = {"name": "server-b", "ssh": "user@server-b", "project": "proj-a", "clone": "/home/user/proj-a"}
+
+
+def test_workbench_defaults(tmp_path):
+    c = load_server_config(tmp_path)
+    assert c.name == "local" and c.min_free_gb == 8 and c.workbenches == ()
+
+
+def test_workbenches_parsed(tmp_path):
+    write_cfg(tmp_path, {"server": {"workbenches": [WB]}})
+    c = load_server_config(tmp_path)
+    assert c.workbenches == (Workbench("server-b", "user@server-b", "proj-a", Path("/home/user/proj-a"), "sf-status"),)
+    assert find_workbench(c, "server-b") is c.workbenches[0]
+    assert find_workbench(c, "server-x") is None
+
+
+def test_invalid_workbench_entries_dropped(tmp_path):
+    good = dict(WB, name="server-c")
+    bad = [
+        dict(WB, name="server-a"),  # equals cfg.name
+        dict(WB, ssh="user@server b"),
+        dict(WB, ssh="-oProxyCommand=x"),
+        dict(WB, clone="proj-a"),
+        dict(WB, clone="~/proj-a"),
+        dict(WB, remote="bad remote"),
+        dict(WB, project="Proj_A"),
+        "x",
+    ]
+    write_cfg(tmp_path, {"server": {"name": "server-a", "workbenches": [WB, WB, *bad, good]}})
+    c = load_server_config(tmp_path)
+    assert [w.name for w in c.workbenches] == ["server-b", "server-c"]
+    write_cfg(tmp_path, {"server": {"workbenches": "x"}})
+    assert load_server_config(tmp_path).workbenches == ()
+
+
+@pytest.mark.parametrize("bad", [0, "x", True])
+def test_min_free_gb_invalid_falls_back(tmp_path, bad):
+    write_cfg(tmp_path, {"server": {"min_free_gb": bad}})
+    assert load_server_config(tmp_path).min_free_gb == 8
+
+
+def test_host_names_order(tmp_path):
+    write_cfg(tmp_path, {"server": {"name": "server-a", "workbenches": [WB]}})
+    assert host_names(load_server_config(tmp_path)) == ("server-a", "server-b")
+
+
+def test_invalid_name_falls_back(tmp_path):
+    write_cfg(tmp_path, {"server": {"name": "Bad Name"}})
+    assert load_server_config(tmp_path).name == "local"

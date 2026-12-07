@@ -1,10 +1,23 @@
 """Server settings from the "server" section of ~/.claude/software-factory.json."""
 import json
+import re
 from dataclasses import dataclass, fields
 from pathlib import Path
 
+from .events import ID_RE
+
 DEFAULT_STATE_DIR = "~/.claude/software-factory/server"
 SUPERVISOR_MODELS = ("haiku", "sonnet", "opus")
+REMOTE_RE = re.compile(r"^[A-Za-z0-9_./~-]+$")
+
+
+@dataclass(frozen=True)
+class Workbench:
+    name: str
+    ssh: str
+    project: str
+    clone: Path
+    remote: str = "sf-status"
 
 
 @dataclass(frozen=True)
@@ -25,6 +38,17 @@ class ServerConfig:
     nudge: bool = False  # the watcher may nudge a hung strand or re-deliver a pointer
     auto_compact_window: int = 200000
     state_dir: Path = Path(DEFAULT_STATE_DIR)
+    name: str = "local"  # this server's name in the "server" column
+    min_free_gb: int = 8
+    workbenches: tuple[Workbench, ...] = ()
+
+
+def host_names(cfg: ServerConfig) -> tuple[str, ...]:
+    return (cfg.name, *(w.name for w in cfg.workbenches))
+
+
+def find_workbench(cfg: ServerConfig, name: str) -> Workbench | None:
+    return next((w for w in cfg.workbenches if w.name == name), None)
 
 
 def _expand(value: str, home: Path) -> Path | None:
@@ -32,6 +56,31 @@ def _expand(value: str, home: Path) -> Path | None:
         return home / value[2:] if value != "~" else home
     p = Path(value)
     return p if p.is_absolute() else None
+
+
+def _workbenches(value, own_name: str) -> tuple[Workbench, ...]:
+    if not isinstance(value, list):
+        return ()
+    result: list[Workbench] = []
+    seen = {own_name}
+    for e in value:
+        if not isinstance(e, dict):
+            continue
+        name, ssh, project = e.get("name"), e.get("ssh"), e.get("project")
+        clone, remote = e.get("clone"), e.get("remote", "sf-status")
+        ok = (
+            isinstance(name, str) and ID_RE.fullmatch(name) and name not in seen
+            and isinstance(ssh, str) and ssh and not ssh.startswith("-")
+            and not any(c.isspace() for c in ssh)
+            and isinstance(project, str) and ID_RE.fullmatch(project)
+            and isinstance(clone, str) and Path(clone).is_absolute()
+            and isinstance(remote, str) and REMOTE_RE.fullmatch(remote)
+        )
+        if not ok:
+            continue
+        seen.add(name)
+        result.append(Workbench(name, ssh, project, Path(clone), remote))
+    return tuple(result)
 
 
 def _valid(name: str, value, default, home: Path):
@@ -43,6 +92,8 @@ def _valid(name: str, value, default, home: Path):
         return value if ok else None
     if name == "supervisor_model":
         return value if value in SUPERVISOR_MODELS else None
+    if name == "name":
+        return value if isinstance(value, str) and ID_RE.fullmatch(value) else None
     if name == "state_dir":
         return _expand(value, home) if isinstance(value, str) and value else None
     return None
@@ -64,9 +115,12 @@ def load_server_config(home: Path | None = None) -> ServerConfig:
         pass
     defaults = ServerConfig()
     for f in fields(ServerConfig):
+        if f.name == "workbenches":
+            continue
         default = getattr(defaults, f.name)
         if f.name == "state_dir":
             default = _expand(DEFAULT_STATE_DIR, home)
         value = _valid(f.name, section[f.name], default, home) if f.name in section else None
         values[f.name] = default if value is None else value
+    values["workbenches"] = _workbenches(section.get("workbenches"), values["name"])
     return ServerConfig(**values)
