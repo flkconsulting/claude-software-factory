@@ -345,3 +345,41 @@ def test_rejected_approval_with_unusable_short_raises_notice(tmp_path, proj):
     wake.commit_triggers(tmp_path, t, T0)
     notes = [e for e in events.read(tmp_path, "alpha")[0] if e["kind"] == "notice"]
     assert len(notes) == 1 and "W1.2" in notes[0]["text"] and "rejection" in notes[0]["text"]
+
+
+def hosts_marker(state, **hosts):
+    p = state / "markers" / "hosts.json"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps({h: {"free_gb": g, "ok": g >= 8} for h, g in hosts.items()}), encoding="utf-8")
+
+
+def brake_marker(state, *keys):
+    p = state / "markers" / "brake.json"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps({k: True for k in keys}), encoding="utf-8")
+
+
+def test_memory_trigger_when_waiting_row_and_a_host_ok(cfg, state, proj):
+    plan(proj, "| alpha | api | yes | now | b | - | - |")
+    run(cfg, [proj], state, T0)
+    brake_marker(state, "alpha/alpha")
+    hosts_marker(state, **{"server-a": 2, "server-b": 20})
+    assert run(cfg, [proj], state, T0 + timedelta(minutes=5)).count("memory:alpha") == 1
+    assert "memory:alpha" not in run(cfg, [proj], state, T0 + timedelta(minutes=10))
+
+
+def test_no_memory_trigger_when_all_hosts_low(cfg, state, proj):
+    plan(proj, "| alpha | api | yes | now | b | - | - |")
+    run(cfg, [proj], state, T0)
+    brake_marker(state, "alpha/alpha")
+    hosts_marker(state, **{"server-a": 2, "server-b": 3})
+    assert "memory:alpha" not in run(cfg, [proj], state, T0 + timedelta(minutes=5))
+
+
+def test_memory_marker_cleaned_when_row_gone(cfg, state, proj):
+    plan(proj, "| beta | api | yes | now | b | - | - |")
+    brake_marker(state, "alpha/alpha", "alpha/beta", "other/alpha")
+    hosts_marker(state, **{"server-a": 20})
+    got = run(cfg, [proj], state, T0)
+    assert "memory:alpha" not in got and "memory:beta" in got
+    assert json.loads((state / "markers" / "brake.json").read_text()) == {"alpha/beta": True, "other/alpha": True}

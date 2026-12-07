@@ -1,8 +1,9 @@
 """Wave plan parser: a markdown table with one row per planned strand.
 
-Columns: short | strand | approval | starts when | branch | base | migrations | may change | tickets | review
+Columns: short | strand | approval | starts when | branch | base | migrations | may change | tickets | review | server
 Cells are read by the names in the header row, so plans without the `base` column keep working.
 The optional `tickets` cell is free text for the human and not part of row_hash (a function of the row text only).
+`server` names the host the strand runs on (a workbench name or this server's name); empty: the supervisor picks one.
 `review` (cell starts with `yes`) marks strands whose work is reviewed by a human before it counts as done.
 An approval cell starting with `requested` (and not approved) means the supervisor asked for the approval.
 Without a header row the columns are taken in the order above, without `base`.
@@ -27,6 +28,7 @@ class WaveRow:
     tickets: str = ""  # optional cell: ticket numbers the strand works on
     review: bool = False  # column `review`: cell starts with "yes"
     requested: bool = False  # approval cell starts with "requested" and the row is not approved
+    server: str = ""  # column `server`: host to run on; empty means pick-host chooses
 
 
 def parse_wave_plan(text: str) -> list[WaveRow]:
@@ -62,6 +64,7 @@ def parse_wave_plan(text: str) -> list[WaveRow]:
             tickets=cell("tickets"),
             review=cell("review").lower().startswith("yes"),
             requested=not approved and approval.startswith("requested"),
+            server=cell("server"),
         ))
     return rows
 

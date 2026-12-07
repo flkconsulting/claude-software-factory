@@ -30,6 +30,7 @@ class Triggers(list):
     notices: list  # (project, sanitized short cell) of approved rows that cannot become a trigger
     train_marks: dict  # new markers/train.json content
     train_notices: list  # (project, level, title, text) for skipped / missed train dates
+    brake_gone: list  # keys of markers/brake.json whose row left the plan; commit removes them
 
 
 def _stamp(when: datetime) -> str:
@@ -67,6 +68,35 @@ def _approved_rows(project: Project) -> dict[str, str] | None:
     return {r.row_hash: r.short for r in parse_wave_plan(text) if r.approved}
 
 
+def _plan_shorts(project: Project) -> set[str] | None:
+    """Shorts of all rows of the wave plan (any approval); None if the plan cannot be read."""
+    try:
+        text = (Path(project.folder) / project.wave_plan).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    return {r.short for r in parse_wave_plan(text)}
+
+
+def _memory_triggers(project, brake_marks: dict, hosts_ok: bool, found, add) -> None:
+    """`memory:<short>` for rows waiting for memory while a host has room; drops marks of rows no longer in the plan.
+
+    Nothing is written here: the stale keys go to found.brake_gone and commit_triggers removes them.
+    """
+    prefix = f"{project.name}/"
+    mine = [k for k in brake_marks if k.startswith(prefix)]
+    if not mine:
+        return
+    shorts = _plan_shorts(project)
+    if shorts is None:
+        return
+    for key in sorted(mine):
+        short = key[len(prefix):]
+        if short not in shorts:
+            found.brake_gone.append(key)
+        elif hosts_ok and events.valid_id(short.lower()):
+            add(f"memory:{short.lower()}", True)
+
+
 def collect_triggers(cfg: ServerConfig, projects: list[Project], state_dir: Path, now: datetime) -> Triggers:
     state_dir = Path(state_dir)
     stored = _load(state_dir / "markers" / f"{READER}.json")
@@ -77,8 +107,12 @@ def collect_triggers(cfg: ServerConfig, projects: list[Project], state_dir: Path
     found = Triggers()
     found.notices = []
     found.train_notices = []
+    found.brake_gone = []
     train_marks = train.load_marker(state_dir)
     new_offsets = dict(offsets)
+    brake_marks = {k: v for k, v in events.load_json(state_dir / "markers" / "brake.json").items() if v is True}
+    hosts_ok = any(isinstance(h, dict) and h.get("ok") is True
+                   for h in events.load_json(state_dir / "markers" / "hosts.json").values())
 
     def add(trigger: str, debounce: bool) -> None:
         if trigger in found or (debounce and trigger in seen):
@@ -133,6 +167,7 @@ def collect_triggers(cfg: ServerConfig, projects: list[Project], state_dir: Path
                 level = "info" if due.kind == "skipped" else "warning"
                 found.train_notices.append((project.name, level, f"Train {due.date} {due.kind}",
                                             f"The train cut-off of {due.date} was {due.kind}; no train question was asked."))
+        _memory_triggers(project, brake_marks, hosts_ok, found, add)
         approved = _approved_rows(project)
         if approved is None:
             continue
@@ -188,6 +223,11 @@ def commit_triggers(state_dir: Path, triggers: Triggers, now: datetime | None = 
                                            "title": title, "text": text}, when)
     if triggers.train_marks:
         train.save_marker(state_dir, triggers.train_marks)
+    if triggers.brake_gone:  # re-read: pick-host may have changed the marker since collect
+        path = state_dir / "markers" / "brake.json"
+        marker = events.load_json(path)
+        if any(marker.pop(k, None) is not None for k in triggers.brake_gone):
+            events.save_json(path, marker)
     _atomic(state_dir / "markers" / f"{READER}.json", triggers.pending)
 
 

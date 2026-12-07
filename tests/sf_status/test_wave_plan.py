@@ -104,3 +104,31 @@ def test_set_cell_refuses_table_breaking_value():
     import pytest
     with pytest.raises(ValueError):
         set_cell(PLAN, "A1", "approval", "yes | no")
+
+
+SERVER_HEADER = ("| short | strand | approval | starts when | branch | migrations | may change | server |\n"
+                 "| --- | --- | --- | --- | --- | --- | --- | --- |\n")
+
+
+def test_server_column_read_by_header():
+    rows = parse_wave_plan(SERVER_HEADER + "| w1 | api | yes | now | b | - | - | server-b |\n")
+    assert rows[0].server == "server-b"
+
+
+def test_old_plan_without_server_column_unchanged():
+    row = "| w1 | api | yes | after w0 | feature/api | none | src/api |"
+    r = parse_wave_plan(HEADER + row + "\n")[0]
+    assert r.server == ""
+    assert r.row_hash == hashlib.sha1(row.encode()).hexdigest()[:12] == "32ee0e947b39"
+
+
+def test_empty_server_cell_is_empty_string():
+    rows = parse_wave_plan(SERVER_HEADER + "| w1 | api | yes | now | b | - | - |  |\n")
+    assert rows[0].server == ""
+
+
+def test_set_cell_server_column():
+    text = SERVER_HEADER + "| w1 | api | yes | now | b | - | - |  |\n| w2 | x | no | now | c | - | - |  |\n"
+    out = set_cell(text, "w1", "server", "server-b")
+    assert out == text.replace("| w1 | api | yes | now | b | - | - |  |", "| w1 | api | yes | now | b | - | - | server-b |")
+    assert parse_wave_plan(out)[0].server == "server-b"

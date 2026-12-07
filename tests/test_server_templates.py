@@ -176,8 +176,8 @@ def test_strand_start_has_model_and_report_order():
 def test_supervisor_task_model_worktree_and_answers():
     text = read("supervisor-task.md")
     assert "**Model:**" in text and "start file" in text
-    assert "git worktree add -b" in text and "<project-folder>-<short>" in text
-    assert "git fetch origin" in text and "origin/<base>" in text
+    assert "sf-status prepare" in text and "<project-folder>-<short>" in text
+    assert "--base <base>" in text
     assert "never the project folder" in text
     assert "<state-dir>" in text
     assert "answer:<question-id>" in text and len(text.encode("utf-8")) <= 8192
@@ -274,3 +274,16 @@ def test_wave_plan_review_and_approval_cells():
     assert "`review`" in text and "requested" in text and "sf-status approval request" in text
     assert "yes (<by>, <date>, <channel>)" in text
     assert parse_wave_plan(text)[0].review is False
+
+
+def test_supervisor_task_mentions_prepare_pick_host_and_train_binding():
+    text = read("supervisor-task.md")
+    for needle in ("sf-status prepare", "sf-status pick-host", "--host", "memory:<short>", "zug-", "server-a"):
+        assert needle in text, needle
+    assert "git worktree add -b" not in text
+
+
+def test_template_has_only_neutral_names():
+    text = read("supervisor-task.md")
+    assert not re.search(r"\w@[\w.-]+", text)
+    assert not re.search(r"\b\d{1,3}(\.\d{1,3}){3}\b", text)
