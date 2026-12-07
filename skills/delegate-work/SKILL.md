@@ -13,7 +13,7 @@ Save it as `start-<short>.md` in a scratch location outside the repo (or in the 
 
 1. **Task** in one sentence.
 2. **Approval:** the user's words verbatim, and what exactly they approve (for example "deploy to the test environment"). Without a quote there is no approval for merge, push to shared branches, deployment or costs.
-3. **Basis:** concept, plan, earlier reports, project `AGENTS.md` - by path, not copied.
+3. **Basis:** concept, plan, earlier reports, project `AGENTS.md` - by path, not copied. UI: also the approved draft (acceptance: draft | built).
 4. **Wait for ...** (only if dependent): a checkable condition (a report file whose first line is X, a branch at state Y). Never wait on process-list text.
 5. **Working folder and branch:** a new git worktree on its own branch; never work in the main checkout.
 6. **Steps**, numbered, each with its check (commands from the "Commands" section of the project `AGENTS.md`).
@@ -44,7 +44,7 @@ Keep the file short - see the briefing rule (`templates/rules/briefing.md`, inst
 - **Follow-up to a running session:** append it as a numbered item to the start file (with the quote, if it is an approval) and send a short pointer message. Withdraw the same way and mark the old item WITHDRAWN. After three or more additions rewrite the start file as one text and keep the old one as an archive copy.
 - **Status:** read the first two lines of each report file (`head -n 2`), then the open points. `IN PROGRESS` means running; a `DONE` whose `follow-up <n>` is older than the last follow-up in the start file is stale and means running too. Tell the user one line per task (done / running / blocked, what is next), then only the decisions that lie with them. Do not retell reports.
 - Close finished sessions once the report says DONE, the branch is pushed, nothing is left running and nothing waits for the user. A session whose acceptance or decision lies with the user stays open, its report on `IN PROGRESS`, so the answer reaches it without a restart.
-- Questions to the user: one sentence for the question, background with line breaks, one line per option with its consequence, a short recommendation with the reason.
+- Questions to the user: as in `templates/rules/structured-questions.md` (question, background, options, recommendation).
 
 **Why:** Every word in a brief is re-read by the model at every step, so long briefs cost money and dilute what matters. A `DONE` left standing after a follow-up makes every watcher that reads the first line treat a running session as finished. A long wait often ends in an automatic context summary; the checkpoint keeps the plan for afterwards in a file.
 

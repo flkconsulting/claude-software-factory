@@ -112,3 +112,16 @@ def test_ship_release_train_section():
                    "sf-status backport --project", "only if it prints nothing",
                    "the missing commits instead of the tag and push commands", "no tag", "-test.N"):
         assert needle in section, needle
+
+
+def test_acceptance_against_approved_draft():
+    konzept = (ROOT / "skills/konzept/SKILL.md").read_text(encoding="utf-8")
+    assert "Approved draft:" in konzept
+    delegate = (ROOT / "skills/delegate-work/SKILL.md").read_text(encoding="utf-8")
+    assert "approved draft" in delegate and "draft | built" in delegate
+    start = (ROOT / "templates/server/strand-start.md").read_text(encoding="utf-8")
+    assert "approved draft" in start and "draft | built" in start and "deviation" in start
+    method = (ROOT / "docs/03-working-method.md").read_text(encoding="utf-8")
+    step = method.split("7. **Screenshot acceptance.**", 1)[1].split("\n8.", 1)[0]
+    assert "approved draft" in step and "deviation" in step and "clickable" in step
+    assert "only when no draft was picked" in step

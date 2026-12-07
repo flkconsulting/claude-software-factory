@@ -2,6 +2,11 @@
 
 All notable changes to this project are documented in this file.
 
+## [0.13.2]
+
+### Changed
+- Screenshot acceptance against the approved draft: after the pick the concept names the chosen variant per screen (`Approved draft: <path>#<variant>`, skill `konzept`). Strands with a user interface get it in their start file (`delegate-work`, `templates/server/strand-start.md`) and present per screen the pair draft | built, with every deviation and its reason in the report and, on request, a clickable version through their test environment. At least three variants come only when no draft was picked (`docs/03-working-method.md`, step 7).
+
 ## [0.13.1]
 
 ### Fixed
