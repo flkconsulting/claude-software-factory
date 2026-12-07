@@ -834,3 +834,12 @@ def test_single_failure_held_but_not_unreachable(wcfg, state, wprojects, fake):
     twice = {"server-b": Snapshot("server-b", fails=2, down=True)}
     result = collect.collect(wcfg, wprojects, NOW + 4 * LIMIT, remote=twice)
     assert result.strands["proj-a/x"].unreachable is True and rows(result)["server-b"]["brake"] == "unreachable"
+
+
+def test_releases_file_with_strand_report_collects(cfg, state, projects, fake, monkeypatch):
+    # the backport keys must not shadow the per-strand unreachable check (0.12.0 crashed every run)
+    _releases_file(projects)
+    monkeypatch.setattr(effects, "git_cherry", lambda *a: [])
+    report(state, "a")
+    s = collect.collect(cfg, projects, NOW)
+    assert s.strands["alpha/a"].unreachable is False

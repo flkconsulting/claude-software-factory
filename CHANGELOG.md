@@ -4,6 +4,9 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+- `sf-status run`: every run failed with `TypeError: 'tuple' object is not callable` as soon as a project had `planning/RELEASES.md` and at least one strand report (0.12.0 regression: the backport check shadowed the workbench reachability check in `collect`).
+
 ### Changed
 - `sf-status`: the wave plan may live in its own planning repository (absolute `wave_plan`, e.g. `--wave-plan /home/user/proj-a-planning/wave-plan.md`); the clean check and the approval commit run in the repository of the wave plan file, so the project repository stays untouched.
 

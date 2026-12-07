@@ -502,9 +502,9 @@ def collect(cfg: ServerConfig, projects: list[Project], now: float,
         if releases is None:
             keep.append(f"{p.name}/backport-")
         else:
-            backports, unreachable = checks.backport_findings(p, releases)
+            backports, kept_keys = checks.backport_findings(p, releases)
             found[p.name] += backports
-            keep.extend(unreachable)
+            keep.extend(kept_keys)
     checks.emit_once(state_dir, found, when, tuple(keep))
 
     from . import approvals as approvals_mod, review as review_mod  # review imports launch, which imports collect
