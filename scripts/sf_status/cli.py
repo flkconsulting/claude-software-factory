@@ -10,7 +10,7 @@ from dataclasses import fields
 from pathlib import Path
 from typing import Callable
 
-from . import approvals, brake, budget, checks, cleanup, collect, effects, events, export, launch, nudge, page, pickup, planning, prepare, projects, render, review, supervisor, train, wake
+from . import approvals, brake, budget, checks, cleanup, collect, dockerroot, effects, events, export, launch, nudge, page, pickup, planning, prepare, projects, render, review, supervisor, train, wake
 from .config import DEFAULT_STATE_DIR, ServerConfig, load_server_config
 from .page.config import PAGE_MODELS, SLUG_RE, load_page_config
 from .planning import load_releases, load_tickets
@@ -1071,6 +1071,10 @@ def _run_run(args) -> int:
                 cleanup.run(cfg, items, state_dir, now, remote or {})  # never raises itself; this guards the rest
             except Exception as e:
                 _log(state_dir, f"cleanup failed: {type(e).__name__}: {_one_line(str(e))}")
+            try:
+                dockerroot.check(cfg, items, state_dir, now)  # never raises itself; this guards the rest
+            except Exception as e:
+                _log(state_dir, f"docker root check failed: {type(e).__name__}: {_one_line(str(e))}")
         budget.check(state_dir, items, state.usage, now)
         render.write(state_dir, state, now, items)
         if not args.dry_run:
