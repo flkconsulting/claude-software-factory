@@ -130,6 +130,18 @@ def _open_tasks(evs: list[dict]) -> list[dict]:
     return list(tasks.values())
 
 
+def _arrived(cfg: ServerConfig, project: Project, strand: str, seq, since: datetime) -> bool:
+    """Did the pointer of follow-up `seq` arrive in the strand's window, asked on the strand's own host."""
+    try:
+        ops = launch.ops_for(cfg, project, launch.strand_host(cfg, project, strand))
+        start_file = ops.start_file(strand)
+    except ValueError:
+        return False
+    if start_file is None:  # the host cannot be asked: not proven, the resend has its own checks
+        return False
+    return ops.arrived(f"{project.name}-{strand}", launch.followup_pointer(cfg, project, strand, seq, start_file), since)
+
+
 def check_delivery(cfg: ServerConfig, items: list[Project], state_dir: Path, marker: dict, now: datetime) -> None:
     first_run = "delivery" not in marker  # the first run only records what exists
     delivery = marker.setdefault("delivery", {})
@@ -162,9 +174,8 @@ def check_delivery(cfg: ServerConfig, items: list[Project], state_dir: Path, mar
             if (strand, seq) in resolved or ts - t0 > WINDOW:
                 entry["done"] = True
                 continue
-            if events.valid_id(strand) and effects.message_arrived(
-                    f"{project.name}-{strand}", launch.followup_pointer(cfg, project, strand, seq),
-                    datetime.fromtimestamp(t0, timezone.utc) - timedelta(seconds=SENT_BEFORE)):
+            if events.valid_id(strand) and _arrived(cfg, project, strand, seq,
+                                                    datetime.fromtimestamp(t0, timezone.utc) - timedelta(seconds=SENT_BEFORE)):
                 # it did arrive, only the pane did not show it: sending it again would repeat the order
                 events.append(state_dir, project.name, {"kind": "delivered", "strand": strand, "seq": seq}, now)
                 entry["done"] = True

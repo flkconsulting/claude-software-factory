@@ -232,3 +232,33 @@ def test_page_off_run_is_unchanged(env, monkeypatch):
     assert cli.main(["run"]) == 0 and cli.main(["run"]) == 0
     assert not (env.state / "page").exists()
     assert not (env.state / "run.log").exists()
+
+
+def test_cleanup_runs_in_a_real_run_but_not_in_dry_run_or_collect(env, monkeypatch):
+    from sf_status import cleanup, collect
+    env.configure(enabled=True)
+    env.register()
+    calls = []
+    monkeypatch.setattr(cleanup, "run", lambda *a: calls.append("cleanup"))
+    assert cli.main(["run", "--dry-run"]) == 0
+    assert calls == []
+    assert cli.main(["run"]) == 0
+    assert calls == ["cleanup"]
+    calls.clear()
+    collect.collect(cli._config(), [], 1_800_000_000)  # collect itself never deletes anything
+    assert calls == []
+
+
+def test_run_survives_a_failing_cleanup(env, monkeypatch):
+    from sf_status import cleanup, wake
+    env.configure(enabled=True)
+    env.register()
+
+    def boom(*a):
+        raise RuntimeError("x")
+    monkeypatch.setattr(cleanup, "run", boom)
+    reached = []
+    real = wake.collect_triggers
+    monkeypatch.setattr(wake, "collect_triggers", lambda *a: reached.append(1) or real(*a))
+    assert cli.main(["run"]) == 0
+    assert reached and "cleanup failed" in (env.state / "run.log").read_text()

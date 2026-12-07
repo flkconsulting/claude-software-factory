@@ -93,6 +93,21 @@ def test_launch_refuses_low_memory(cfg, project, worktree, fake, capsys):
     assert brake.load_reservations(Path(cfg.state_dir), effects.now()) == {}
 
 
+def test_launch_exit_75_marks_the_wait_with_one_notice_per_phase(cfg, project, worktree, fake):
+    cfg = _server_a(cfg)
+    start_file(cfg)
+    fake.meminfo = "MemTotal: 33554432 kB\nMemAvailable: 6395494 kB\n"
+    state = Path(cfg.state_dir)
+    assert launch.launch(cfg, project, "alpha", "sonnet", worktree, "t") == 75
+    assert launch.launch(cfg, project, "alpha", "sonnet", worktree, "t") == 75
+    assert json.loads((state / "markers" / "brake.json").read_text()) == {"demo/alpha": True}
+    titles = [e["title"] for e in events.read(state, "demo")[0] if e["kind"] == "notice"]
+    assert titles == ["alpha: waiting for memory"]
+    fake.meminfo = "MemTotal: 33554432 kB\nMemAvailable: 33554432 kB\n"
+    assert launch.launch(cfg, project, "alpha", "sonnet", worktree, "t") == 0
+    assert json.loads((state / "markers" / "brake.json").read_text()) == {}
+
+
 def test_launch_unreadable_memory_refuses(cfg, project, worktree, fake, capsys):
     cfg = _server_a(cfg)
     start_file(cfg)

@@ -589,13 +589,9 @@ def collect(cfg: ServerConfig, projects: list[Project], now: float,
     for key, view in result.strands.items():
         usd = (by_strand.get(key) or {}).get("usd")
         view.usd = usd if isinstance(usd, (int, float)) else None
+    rows = _host_rows(cfg, state_dir, when, snaps, remote is not None, result.strands)  # also writes hosts.json
     if cfg.workbenches:
-        result.hosts = _host_rows(cfg, state_dir, when, snaps, remote is not None, result.strands)
-    try:  # last, after all events are written; cleanup never raises itself, this guards the import and the rest
-        from . import cleanup  # cleanup imports collect
-        cleanup.run(cfg, projects, state_dir, when, snaps)
-    except Exception as e:
-        _log(state_dir, f"cleanup: {type(e).__name__}: {e}")
+        result.hosts = rows
     return result
 
 

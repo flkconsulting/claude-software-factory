@@ -559,7 +559,7 @@ If it succeeds, remove the key from `server-b`.
 
 ### Same version on both servers
 
-The Factory versions on `server-a` and `server-b` must match (the export format is not negotiated). Update both plugin clones together; a workbench with an older `sf-status` fails its pickups.
+The Factory versions on `server-a` and `server-b` must match (the export format is not negotiated). Update both plugin clones together; with a different version, `server-a` logs one warning "sf-status version differs" and picks up nothing from that workbench (it does not count as unreachable).
 
 ### Server column in the wave plan
 
@@ -578,7 +578,7 @@ Before a strand starts, `launch` reads `MemAvailable` of the target server. Belo
 
 ### Cleanup
 
-The cron run removes what finished strands leave behind. Only containers whose compose project equals `<project>-<short>` or starts with `<project>-<short>-` are touched; if several strands match, the longest name wins, and only that strand's state counts (state is its last start or report event; `done` and `blocked` mean finished). Also removed are testcontainers and ryuk containers older than 2 hours. The command is `docker rm -f` without volumes; foreign containers are never touched. This relies on the compose project name being the worktree folder name `<project>-<short>`, which holds when the basename of the project folder equals the project name. If your stack names its compose project differently, nothing is removed.
+The cron run removes what finished strands leave behind. Only containers whose compose project equals `<project>-<short>` or starts with `<project>-<short>-` are touched; if several strands match, the longest name wins, and only that strand's state counts (state is its last start or report event; `done` and `blocked` mean finished). Also removed are testcontainers ryuk containers (image `testcontainers/ryuk`) older than 2 hours. The command is `docker rm -f` without volumes; foreign containers are never touched. This relies on the compose project name being the worktree folder name `<project>-<short>`, which holds when the basename of the project folder equals the project name. If your stack names its compose project differently, nothing is removed.
 
 ### Workbench unreachable
 

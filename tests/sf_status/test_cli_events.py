@@ -683,3 +683,12 @@ def test_follow_up_step_is_free_text(env, tmp_path, capsys):
     for bad in ("x" * 201, "a\nb", "  "):
         assert cli.main(["follow-up", "--project", "p", "--strand", "s1", "--id", "fu-2", "--on", "done",
                          "--who", "human", bad]) == 2
+
+
+def test_local_result_is_passed_on_to_the_strands_workbench(env, remote, monkeypatch):
+    from sf_status import launch
+    got = []
+    monkeypatch.setattr(launch, "mirror_local_result", lambda *a: got.append(a[2:]))
+    cli.main(_lreq())
+    assert cli.main(["local", "result", "--project", "p", "--id", "a-l1", "--state", "ok", "fine"]) == 0
+    assert got == [("a", "a-l1", "ok", "fine")]

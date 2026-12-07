@@ -10,7 +10,7 @@ from typing import Callable
 
 from . import brake, collect, effects, events, pane, train
 from .config import ServerConfig, Workbench, find_workbench
-from .projects import Project, project_for_path
+from .projects import SYSTEM_STRAND, Project, project_for_path
 
 MODELS = ("haiku", "sonnet", "opus")
 FOLLOWUP_HEADING = "## Follow-up "
@@ -100,6 +100,29 @@ def _limits(cfg: ServerConfig, project: Project, short: str, live: list[tuple[st
     return None
 
 
+def record_wait(cfg: ServerConfig, project: str, short: str, waiting: bool, now: datetime | None = None) -> None:
+    """Keep the memory-wait mark of a strand (markers/brake.json, read by the `memory:` wake) and give the
+    one notice per waiting phase; shared by `pick-host` and `launch` (exit 75). Never raises."""
+    state_dir = Path(cfg.state_dir)
+    now = now or effects.now()
+    key = f"{project}/{short}"
+    path = state_dir / "markers" / "brake.json"
+    try:
+        marker = {k: v for k, v in events.load_json(path).items() if v is True}
+        if waiting and key not in marker:  # the first wait of a phase: one notice, the marker follows it
+            events.append(state_dir, project, {
+                "kind": "notice", "strand": SYSTEM_STRAND, "level": "info",
+                "title": f"{short}: waiting for memory",
+                "text": f"No host has {cfg.min_free_gb} GB of free memory for strand {short}; "
+                        "it starts when memory is free."}, now)
+            events.save_json(path, {**marker, key: True})
+        elif not waiting and key in marker:
+            del marker[key]
+            events.save_json(path, marker)
+    except (OSError, ValueError) as e:
+        print(f"sf-status: cannot record the memory wait: {e}", file=sys.stderr)
+
+
 def _brake(cfg: ServerConfig, state_dir: Path, host: str, wb: Workbench | None) -> tuple[brake.BrakeResult, str | None]:
     """Check the memory of `host` and reserve under the start lock; (result, reservation entry if it passed)."""
     with brake.start_lock(state_dir):
@@ -144,7 +167,9 @@ def launch(cfg: ServerConfig, project: Project, short: str, model: str, worktree
         return _fail(f"memory brake failed: {e}")
     if not result.ok:
         print(f"sf-status: {result.reason}", file=sys.stderr)
+        record_wait(cfg, project.name, short, True)
         return brake.EXIT_WAIT
+    record_wait(cfg, project.name, short, False)
     if not effects.tmux_new_session(session, str(worktree), _command(cfg, short, model, str(start_file))):
         _release(state_dir, cfg.name, entry)
         return _fail(f"cannot start tmux session {session}")
@@ -190,7 +215,9 @@ def _launch_remote(cfg: ServerConfig, project: Project, short: str, model: str, 
         return _fail(f"memory brake failed: {e}")
     if not result.ok:
         print(f"sf-status: {result.reason}", file=sys.stderr)
+        record_wait(cfg, project.name, short, True)
         return brake.EXIT_WAIT
+    record_wait(cfg, project.name, short, False)
     done = False
     try:
         remote_state = effects.remote_state_dir(wb)
@@ -329,6 +356,24 @@ def strand_host(cfg: ServerConfig, project: Project, strand: str) -> str | None:
         if e.get("kind") == "start" and e.get("strand") == strand:
             host = e.get("host") if isinstance(e.get("host"), str) else None
     return host
+
+
+def mirror_local_result(cfg: ServerConfig, project: Project, strand: str, request_id: str, state: str,
+                        text: str) -> None:
+    """Close the local request on the workbench its strand runs on (`sf-status local result` over ssh), so that
+    the strand's own history there no longer shows it open. Best effort: a failure is only a warning."""
+    host = strand_host(cfg, project, strand)
+    if host is None or host == cfg.name:
+        return
+    wb = find_workbench(cfg, host)
+    if wb is None or wb.project != project.name:
+        return
+    command = " ".join([wb.remote, "local", "result", "--project", shlex.quote(project.name),
+                        "--id", shlex.quote(request_id), "--state", shlex.quote(state), "-"])
+    r = effects.ssh(wb.ssh, command, stdin=text)
+    if r is None or r[0] != 0:
+        print(f"sf-status: could not close the local request {request_id} on {host}; "
+              "the strand cannot make a new request there until it is closed", file=sys.stderr)
 
 
 def _ops(cfg: ServerConfig, project: Project, strand: str, host: str | None) -> Ops | int:

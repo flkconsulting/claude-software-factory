@@ -210,6 +210,15 @@ def test_low_memory_on_target_exit_75_nothing_started(env, fake_ssh, capsys):
     assert env.started == []
 
 
+def test_low_memory_on_target_marks_the_wait(env, fake_ssh):
+    start_file(env.cfg)
+    env.mem["server-b"] = 3
+    assert go(env) == 75
+    state = Path(env.cfg.state_dir)
+    assert json.loads((state / "markers" / "brake.json").read_text()) == {"proj-a/alpha": True}
+    assert [n["title"] for n in notices(state)] == ["alpha: waiting for memory"]
+
+
 def test_unreadable_memory_on_target_exit_75(env, fake_ssh, monkeypatch, capsys):
     start_file(env.cfg)
     monkeypatch.setattr(effects, "read_meminfo", lambda host=None: None)
@@ -529,3 +538,32 @@ def test_arrived_cli_yes_no(monkeypatch, capsys):
     assert capsys.readouterr().out.strip() == "no"
     assert seen[0] == ("proj-a-alpha", "yes text", datetime(2026, 12, 7, 10, 0, tzinfo=timezone.utc))
     assert cli.main(["arrived", "--session", "s", "--text", "t", "--since", "garbage"]) == 1
+
+
+# ---- closing a local request on the workbench ---------------------------------
+
+def _started_on_b(env):
+    events.append(Path(env.cfg.state_dir), "proj-a", {"kind": "start", "strand": "alpha", "topic": "t",
+                                                      "text": "go", "host": "server-b"})
+
+
+def test_local_result_is_mirrored_to_the_workbench(env, fake_ssh):
+    _started_on_b(env)
+    launch.mirror_local_result(env.cfg, env.project, "alpha", "alpha-l1", "failed", "boom 'x'")
+    calls = [c for c in fake_ssh.calls if c[0] == "ssh" and " local result " in c[2]]
+    assert len(calls) == 1 and calls[0][1] == TARGET
+    assert calls[0][2] == "sf-status local result --project proj-a --id alpha-l1 --state failed -"
+    assert calls[0][3] == "boom 'x'"  # the text goes by stdin
+
+
+def test_local_result_of_a_local_strand_is_not_mirrored(env, fake_ssh):
+    events.append(Path(env.cfg.state_dir), "proj-a", {"kind": "start", "strand": "alpha", "topic": "t", "text": "go"})
+    launch.mirror_local_result(env.cfg, env.project, "alpha", "alpha-l1", "ok", "fine")
+    assert not [c for c in fake_ssh.calls if c[0] == "ssh"]
+
+
+def test_local_result_mirror_failure_is_only_a_warning(env, fake_ssh, remote, capsys):
+    _started_on_b(env)
+    fake_ssh.routes[TARGET] = lambda command, stdin: (1, "", "no request")
+    launch.mirror_local_result(env.cfg, env.project, "alpha", "alpha-l1", "ok", "fine")
+    assert "could not close the local request alpha-l1 on server-b" in capsys.readouterr().err

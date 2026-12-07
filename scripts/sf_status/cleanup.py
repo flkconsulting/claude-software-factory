@@ -8,7 +8,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from . import effects, events
-from .collect import FINISHED, _last_reports
+from .collect import FINISHED
 from .config import ServerConfig, find_workbench
 from .projects import SYSTEM_STRAND, Project, _log
 
@@ -61,7 +61,8 @@ def plan(containers: list[dict], project: str, strands: dict[str, str], now: dat
 
 
 def strand_states(state_dir: Path, project: str) -> dict[str, str]:
-    """{short: state of the last report, or "running" if the last event of the strand is a start} of a project."""
+    """{short: state of the last report; "running" if the last event of the strand is a start or a follow-up delivery
+    after its done/blocked report} of a project."""
     states: dict[str, str] = {}
     for e in events.read(state_dir, project)[0]:  # file order: the last start or report of a strand counts
         strand = e.get("strand")
@@ -71,6 +72,9 @@ def strand_states(state_dir: Path, project: str) -> dict[str, str]:
             states[strand] = "running"
         elif e.get("kind") == "report":
             states[strand] = str(e.get("state") or "running")
+        elif e.get("kind") == "delivered" and states.get(strand) in FINISHED:
+            # a follow-up reopens a finished strand; its own `IN PROGRESS` report line writes no event
+            states[strand] = "running"
     states.pop(SYSTEM_STRAND, None)
     return states
 

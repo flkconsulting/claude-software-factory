@@ -231,3 +231,27 @@ def test_nudge_off_does_nothing(cfg, proj, state, fx, monkeypatch):
     nudge.run(cfg, [proj], state, at(0))
     assert not (state / "markers" / "nudge.json").exists()
     assert not (state / "events").exists()
+
+
+def test_arrival_check_of_a_workbench_strand_asks_its_own_host(cfg_nudge, proj, state, fx, monkeypatch):
+    from pathlib import Path
+    asked = []
+
+    class Ops:
+        def start_file(self, strand):
+            return Path("/home/user/.sf/server/start/proj-a") / f"{strand}.md"
+
+        def arrived(self, session, text, since):
+            asked.append((session, text))
+            return True
+    monkeypatch.setattr(launch, "ops_for", lambda cfg, project, host: asked.append(host) or Ops())
+    events.append(state, "proj-a", {"kind": "start", "strand": "s1", "topic": "t", "text": "go", "host": "server-b"}, at(-60))
+    fx.screen = "idle\n"
+    nudge.run(cfg_nudge, [proj], state, at(0))
+    undelivered(state, 2, 1)
+    for m in (7, 17):
+        nudge.run(cfg_nudge, [proj], state, at(m))
+    assert fx.asked == [] and fx.resent == []  # server-a's own pointer is never checked
+    assert asked[0] == "server-b"
+    assert asked[1] == ("proj-a-s1", "Read follow-up 2 in /home/user/.sf/server/start/proj-a/s1.md.")
+    assert [(e["strand"], e["seq"]) for e in kinds(state, "delivered")] == [("s1", 2)]

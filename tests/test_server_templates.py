@@ -278,13 +278,19 @@ def test_wave_plan_review_and_approval_cells():
 
 def test_supervisor_task_mentions_prepare_pick_host_and_train_binding():
     text = read("supervisor-task.md")
-    for needle in ("sf-status prepare", "sf-status pick-host", "--host", "memory:<short>", "zug-", "server-a"):
+    for needle in ("sf-status prepare", "sf-status pick-host", "--host", "memory:<short>", "zug-", "<own>"):
         assert needle in text, needle
     assert "git worktree add -b" not in text
-    assert "always use `--host server-a`, never `pick-host`" in text
+    assert "always use `--host <own>`, never `pick-host`" in text
 
 
 def test_template_has_only_neutral_names():
     text = read("supervisor-task.md")
     assert not re.search(r"\w@[\w.-]+", text)
     assert not re.search(r"\b\d{1,3}(\.\d{1,3}){3}\b", text)
+
+
+def test_supervisor_task_names_the_own_server_not_a_literal():
+    text = read("supervisor-task.md")
+    assert "--host server-a" not in text and "here `server-a`" not in text
+    assert "--host <own>" in text and "sf-status config name" in text

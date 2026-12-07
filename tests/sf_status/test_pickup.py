@@ -246,3 +246,14 @@ def test_recovery_notice_once_even_if_event_write_fails(fake_ssh, cfg2, items, t
     titles = [n["title"] for n in stored(tmp_path, "notice")]
     assert titles.count("server-b: workbench reachable again") == 1
     assert [e["text"] for e in stored(tmp_path, "report")] == ["t1"]
+
+
+def test_local_result_from_a_workbench_is_not_stored_again(fake_ssh, cfg2, items, tmp_path):
+    result = {"kind": "local_result", "strand": "x", "request_id": "x-l1", "state": "ok", "text": "fine",
+              "time": "2026-12-07T09:05:00Z", "project": "proj-a"}
+    serve(fake_ssh, answer(events=[ev(1), result], offset=100))
+    run(cfg2, items, tmp_path)
+    assert [e["kind"] for e in stored(tmp_path)] == ["report"]
+    serve(fake_ssh, answer(events=[ev(1), result], offset=100))
+    run(cfg2, items, tmp_path)
+    assert [e["kind"] for e in stored(tmp_path)] == ["report"]

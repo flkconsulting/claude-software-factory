@@ -105,6 +105,9 @@ def _write_events(state_dir: Path, project: str, host: str, data: dict, recent: 
         h = events.event_hash(e)  # of the original, before append_picked rewrites the project
         if h in known:
             continue
+        if e.get("kind") == "local_result":  # this server records results and closes the request there itself
+            hashes.append(h)
+            continue
         try:
             events.append_picked(state_dir, project, e, host, now)
         except ValueError as err:

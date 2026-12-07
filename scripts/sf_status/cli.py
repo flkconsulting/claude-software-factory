@@ -10,7 +10,7 @@ from dataclasses import fields
 from pathlib import Path
 from typing import Callable
 
-from . import approvals, brake, budget, checks, collect, effects, events, export, launch, nudge, page, pickup, planning, prepare, projects, render, review, supervisor, train, wake
+from . import approvals, brake, budget, checks, cleanup, collect, effects, events, export, launch, nudge, page, pickup, planning, prepare, projects, render, review, supervisor, train, wake
 from .config import DEFAULT_STATE_DIR, ServerConfig, load_server_config
 from .page.config import PAGE_MODELS, SLUG_RE, load_page_config
 from .planning import load_releases, load_tickets
@@ -1066,6 +1066,11 @@ def _run_run(args) -> int:
             remote = None
             _log(state_dir, f"pickup failed: {type(e).__name__}: {_one_line(str(e))}")
         state = collect.collect(cfg, items, now.timestamp(), remote=remote)
+        if not args.dry_run:  # the only deleting step: never on a dry run or a page command
+            try:
+                cleanup.run(cfg, items, state_dir, now, remote or {})  # never raises itself; this guards the rest
+            except Exception as e:
+                _log(state_dir, f"cleanup failed: {type(e).__name__}: {_one_line(str(e))}")
         budget.check(state_dir, items, state.usage, now)
         render.write(state_dir, state, now, items)
         if not args.dry_run:
@@ -1223,22 +1228,7 @@ def _run_pick_host(args) -> int:
             results[wb.name] = brake.evaluate(cfg, wb.name, brake.parse_meminfo(effects.read_meminfo(wb)),
                                               reservations, now)
     host = brake.choose_host(cfg, results)
-    key = f"{args.project}/{args.short}"
-    path = state_dir / "markers" / "brake.json"
-    try:
-        marker = {k: v for k, v in events.load_json(path).items() if v is True}
-        if host is None and key not in marker:  # the first wait of a phase: one notice, the marker follows it
-            events.append(state_dir, args.project, {
-                "kind": "notice", "strand": projects.SYSTEM_STRAND, "level": "info",
-                "title": f"{args.short}: waiting for memory",
-                "text": f"No host has {cfg.min_free_gb} GB of free memory for strand {args.short}; "
-                        "it starts when memory is free."}, now)
-            events.save_json(path, {**marker, key: True})
-        elif host is not None and key in marker:
-            del marker[key]
-            events.save_json(path, marker)
-    except (OSError, ValueError) as e:
-        print(f"sf-status: cannot record the memory wait: {e}", file=sys.stderr)
+    launch.record_wait(cfg, args.project, args.short, host is None, now)
     if host is None:
         print("sf-status: no host passes the memory brake", file=sys.stderr)
         return brake.EXIT_WAIT
@@ -1356,7 +1346,10 @@ def _run_local(args) -> int:
         text = sys.stdin.read().rstrip("\n") if args.text == "-" else args.text
         ev = {"kind": "local_result", "strand": request["strand"], "request_id": args.id,
               "state": args.state, "text": text}
-        return _finish(_emit(args, ev, reserved_check=False))
+        result = _emit(args, ev, reserved_check=False)
+        if isinstance(result, dict) and (project := _project(args.project, cfg.state_dir)) is not None:
+            launch.mirror_local_result(cfg, project, request["strand"], args.id, args.state, text)
+        return _finish(result)
     mine = [e for e in open_requests.values() if e.get("strand") == args.strand]
     if mine:
         print(f"sf-status: strand {args.strand!r} already has an open local request {mine[0]['id']!r}",

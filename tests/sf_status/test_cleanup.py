@@ -214,3 +214,19 @@ def test_restart_after_done_report_counts_as_running(tmp_path):
     assert cleanup.strand_states(tmp_path, "proj-a") == {"alpha": "running"}
     events.append(tmp_path, "proj-a", {"kind": "report", "strand": "alpha", "state": "done", "text": "x"})
     assert cleanup.strand_states(tmp_path, "proj-a") == {"alpha": "done"}
+
+
+def test_follow_up_delivery_reopens_a_done_strand(tmp_path):
+    events.append(tmp_path, "proj-a", {"kind": "report", "strand": "alpha", "state": "done", "text": "x"})
+    assert cleanup.strand_states(tmp_path, "proj-a") == {"alpha": "done"}
+    events.append(tmp_path, "proj-a", {"kind": "delivered", "strand": "alpha", "seq": 1})
+    assert cleanup.strand_states(tmp_path, "proj-a") == {"alpha": "running"}
+    events.append(tmp_path, "proj-a", {"kind": "report", "strand": "alpha", "state": "done", "text": "y"})
+    assert cleanup.strand_states(tmp_path, "proj-a") == {"alpha": "done"}
+
+
+def test_delivery_to_a_blocked_strand_reopens_only_that_strand(tmp_path):
+    events.append(tmp_path, "proj-a", {"kind": "report", "strand": "alpha", "state": "blocked", "text": "x"})
+    events.append(tmp_path, "proj-a", {"kind": "report", "strand": "beta", "state": "done", "text": "x"})
+    events.append(tmp_path, "proj-a", {"kind": "delivered", "strand": "alpha", "seq": 1})
+    assert cleanup.strand_states(tmp_path, "proj-a") == {"alpha": "running", "beta": "done"}
