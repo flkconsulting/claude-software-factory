@@ -342,7 +342,7 @@ function hostKarte(h) {
   if (isFinite(grenze) && ges > 0) { const u = el("u"); u.style.left = proz(grenze) + "%"; const em = el("em", null, "Grenze " + zahl1(grenze) + " GB"); em.style.left = proz(grenze) + "%"; l.append(u, em); }
   k.append(l);
   const a = el("div", "achse"); a.append(el("span", null, "0"), el("span", null, zahl1(h.total_gb) + " GB")); k.append(a);
-  k.append(el("p", "zustand" + (aus ? " schlecht" : ""), (HOST_ZUSTAND[h.brake] || h.brake || "") + ". " + (Number.isInteger(h.strands) ? h.strands + (h.strands === 1 ? " Strang." : " Str\u00e4nge.") : "")));
+  k.append(el("p", "zustand" + (aus ? " schlecht" : ""), (HOST_ZUSTAND[h.brake] || h.brake || "") + ". " + (Number.isInteger(h.max_strands) ? "Str\u00e4nge " + (Number.isInteger(h.slots) ? h.slots : "?") + "/" + h.max_strands + "." : Number.isInteger(h.strands) ? h.strands + (h.strands === 1 ? " Strang." : " Str\u00e4nge.") : "")));
   return k;
 }
 function zeichneHosts() {

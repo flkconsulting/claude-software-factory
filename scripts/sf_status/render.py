@@ -125,10 +125,23 @@ def _num(value) -> str:
     return _cell(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else UNKNOWN
 
 
+def _is_int(v) -> bool:
+    return isinstance(v, int) and not isinstance(v, bool)
+
+
+def _slots(h: dict) -> str:
+    """Strand slots as "n/m"; "?/m" when the host's sessions are unknown; the old strand count without a capacity."""
+    m = h.get("max_strands")
+    if not _is_int(m):
+        return _num(h.get("strands"))
+    n = h.get("slots")
+    return f"{n if _is_int(n) else '?'}/{m}"
+
+
 def _hosts(state: State) -> list:
     rows = [[_cell(_get(h, "name")), _num(h.get("free_gb")), _num(h.get("total_gb")), _num(h.get("min_free_gb")),
-             _cell(_get(h, "brake")), _num(h.get("strands"))] for h in _dicts(state.hosts)]
-    return [("cards", _dicts(state.hosts)), ("table", ["host", "free GB", "total GB", "min", "brake", "strands"], rows)]
+             _cell(_get(h, "brake")), _slots(h)] for h in _dicts(state.hosts)]
+    return [("cards", _dicts(state.hosts)), ("table", ["host", "free GB", "total GB", "min", "brake", "slots"], rows)]
 
 
 def _strands(state: State) -> list:
@@ -348,7 +361,10 @@ def _host_card(h: dict) -> str:
         mark = f'<u style="left:{pct(floor):.1f}%"></u><em style="left:{pct(floor):.1f}%">min {floor:g} GB</em>'
     note = BRAKE_NOTE.get(brake, brake)
     n = h.get("strands")
-    count = f" {n} {'strand' if n == 1 else 'strands'}." if isinstance(n, int) and not isinstance(n, bool) else ""
+    if _is_int(h.get("max_strands")):
+        count = f" {_slots(h)} strands."
+    else:
+        count = f" {n} {'strand' if n == 1 else 'strands'}." if _is_int(n) else ""
     return (f'<div class="g{" off" if off else ""}"><div class="gt"><b>{e(_cell(_get(h, "name")))} - '
             f'{e(_cell(_get(h, "role")))}</b><span>{e(brake)}</span></div>'
             f'<p class="big">{e(free_s)} <span>GB free of {e(total_s)} GB{", last known" if off else ""}</span></p>'

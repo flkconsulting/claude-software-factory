@@ -248,11 +248,11 @@ def test_strand_doc_has_host(filled, items):
 def test_board_state_has_hosts(filled, items):
     s = make_state()
     row = {"name": "server-b", "role": "workbench", "free_gb": 4.0, "total_gb": 16.0, "reserved_gb": 5.0,
-           "min_free_gb": 8, "brake": "low", "strands": 2}
+           "min_free_gb": 8, "brake": "low", "strands": 2, "slots": 3, "max_strands": 4}
     s.hosts = [row]
     t = build(filled, items, s, NOW)
     assert t.docs["board/state"]["hosts"] == [{"name": "server-b", "role": "workbench", "brake": "low",
-                                               "strands": 2, "min_free_gb": 8}]
+                                               "strands": 2, "min_free_gb": 8, "slots": 3, "max_strands": 4}]
     assert t.volatile["board/state"]["hosts"] == [row]
     s.hosts = [{**row, "free_gb": 6.5}]  # memory alone does not change the hash
     assert build(filled, items, s, NOW).hash == t.hash

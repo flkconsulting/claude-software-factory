@@ -559,9 +559,9 @@ def test_watch_data_has_host_and_hosts():
 FIXTURES = Path(__file__).parent / "fixtures"
 
 
-def host_row(name, role="workbench", free=20.0, total=32.0, brake="ok", strands=1):
+def host_row(name, role="workbench", free=20.0, total=32.0, brake="ok", strands=1, **kw):
     return {"name": name, "role": role, "free_gb": free, "total_gb": total, "reserved_gb": 0,
-            "min_free_gb": 8, "brake": brake, "strands": strands}
+            "min_free_gb": 8, "brake": brake, "strands": strands, "slots": strands, "max_strands": 4, **kw}
 
 
 def two_hosts_state(**kw):
@@ -581,10 +581,17 @@ def test_hosts_section_before_needs_you():
     md = render.render_markdown(two_hosts_state(), NOW)
     heads = re.findall(r"^## (.+)$", md, re.M)
     assert heads[:2] == ["Hosts", "Needs you"]
-    assert "| host | free GB | total GB | min | brake | strands |" in md
-    assert "| server-b | 6.2 | 16.0 | 8 | low | 2 |" in md
+    assert "| host | free GB | total GB | min | brake | slots |" in md
+    assert "| server-b | 6.2 | 16.0 | 8 | low | 2/4 |" in md
     html_out = render.render_html(two_hosts_state(), NOW)
     assert html_out.index("<h2>Hosts</h2>") < html_out.index("<h2>Needs you</h2>")
+
+
+def test_host_card_shows_slots():
+    got = render._host_card(host_row("server-b", slots=2))
+    assert "2/4 strands." in got
+    assert "?/4 strands." in render._host_card(host_row("server-b", slots=None))
+    assert "1 strand." in render._host_card(host_row("server-b", max_strands=None))  # old state file
 
 
 def test_host_column_in_strands_table_only_with_workbench():
@@ -596,10 +603,10 @@ def test_host_column_in_strands_table_only_with_workbench():
 
 def test_unreachable_host_row_and_strand_marked():
     s = two_hosts_state()
-    s.hosts[1] = host_row("server-b", brake="unreachable", free=None, total=None, strands=1)
+    s.hosts[1] = host_row("server-b", brake="unreachable", free=None, total=None, strands=1, slots=None)
     s.strands["alpha/s2"].unreachable = True
     md = render.render_markdown(s, NOW)
-    assert "| server-b | unknown | unknown | 8 | unreachable | 1 |" in md
+    assert "| server-b | unknown | unknown | 8 | unreachable | ?/4 |" in md
     assert "| alpha | s2 | server-b (workbench unreachable) | running |" in md
     out = render.render_html(s, NOW)
     assert "workbench unreachable" in out and 'class="bar stale"' in out

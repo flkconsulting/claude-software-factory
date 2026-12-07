@@ -358,8 +358,9 @@ def collect(cfg: ServerConfig, projects: list[Project], now: float,
                for p, evs in per_project.items()}
 
     # tmux sessions -> (project, strand); strand None means unknown
+    tmux_listing = effects.tmux_sessions()
     sessions = {name: (project, strand if strand in last[project] or strand in started[project] else None)
-                for name, (project, strand) in strand_sessions(projects, effects.tmux_sessions()).items()}
+                for name, (project, strand) in strand_sessions(projects, tmux_listing).items()}
 
     # strands started on a workbench: measured only while that workbench answered (and runs our version)
     starts = {p: _last_starts(evs) for p, evs in per_project.items()}
@@ -589,16 +590,20 @@ def collect(cfg: ServerConfig, projects: list[Project], now: float,
     for key, view in result.strands.items():
         usd = (by_strand.get(key) or {}).get("usd")
         view.usd = usd if isinstance(usd, (int, float)) else None
-    rows = _host_rows(cfg, state_dir, when, snaps, remote is not None, result.strands)  # also writes hosts.json
+    rows = _host_rows(cfg, state_dir, when, snaps, remote is not None, result.strands, projects, tmux_listing)  # also writes hosts.json
     if cfg.workbenches:
         result.hosts = rows
     return result
 
 
 def _host_rows(cfg: ServerConfig, state_dir: Path, when: datetime, snaps: "dict[str, Snapshot]",
-               asked: bool, strands: dict[str, StrandView]) -> list[dict]:
+               asked: bool, strands: dict[str, StrandView], collected: list[Project],
+               main_listing: list[tuple[str, str]]) -> list[dict]:
     """Memory and brake state per host (this server first) and the hosts marker the watcher reads."""
+    from . import projects as projects_mod, slots  # slots imports collect
     reservations = brake.load_reservations(state_dir, when)
+    registered = projects_mod.load(state_dir)
+    items = [*registered, *(p for p in collected if p.name not in {r.name for r in registered})]
     rows: list[dict] = []
     for name in (cfg.name, *(w.name for w in cfg.workbenches)):
         main = name == cfg.name
@@ -617,11 +622,16 @@ def _host_rows(cfg: ServerConfig, state_dir: Path, when: datetime, snaps: "dict[
             state = "ok" if result.ok else "low"
         open_strands = sum(1 for v in strands.values()
                            if v.state in ("running", "waiting") and (v.host in ("", name) if main else v.host == name))
+        if main:
+            used = slots.used(cfg, items, name, main_listing)
+        else:
+            used = slots.used(cfg, items, name, snap.sessions) if snap is not None and snap.ok else None
         rows.append({"name": name, "role": "main" if main else "workbench",
                      "free_gb": None if result.free_gb is None else round(result.free_gb, 1),
                      "total_gb": None if mem is None else round(mem.total_gb, 1),
                      "reserved_gb": result.reserved_gb, "min_free_gb": cfg.min_free_gb,
-                     "brake": state, "strands": open_strands})
+                     "brake": state, "strands": open_strands,
+                     "slots": used, "max_strands": slots.capacity(cfg, name)})
     _save_json(state_dir / "markers" / "hosts.json",
                {r["name"]: {"free_gb": r["free_gb"], "ok": r["brake"] == "ok"} for r in rows})
     return rows

@@ -789,15 +789,20 @@ def test_state_hosts_rows(tmp_path, state, wprojects, fake):
     cfg = ServerConfig(enabled=True, state_dir=tmp_path, usage_report=False, name="server-a", workbenches=two)
     start(state)
     report(state, "x", "proj-a")
+    fake.sessions = [("proj-a-y", str(tmp_path / "proj-a"))]
     brake.reserve(state, "server-b", collect.datetime.fromtimestamp(NOW, collect.timezone.utc))
-    snaps = {"server-b": snap(mem=brake.Mem(16 * GB, 9 * GB)),  # 9 - 5 reserved = 4 < 8
+    snaps = {"server-b": snap(mem=brake.Mem(16 * GB, 9 * GB),  # 9 - 5 reserved = 4 < 8
+                              sessions=[("proj-a-x", "/home/user/proj-a-x")]),
              "server-c": Snapshot("server-c", fails=2, down=True),
              "server-d": snap("server-d", mem=brake.Mem(16 * GB, 12 * GB))}
     got = rows(collect.collect(cfg, wprojects, NOW, remote=snaps))
     assert [r["name"] for r in collect.collect(cfg, wprojects, NOW, remote=snaps).hosts] == [
         "server-a", "server-b", "server-c", "server-d"]
     assert got["server-a"] == {"name": "server-a", "role": "main", "free_gb": 12.0, "total_gb": 16.0,
-                               "reserved_gb": 0.0, "min_free_gb": 8, "brake": "ok", "strands": 0}
+                               "reserved_gb": 0.0, "min_free_gb": 8, "brake": "ok", "strands": 0,
+                               "slots": 1, "max_strands": 4}
+    assert (got["server-b"]["slots"], got["server-b"]["max_strands"]) == (1, 4)
+    assert got["server-c"]["slots"] is None and got["server-c"]["max_strands"] == 4
     assert got["server-b"]["brake"] == "low" and got["server-b"]["free_gb"] == 4.0
     assert got["server-b"]["reserved_gb"] == 5.0 and got["server-b"]["strands"] == 1
     assert got["server-b"]["role"] == "workbench"

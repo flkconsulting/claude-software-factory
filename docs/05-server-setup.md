@@ -156,7 +156,7 @@ The `server` section of `~/.claude/software-factory.json` (defaults and validati
 | `supervisor_timeout_minutes` | `30` | Maximum duration of one supervisor run. |
 | `supervisor_model` | `sonnet` | Model of the supervisor: `haiku`, `sonnet` or `opus`. |
 | `heavy_slots` | `2` | Heavy runs (tests, builds) allowed at once through `heavy-run.sh`. |
-| `max_strands` | `4` | Maximum running strands per project; `launch` refuses more. |
+| `max_strands` | `4` | Strand slots of this server over all projects; `launch` waits (exit 75) when full, `pick-host` skips the server. A `launch --slot test` may use one slot more on the main server (see "Extra slot for a test"). |
 | `safety_pass_hours` | `3` | Interval of the periodic `safety` trigger that wakes the supervisor even without other news. |
 | `retry_limit` | `3` | Supervisor runs per trigger before it is parked and a notice appears. |
 | `local_notice_hours` | `8` | Hours without a result after which an open local-step request raises one warning. |
@@ -554,7 +554,15 @@ Occasion: one server runs out of memory when several strands and test stacks run
 ]
 ```
 
-`ssh` must be a key-based login that works without a prompt (`BatchMode`). `max_strands` counts strands over all servers; there is no limit per server.
+`ssh` must be a key-based login that works without a prompt (`BatchMode`). Strand slots are counted per server: `server.max_strands` of the main server and the optional key `max_strands` of a workbench entry (default 4; an invalid value counts as 4) each limit the running strands on that server over all projects. When the target server is full, `launch` starts nothing and exits with 75 (notice "<short>: waiting for a free slot", mark `markers/slots.json`; the supervisor tries again on the next run). `pick-host` only chooses a host that has a free slot and passes the memory brake; a workbench whose tmux listing cannot be read is never chosen, and if no host qualifies it exits with 75. The status board shows `n/m` strands per server (`?/m` while a workbench cannot be read).
+
+```json
+{"name": "server-b", "ssh": "<ssh-target>", "project": "proj-a", "clone": "/home/user/proj-a", "max_strands": 6}
+```
+
+#### Extra slot for a test
+
+`sf-status launch --slot test` lets a test strand use one slot more than `max_strands` on the main server, so a full server does not block an acceptance test. It is accepted on the main server only; on a workbench `launch --slot test` exits with 1. The memory brake still applies.
 
 ### Collecting instead of pushing
 
@@ -637,7 +645,7 @@ You can stop the server layer at any time; variant A and the hooks keep working.
 - Stop everything: set `server.enabled` to `false` in `~/.claude/software-factory.json`. From the next cron run `sf-status run` only writes "server mode disabled" to the log.
 - Optional: remove the cron line with `crontab -e`.
 - Running strands are not stopped by this. End them with `tmux kill-session -t <project>-<short>` if you want that.
-- Finished strands (done or blocked) keep their tmux pane open but no longer count toward `max_strands`. Close a pane with `tmux kill-session -t <project>-<short>` once its report has been read and nothing waits for you; a strand whose acceptance or decision is still yours stays open (its report on `IN PROGRESS`).
+- Finished strands (done or blocked) keep their tmux pane open but no longer count toward the strand slots (`max_strands`). Close a pane with `tmux kill-session -t <project>-<short>` once its report has been read and nothing waits for you; a strand whose acceptance or decision is still yours stays open (its report on `IN PROGRESS`).
 
 ## Security limits
 
@@ -790,5 +798,5 @@ Findings fixed during the run:
 
 Open after the run:
 - Two sets of heavy-run locks (old and new) exist until the old strands have finished.
-- Chat-started strands count against `max_strands`, contrary to the brief.
+- Chat-started strands count against the strand slots (`max_strands`), contrary to the brief.
 - Wave names are grouped case-sensitively on the page (cosmetic).

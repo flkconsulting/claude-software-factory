@@ -9,6 +9,7 @@ All notable changes to this project are documented in this file.
 - `server.role` (`main` or `local`, default `local`). On a `main` server `sf-status run` warns once when Docker keeps its data on the same disk as `/`; the move is described in `docs/05-server-setup.md`, section "Docker data on a data disk".
 
 ### Changed
+- Strand slots per server: `server.max_strands` now limits the running strands of this server over all projects (before: per project); workbench entries take an optional `max_strands` (default 4). `launch` with a full target server waits (exit 75, notice "waiting for a free slot"), `pick-host` skips full servers and servers whose sessions cannot be read, `launch --slot test` may use one slot more on the main server. The status board and the phone page show "n/m" strands per server.
 - Cleanup (every role, every reachable workbench): besides containers it now removes images of finished strands (tags `<project>-<short>` and `<project>-<short>-*`), old test builds `X.Y.Z-test.N` (per repository and version only the highest `N` stays) and build cache older than 72 hours. Containers are removed with `docker rm -f -v` (anonymous volumes go, named volumes stay). Release tags, `probe`, unknown tags and images in use are never removed.
 
 ## [0.12.2]

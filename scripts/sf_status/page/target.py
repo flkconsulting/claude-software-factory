@@ -173,7 +173,7 @@ def _board(all_events: list[dict], data: dict, now: datetime, t: Target) -> None
         "runs": data["runs"],
         "events": [{"time": i.get("time"), "text": render._line(i.get("text"), render.WATCH_TEXT_MAX)}
                    for i in data["info"][:INFO_MAX]],
-        "hosts": [{k: h.get(k) for k in ("name", "role", "brake", "strands", "min_free_gb")} for h in data["hosts"]],
+        "hosts": [{k: h.get(k) for k in ("name", "role", "brake", "strands", "min_free_gb", "slots", "max_strands")} for h in data["hosts"]],
     }
     t.volatile[BOARD_STATE] = {"updated": _iso(now), "hosts": data["hosts"]}  # free memory changes every run
     if "cost" in data:
