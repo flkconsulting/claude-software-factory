@@ -70,7 +70,7 @@ def test_launch_command_line(cfg, project, worktree, fake):
     assert launch.launch(cfg, project, "alpha", "sonnet", worktree, "topic") == 0
     name, cwd, command = fake.started[0]
     assert name == "demo-alpha" and cwd == str(worktree)
-    assert command == (f"{launch.CLEAN_ENV}CLAUDE_CODE_AUTO_COMPACT_WINDOW=200000 claude -n alpha --model sonnet "
+    assert command == (f"{launch.CLEAN_ENV}CLAUDE_CODE_AUTO_COMPACT_WINDOW=200000 CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false claude -n alpha --model sonnet "
                        f"--permission-mode auto 'Read {sf} and carry out the task completely.'; exec bash")
     assert "dangerously" not in command
     evs, _ = events.read(Path(cfg.state_dir), "demo")

@@ -163,7 +163,7 @@ The `server` section of `~/.claude/software-factory.json` (defaults and validati
 | `ticket_critical_hours` | `24` | Hours after which a critical bug in `planning/TICKETS.md` that is still `new` or `assessed` raises one warning (counted from 00:00 UTC of `since`). |
 | `nudge` | `false` | Nudging on each run: hung strands, follow-up steps, follow-ups that did not arrive (see "Nudging"). Off: nothing changes. |
 | `usage_report` | `true` | Include the usage and cost summary (from the session transcripts) on the status board. |
-| `auto_compact_window` | `200000` | Value of `CLAUDE_CODE_AUTO_COMPACT_WINDOW` for strands started by `launch`. |
+| `auto_compact_window` | `200000` | Value of `CLAUDE_CODE_AUTO_COMPACT_WINDOW` for strands started by `launch`. `launch` also sets `CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false`: a strand shows no grey input suggestion, which a plain `tmux capture-pane` (without `-e`) would show like typed but unsent text. |
 | `state_dir` | `~/.claude/software-factory/server` | State folder (`<state-dir>` in this guide); an absolute path or one starting with `~/`. |
 | `name` | `local` | This server's name in the `server` column of the wave plan and in the `host` field of events. Letters, digits, `-`, `_`; must differ from every workbench name. |
 | `min_free_gb` | `8` | Free memory (`MemAvailable`) in GB a server must have before `launch` starts a strand or `heavy-run.sh` starts a heavy run on it. |

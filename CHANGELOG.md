@@ -15,6 +15,7 @@ All notable changes to this project are documented in this file.
 
 ### Changed
 - `sf-status`: the wave plan may live in its own planning repository (absolute `wave_plan`, e.g. `--wave-plan /home/user/proj-a-planning/wave-plan.md`); the clean check and the approval commit run in the repository of the wave plan file, so the project repository stays untouched.
+- `sf-status launch` starts strands with `CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false`. The grey input suggestion of Claude Code looked like typed but unsent text in a plain `tmux capture-pane`, and nobody watches a strand anyway.
 
 ## [0.12.0]
 

@@ -46,7 +46,9 @@ def _release(state_dir: Path, host: str, entry: str | None = None) -> None:
 def _command(cfg: ServerConfig, short: str, model: str, start_file: str) -> str:
     """Shell command of the tmux session; the same text for a local and a remote strand."""
     prompt = f"Read {start_file} and carry out the task completely."
-    return (f"{CLEAN_ENV}CLAUDE_CODE_AUTO_COMPACT_WINDOW={int(cfg.auto_compact_window)} claude -n {shlex.quote(short)} "
+    # no grey input suggestions: nobody watches a strand, and a plain capture-pane shows them as typed text
+    return (f"{CLEAN_ENV}CLAUDE_CODE_AUTO_COMPACT_WINDOW={int(cfg.auto_compact_window)} "
+            f"CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false claude -n {shlex.quote(short)} "
             f"--model {model} --permission-mode auto {shlex.quote(prompt)}; exec bash")
 
 

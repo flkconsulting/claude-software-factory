@@ -101,7 +101,7 @@ def test_launch_on_server_b_creates_session_there_only(env, fake_ssh):
     assert env.started == []
     tmux = [c for c in ssh_commands(fake_ssh) if c.startswith("tmux new-session -d -s proj-a-alpha")]
     assert len(tmux) == 1
-    local_command = (f"{launch.CLEAN_ENV}CLAUDE_CODE_AUTO_COMPACT_WINDOW=200000 claude -n alpha --model sonnet "
+    local_command = (f"{launch.CLEAN_ENV}CLAUDE_CODE_AUTO_COMPACT_WINDOW=200000 CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false claude -n alpha --model sonnet "
                      f"--permission-mode auto 'Read {REMOTE_STATE}/start/proj-a/alpha.md and carry out the task "
                      "completely.'; exec bash")
     import shlex
