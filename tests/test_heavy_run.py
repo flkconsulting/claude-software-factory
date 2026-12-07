@@ -15,10 +15,12 @@ pytestmark = pytest.mark.skipif(shutil.which("flock") is None, reason="flock not
 
 @pytest.fixture
 def env(tmp_path):
-    def make(slots):
+    def make(slots, min_free_gb=None):
         home = tmp_path / "home"
         (home / ".claude").mkdir(parents=True, exist_ok=True)
         cfg = {"server": {"heavy_slots": slots, "state_dir": str(tmp_path / "state")}}
+        if min_free_gb is not None:
+            cfg["server"]["min_free_gb"] = min_free_gb
         (home / ".claude" / "software-factory.json").write_text(json.dumps(cfg), encoding="utf-8")
         e = dict(os.environ)
         e["HOME"] = str(home)
@@ -176,3 +178,63 @@ def test_heavy_run_int_to_group_ends_command(env):
         except ProcessLookupError:
             pass
         p.wait()
+
+
+def _meminfo(path, gb):
+    path.write_text(f"MemTotal:       99999999 kB\nMemAvailable:   {int(gb * 1048576)} kB\n", encoding="utf-8")
+
+
+def test_waits_for_memory_then_runs(env, tmp_path):
+    e, _ = env(1, min_free_gb=8)
+    mi = tmp_path / "meminfo"
+    _meminfo(mi, 1)
+    e["SF_MEMINFO"] = str(mi)
+    p = subprocess.Popen(["bash", str(SCRIPT), "true"], env=e, stderr=subprocess.PIPE, text=True)
+    try:
+        time.sleep(1)
+        assert p.poll() is None
+        _meminfo(mi, 20)
+        _, err = p.communicate(timeout=15)
+    finally:
+        if p.poll() is None:
+            p.kill()
+            p.wait()
+    assert p.returncode == 0
+    assert err.count("waiting for free memory") == 1
+
+
+def test_memory_ok_runs_immediately(env, tmp_path):
+    e, _ = env(1, min_free_gb=8)
+    mi = tmp_path / "meminfo"
+    _meminfo(mi, 20)
+    e["SF_MEMINFO"] = str(mi)
+    r = run(["true"], e)
+    assert r.returncode == 0
+    assert "waiting" not in r.stderr
+
+
+def test_unreadable_meminfo_does_not_block(env, tmp_path):
+    e, _ = env(1, min_free_gb=8)
+    e["SF_MEMINFO"] = str(tmp_path / "missing")
+    r = run(["true"], e)
+    assert r.returncode == 0 and "waiting" not in r.stderr
+    nomem = tmp_path / "nomem"
+    nomem.write_text("MemTotal: 1000 kB\n", encoding="utf-8")
+    e["SF_MEMINFO"] = str(nomem)
+    r = run(["true"], e)
+    assert r.returncode == 0 and "waiting" not in r.stderr
+
+
+def test_slot_message_unchanged(env, tmp_path):
+    e, heavy = env(1, min_free_gb=8)
+    mi = tmp_path / "meminfo"
+    _meminfo(mi, 20)
+    e["SF_MEMINFO"] = str(mi)
+    holder = hold(heavy / "slot-1.lock", 2)
+    try:
+        r = run(["true"], e)
+    finally:
+        release(holder)
+    assert r.returncode == 0
+    assert r.stderr.count("waiting for a heavy-run slot") == 1
+    assert "free memory" not in r.stderr
