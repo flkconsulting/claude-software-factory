@@ -206,3 +206,16 @@ def test_ssh_without_stdin_uses_devnull(monkeypatch):
     effects.ssh("user@server-b", "x")
     assert seen[0]["stdin"] == subprocess.DEVNULL and "input" not in seen[0]
     assert seen[0]["errors"] == "replace"
+
+
+def test_read_meminfo_remote_via_ssh(fake_ssh):
+    from pathlib import Path
+    from sf_status.config import Workbench
+    wb = Workbench("server-b", "user@server-b", "proj-a", Path("/home/user/proj-a"))
+    fake_ssh.routes["user@server-b"] = lambda cmd, stdin: (0, "MemTotal: 1 kB\n", "")
+    assert effects.read_meminfo(wb) == "MemTotal: 1 kB\n"
+    assert fake_ssh.calls == [("ssh", "user@server-b", "cat /proc/meminfo", None)]
+    fake_ssh.routes["user@server-b"] = lambda cmd, stdin: (1, "x", "")
+    assert effects.read_meminfo(wb) is None
+    del fake_ssh.routes["user@server-b"]  # timeout
+    assert effects.read_meminfo(wb) is None

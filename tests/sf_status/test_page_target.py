@@ -234,3 +234,26 @@ def test_closed_item_stays_until_it_drops_out(filled, items):
     later = build(filled, items, make_state(), NOW + timedelta(hours=25))
     assert "questions/proj-a-s1-1" in delta(later, dict(t.docs), False)[1]
 
+
+
+def test_strand_doc_has_host(filled, items):
+    s = make_state()
+    s.strands["proj-a/s1"].host, s.strands["proj-a/s1"].unreachable = "server-b", True
+    doc = build(filled, items, s, NOW).docs["strands/proj-a-s1"]
+    assert doc["host"] == "server-b" and doc["unreachable"] is True
+    local = build(filled, items, make_state(), NOW).docs["strands/proj-a-s1"]
+    assert local["host"] == "" and local["unreachable"] is False
+
+
+def test_board_state_has_hosts(filled, items):
+    s = make_state()
+    row = {"name": "server-b", "role": "workbench", "free_gb": 4.0, "total_gb": 16.0, "reserved_gb": 5.0,
+           "min_free_gb": 8, "brake": "low", "strands": 2}
+    s.hosts = [row]
+    t = build(filled, items, s, NOW)
+    assert t.docs["board/state"]["hosts"] == [{"name": "server-b", "role": "workbench", "brake": "low",
+                                               "strands": 2, "min_free_gb": 8}]
+    assert t.volatile["board/state"]["hosts"] == [row]
+    s.hosts = [{**row, "free_gb": 6.5}]  # memory alone does not change the hash
+    assert build(filled, items, s, NOW).hash == t.hash
+    assert build(filled, items, make_state(), NOW).docs["board/state"]["hosts"] == []

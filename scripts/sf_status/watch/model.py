@@ -82,6 +82,9 @@ def _facts(s: dict) -> list[str]:
     topic = s.get("topic")
     if isinstance(topic, str) and topic.strip():
         out.append(f"Thema {_text(topic)}")
+    host = s.get("host")
+    if isinstance(host, str) and host.strip():
+        out.append(f"Host {_text(host)}")
     if _number(s.get("progress")):
         out.append(f"{s['progress']} %")
     if _number(s.get("usd")):

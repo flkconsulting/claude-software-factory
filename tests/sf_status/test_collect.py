@@ -622,3 +622,199 @@ def test_info_at_most_20(cfg, state, projects, fake):
                       _ago(1000 - i))
     got = collect.collect(cfg, projects, NOW).info
     assert len(got) == 20 and got[0]["text"] == "n24"
+
+
+# ---- workbench (remote) strands --------------------------------------------------------------
+
+from pathlib import Path  # noqa: E402
+
+from sf_status import brake  # noqa: E402
+from sf_status.config import ServerConfig, Workbench  # noqa: E402
+from sf_status.pickup import Snapshot  # noqa: E402
+
+GB = 1048576
+
+
+@pytest.fixture
+def wcfg(tmp_path):
+    return ServerConfig(enabled=True, state_dir=tmp_path, usage_report=False, name="server-a",
+                        workbenches=(Workbench("server-b", "user@server-b", "proj-a", Path("/home/user/proj-a")),))
+
+
+@pytest.fixture
+def wprojects(tmp_path):
+    return [Project(name="proj-a", title="A", folder=str(tmp_path / "proj-a"))]
+
+
+@pytest.fixture(autouse=True)
+def _quiet_meminfo(monkeypatch):
+    monkeypatch.setattr(effects, "read_meminfo", lambda host=None: "MemTotal: 16777216 kB\nMemAvailable: 12582912 kB\n")
+
+
+def start(state, strand="x", host="server-b", project="proj-a"):
+    ev = {"kind": "start", "strand": strand, "topic": "t", "text": "go"}
+    if host:
+        ev["host"] = host
+    events.append(state, project, ev)
+
+
+def snap(host="server-b", **kw):
+    return Snapshot(host, **{"ok": True, "reachable": True, **kw})
+
+
+def rsnap(pane="h1", **kw):
+    return snap(sessions=[("proj-a-x", "/home/user/proj-a-x")], signals={"proj-a-x": {"pane_hash": pane}}, **kw)
+
+
+def titles(state, project="proj-a"):
+    return [e["title"] for e in of_kind(state, "notice", project)]
+
+
+def test_remote_stall_same_notice_as_local(wcfg, state, wprojects, fake):
+    start(state)
+    report(state, "x", "proj-a")
+    snaps = {"server-b": rsnap()}
+    collect.collect(wcfg, wprojects, NOW, remote=snaps)
+    assert titles(state) == []
+    collect.collect(wcfg, wprojects, NOW + LIMIT - 60, remote=snaps)
+    assert titles(state) == []
+    result = collect.collect(wcfg, wprojects, NOW + LIMIT, remote=snaps)
+    assert titles(state) == ["x: possibly stalled"]
+    assert [e["session"] for e in of_kind(state, "stall", "proj-a")] == ["proj-a-x"]
+    assert result.strands["proj-a/x"].stalled is True and result.strands["proj-a/x"].host == "server-b"
+    collect.collect(wcfg, wprojects, NOW + LIMIT + 600, remote=snaps)
+    assert titles(state) == ["x: possibly stalled"]  # once per stall
+
+
+def test_remote_changed_pane_restarts_measurement(wcfg, state, wprojects, fake):
+    start(state)
+    report(state, "x", "proj-a")
+    collect.collect(wcfg, wprojects, NOW, remote={"server-b": rsnap("h1")})
+    collect.collect(wcfg, wprojects, NOW + LIMIT, remote={"server-b": rsnap("h2")})
+    assert titles(state) == []
+
+
+def test_remote_strand_not_gone_when_session_listed(wcfg, state, wprojects, fake):
+    start(state)
+    report(state, "x", "proj-a")
+    collect.collect(wcfg, wprojects, NOW, remote={"server-b": rsnap()})
+    assert titles(state) == []
+    collect.collect(wcfg, wprojects, NOW + 60, remote={"server-b": snap()})  # answered, session gone
+    assert titles(state) == ["x: tmux session missing"]
+
+
+def test_unreachable_host_no_stall_no_gone_notice_and_flag(wcfg, state, wprojects, fake):
+    start(state)
+    report(state, "x", "proj-a")
+    collect.collect(wcfg, wprojects, NOW, remote={"server-b": rsnap()})
+    before = (state / "events" / "proj-a.jsonl").read_bytes()
+    stall_marker = (state / "markers" / "stall.json").read_text()
+    down = {"server-b": Snapshot("server-b")}
+    result = collect.collect(wcfg, wprojects, NOW + 3 * LIMIT, remote=down)
+    assert result.strands["proj-a/x"].unreachable is True
+    assert (state / "events" / "proj-a.jsonl").read_bytes() == before
+    assert (state / "markers" / "stall.json").read_text() == stall_marker  # measurement is kept, not reset
+    assert fake.started == []
+    # without a pickup result nothing is known: no flag, no notices either
+    result = collect.collect(wcfg, wprojects, NOW + 4 * LIMIT)
+    assert result.strands["proj-a/x"].unreachable is False and titles(state) == []
+
+
+def test_version_mismatch_host_not_measured(wcfg, state, wprojects, fake):
+    start(state)
+    report(state, "x", "proj-a")
+    snaps = {"server-b": Snapshot("server-b", ok=False, reachable=True, version_ok=False)}
+    result = collect.collect(wcfg, wprojects, NOW, remote=snaps)
+    assert titles(state) == [] and result.strands["proj-a/x"].unreachable is False
+
+
+def test_remote_report_mirrored_to_local_reports_dir(wcfg, state, wprojects, fake):
+    start(state)
+    report(state, "x", "proj-a")
+    text = "X DONE\n\n## Open points\n- one\n"
+    collect.collect(wcfg, wprojects, NOW, remote={"server-b": snap(reports={"x": text})})
+    assert (state / "reports" / "proj-a" / "x.md").read_text() == text
+    assert not list((state / "reports" / "proj-a").glob("*.tmp"))
+    reps = [e for e in of_kind(state, "report", "proj-a") if e.get("source") == "report-file"]
+    assert len(reps) == 1 and reps[0]["state"] == "done" and reps[0]["text"] == "Report: X DONE"
+    collect.collect(wcfg, wprojects, NOW + 60, remote={"server-b": snap(reports={"x": text})})
+    assert len([e for e in of_kind(state, "report", "proj-a") if e.get("source") == "report-file"]) == 1
+
+
+def test_mirrored_report_counts_as_report_file(wcfg, state, wprojects, fake):
+    start(state)
+    report(state, "x", "proj-a")
+    collect.collect(wcfg, wprojects, NOW, remote={"server-b": snap(reports={"x": "X DONE\n"})})
+    assert titles(state) == []  # no "session missing": the report file exists
+
+
+def test_mirror_never_overwrites_local_strand_report(wcfg, state, wprojects, fake):
+    start(state, host="")
+    write_report(state, "x", "X DONE", project="proj-a")
+    local = (state / "reports" / "proj-a" / "x.md").read_bytes()
+    collect.collect(wcfg, wprojects, NOW, remote={"server-b": snap(reports={"x": "X BLOCKED\nremote\n"})})
+    assert (state / "reports" / "proj-a" / "x.md").read_bytes() == local
+    assert "report x not mirrored" in (state / "run.log").read_text()
+
+
+def test_mirror_only_for_strands_started_on_that_host(wcfg, state, wprojects, fake):
+    start(state, "y", host="server-c")
+    collect.collect(wcfg, wprojects, NOW, remote={"server-b": snap(reports={"y": "Y DONE\n", "unknown": "Z DONE\n"})})
+    assert not (state / "reports" / "proj-a").exists()
+
+
+def test_mirrored_truncated_report_keeps_marker_line(wcfg, state, wprojects, fake):
+    start(state)
+    report(state, "x", "proj-a")
+    text = "X DONE\n" + "body\n" * 10 + "[truncated by export]"
+    collect.collect(wcfg, wprojects, NOW, remote={"server-b": snap(reports={"x": text})})
+    assert (state / "reports" / "proj-a" / "x.md").read_text().endswith("[truncated by export]")
+    assert [e["state"] for e in of_kind(state, "report", "proj-a") if e.get("source") == "report-file"] == ["done"]
+
+
+def test_not_ok_snapshot_mirrors_nothing(wcfg, state, wprojects, fake):
+    start(state)
+    collect.collect(wcfg, wprojects, NOW, remote={"server-b": Snapshot("server-b", reports={"x": "X DONE\n"})})
+    assert not (state / "reports" / "proj-a").exists()
+
+
+def rows(result):
+    return {r["name"]: r for r in result.hosts}
+
+
+def test_state_hosts_rows(tmp_path, state, wprojects, fake):
+    two = (Workbench("server-b", "user@server-b", "proj-a", Path("/home/user/proj-a")),
+           Workbench("server-c", "user@server-c", "proj-a", Path("/home/user/proj-a")),
+           Workbench("server-d", "user@server-d", "proj-a", Path("/home/user/proj-a")))
+    cfg = ServerConfig(enabled=True, state_dir=tmp_path, usage_report=False, name="server-a", workbenches=two)
+    start(state)
+    report(state, "x", "proj-a")
+    brake.reserve(state, "server-b", collect.datetime.fromtimestamp(NOW, collect.timezone.utc))
+    snaps = {"server-b": snap(mem=brake.Mem(16 * GB, 9 * GB)),  # 9 - 5 reserved = 4 < 8
+             "server-c": Snapshot("server-c"),
+             "server-d": snap("server-d", mem=brake.Mem(16 * GB, 12 * GB))}
+    got = rows(collect.collect(cfg, wprojects, NOW, remote=snaps))
+    assert [r["name"] for r in collect.collect(cfg, wprojects, NOW, remote=snaps).hosts] == [
+        "server-a", "server-b", "server-c", "server-d"]
+    assert got["server-a"] == {"name": "server-a", "role": "main", "free_gb": 12.0, "total_gb": 16.0,
+                               "reserved_gb": 0.0, "min_free_gb": 8, "brake": "ok", "strands": 0}
+    assert got["server-b"]["brake"] == "low" and got["server-b"]["free_gb"] == 4.0
+    assert got["server-b"]["reserved_gb"] == 5.0 and got["server-b"]["strands"] == 1
+    assert got["server-b"]["role"] == "workbench"
+    assert got["server-c"]["brake"] == "unreachable" and got["server-c"]["free_gb"] is None
+    assert got["server-d"]["brake"] == "ok"
+    hosts = json.loads((state / "markers" / "hosts.json").read_text())
+    assert hosts == {"server-a": {"free_gb": 12.0, "ok": True}, "server-b": {"free_gb": 4.0, "ok": False},
+                     "server-c": {"free_gb": None, "ok": False}, "server-d": {"free_gb": 12.0, "ok": True}}
+
+
+def test_state_hosts_unreadable_memory_is_unknown(wcfg, state, wprojects, fake, monkeypatch):
+    monkeypatch.setattr(effects, "read_meminfo", lambda host=None: "garbage banner")
+    got = rows(collect.collect(wcfg, wprojects, NOW, remote={"server-b": snap()}))  # picked without mem
+    assert got["server-a"]["brake"] == "unknown" and got["server-a"]["free_gb"] is None
+    assert got["server-b"]["brake"] == "unknown"
+
+
+def test_no_workbench_no_hosts(cfg, state, projects, fake):
+    result = collect.collect(cfg, projects, NOW)
+    assert result.hosts == [] and not (state / "markers" / "hosts.json").exists()

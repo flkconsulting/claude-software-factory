@@ -154,6 +154,7 @@ def test_invalid_workbench_entries_dropped(tmp_path):
         dict(WB, clone="proj-a"),
         dict(WB, clone="~/proj-a"),
         dict(WB, remote="bad remote"),
+        dict(WB, remote="-oProxyCommand=x"),  # a remote never starts with "-"
         dict(WB, project="Proj_A"),
         "x",
     ]

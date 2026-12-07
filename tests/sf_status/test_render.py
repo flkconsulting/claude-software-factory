@@ -537,3 +537,17 @@ def test_watch_data_approvals():
     app = {"project": "alpha", "short": "a", "strand": "s1", "why": "w", "since": "2026-11-22T10:00:00Z"}
     assert render.watch_data(make_state(approvals=[app]), NOW)["approvals"] == [app]
     assert render.watch_data(make_state(), NOW)["approvals"] == []
+
+
+def test_watch_data_has_host_and_hosts():
+    s = make_state()
+    s.strands["alpha/s2"] = StrandView("alpha", "s2", "running", "2026-11-22T11:00:00Z", None, "far away",
+                                       host="server-b", unreachable=True)
+    s.hosts = [{"name": "server-a", "role": "main", "free_gb": 12.0, "total_gb": 16.0, "reserved_gb": 0.0,
+                "min_free_gb": 8, "brake": "ok", "strands": 1}]
+    got = render.watch_data(s, NOW)
+    by = {x["strand"]: x for x in got["strands"]}
+    assert (by["s1"]["host"], by["s1"]["unreachable"]) == ("", False)
+    assert (by["s2"]["host"], by["s2"]["unreachable"]) == ("server-b", True)
+    assert got["hosts"] == s.hosts
+    assert render.watch_data(make_state(), NOW)["hosts"] == []

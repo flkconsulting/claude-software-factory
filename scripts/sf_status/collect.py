@@ -2,16 +2,22 @@
 
 Events are written before the markers that remember them. Strands are never restarted.
 """
-from collections.abc import Container
+import dataclasses
+import os
+from collections.abc import Callable, Container
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-from . import checks, effects, events, stall, usage as usage_mod
-from .config import ServerConfig
+from . import brake, checks, effects, events, stall, usage as usage_mod
+from .config import ServerConfig, find_workbench
 from .planning import load_releases, load_tickets, overview
-from .projects import SYSTEM_STRAND, Project, project_for_path
+from .projects import SYSTEM_STRAND, Project, _log, project_for_path
 from .wave_plan import parse_wave_plan
+
+if TYPE_CHECKING:
+    from .pickup import Snapshot  # pickup imports export, which imports collect
 
 REPORT_STATES = {"DONE": "done", "BLOCKED": "blocked"}
 NOTICE_DAYS = 7
@@ -43,6 +49,8 @@ class StrandView:
     model: str = ""
     progress: int | None = None
     usd: float | None = None
+    host: str = ""  # server the strand was started on (last start event); empty = this server
+    unreachable: bool = False  # its workbench did not answer in this run
 
 
 @dataclass
@@ -62,6 +70,7 @@ class State:
     info: list[dict] = field(default_factory=list)  # ignored and nudge events of the last 24 h, newest first
     reviews: list[dict] = field(default_factory=list)  # open image review rounds, one per strand
     approvals: list[dict] = field(default_factory=list)  # open approvals of wave-plan rows (approvals.open_approvals)
+    hosts: list[dict] = field(default_factory=list)  # memory and brake per host; empty without workbenches
 
 
 _load_json = events.load_json
@@ -95,6 +104,7 @@ def _strand_view(project: str, strand: str, reports: list[dict], start: dict | N
             progress = e["progress"]
     start = start or {}
     return StrandView(project, strand, state, since, branch, str(reports[-1].get("text", "")),
+                      host=str(start.get("host") or ""),
                       waiting_for=str(reports[-1].get("waiting_for") or ""),
                       topic=str(start.get("topic") or ""), wave=str(start.get("wave") or ""),
                       order=str(start.get("order") or ""), model=str(start.get("model") or ""),
@@ -289,15 +299,53 @@ def info_items(all_events: list[dict], since: str) -> list[dict]:
     return out
 
 
+def _last_starts(evs: list[dict]) -> dict[str, dict]:
+    """Last start event per strand."""
+    return {e["strand"]: e for e in sort_events(evs) if e.get("kind") == "start" and isinstance(e.get("strand"), str)}
+
+
+def _mirror_reports(cfg: ServerConfig, state_dir: Path, remote: "dict[str, Snapshot]") -> None:
+    """Copy the report files picked up from a workbench to <state_dir>/reports/<project>/<short>.md, so that
+    they run through _report_events like local ones. Only for strands whose last start event names that host;
+    the report file of a local strand is never touched."""
+    for host, snap in sorted(remote.items()):
+        wb = find_workbench(cfg, host)
+        if wb is None or not snap.ok:
+            continue
+        starts = _last_starts(events.read(state_dir, wb.project)[0])
+        for short, text in sorted(snap.reports.items()):
+            if not events.valid_id(short):
+                continue
+            if str((starts.get(short) or {}).get("host") or "") != host:
+                _log(state_dir, f"mirror {host}: report {short} not mirrored, strand was not started on {host}")
+                continue
+            target = state_dir / "reports" / wb.project / f"{short}.md"
+            try:
+                try:
+                    if target.read_text(encoding="utf-8", errors="replace") == text:
+                        continue
+                except FileNotFoundError:
+                    pass
+                target.parent.mkdir(parents=True, exist_ok=True)
+                tmp = target.with_suffix(".tmp")
+                with open(tmp, "w", encoding="utf-8", newline="") as f:
+                    f.write(text)
+                os.replace(tmp, target)
+            except OSError as e:
+                _log(state_dir, f"mirror {host}: report {short} not written: {e}")
+
+
 def collect(cfg: ServerConfig, projects: list[Project], now: float,
-            transcripts_root: Path | None = None) -> State:
+            transcripts_root: Path | None = None, remote: "dict[str, Snapshot] | None" = None) -> State:
     state_dir = Path(cfg.state_dir)
     when = datetime.fromtimestamp(now, timezone.utc)
     limit_s = cfg.stall_minutes * 60
+    snaps = remote or {}
 
     def write(project: str, event: dict) -> None:
         events.append(state_dir, project, event, when)
 
+    _mirror_reports(cfg, state_dir, snaps)
     report_files = _report_events(state_dir, projects, when)
 
     def load_events(project: str) -> list[dict]:
@@ -313,9 +361,68 @@ def collect(cfg: ServerConfig, projects: list[Project], now: float,
     sessions = {name: (project, strand if strand in last[project] or strand in started[project] else None)
                 for name, (project, strand) in strand_sessions(projects, effects.tmux_sessions()).items()}
 
+    # strands started on a workbench: measured only while that workbench answered (and runs our version)
+    starts = {p: _last_starts(evs) for p, evs in per_project.items()}
+    rsessions: dict[str, tuple[str, str, str]] = {}  # tmux session on a workbench -> (host, project, strand)
+    for host, snap in sorted(snaps.items()):
+        wb = find_workbench(cfg, host)
+        proj = next((p for p in projects if wb is not None and p.name == wb.project), None)
+        if wb is None or proj is None or not snap.ok:
+            continue
+        shifted = dataclasses.replace(proj, folder=str(wb.clone))
+        for name, (project, strand) in strand_sessions([shifted], snap.sessions).items():
+            if strand is not None and strand != SUPERVISOR_STRAND and name not in sessions \
+                    and (strand in last[project] or strand in started[project]):
+                rsessions[name] = (host, project, strand)
+
+    def is_local(host: str) -> bool:
+        return host in ("", cfg.name)
+
+    def strand_host(project: str, strand: str) -> str:
+        host = str((starts[project].get(strand) or {}).get("host") or "")
+        return host or (rsessions.get(f"{project}-{strand}") or ("",))[0]
+
+    def measurable(host: str) -> bool:
+        """Local, or a workbench whose export was read in this run."""
+        return is_local(host) or (host in snaps and snaps[host].ok)
+
+    def unreachable(host: str) -> bool:
+        return not is_local(host) and remote is not None and not (host in snaps and snaps[host].reachable)
+
+    held = {f"{p}-{strand}" for p in per_project for strand in last[p] if not measurable(strand_host(p, strand))}
+
     marker_path = state_dir / "markers" / "stall.json"
     marker = {k: dict(v) for k, v in _load_json(marker_path).items() if isinstance(v, dict)}
     wrote = False
+
+    def measure(name: str, project: str, strand: str, get_hash: Callable[[], str | None]) -> None:
+        """Stall check of one session, local or on a workbench: same rules, same limit."""
+        nonlocal wrote
+        entry = marker.setdefault(name, {})
+        rep = last[project].get(strand) or {"state": "running"}  # started, no report yet: measured as running
+        entry["gone"] = False
+        if rep.get("state") not in ("running", "waiting") or (
+                rep.get("state") == "waiting"
+                and (any(w in str(rep.get("waiting_for", "")).lower() for w in HUMAN_WAIT)
+                     or _waits_for_local(rep, events.open_local(per_project[project])))):
+            if _reset_stall(entry):
+                wrote = True
+            return
+        pane = get_hash()
+        if pane is None:
+            return
+        marker[name], report_now = stall.check(entry, pane, now, limit_s)
+        if report_now:
+            minutes = int((now - float(marker[name].get("since", now))) // 60)
+            write(project, {"kind": "stall", "strand": strand, "session": name, "minutes": minutes})
+            write(project, {"kind": "notice", "strand": strand, "level": "warning",
+                            "title": f"{strand}{STALL_TITLE}",
+                            "text": f"{name}: screen unchanged for {minutes} min, possibly stalled."})
+        wrote = True
+
+    def local_hash(name: str) -> str | None:
+        pane = effects.capture_pane(name)
+        return stall.pane_hash(pane) if pane is not None else None
 
     for name, (project, strand) in sorted(sessions.items()):
         entry = marker.setdefault(name, {})
@@ -330,37 +437,22 @@ def collect(cfg: ServerConfig, projects: list[Project], now: float,
             continue
         if strand == SUPERVISOR_STRAND:
             continue
-        rep = last[project].get(strand) or {"state": "running"}  # started, no report yet: measured as running
-        entry["gone"] = False
-        if rep.get("state") not in ("running", "waiting") or (
-                rep.get("state") == "waiting"
-                and (any(w in str(rep.get("waiting_for", "")).lower() for w in HUMAN_WAIT)
-                     or _waits_for_local(rep, events.open_local(per_project[project])))):
-            if _reset_stall(entry):
-                wrote = True
-            continue
-        pane = effects.capture_pane(name)
-        if pane is None:
-            continue
-        marker[name], report_now = stall.check(entry, stall.pane_hash(pane), now, limit_s)
-        if report_now:
-            minutes = int((now - float(marker[name].get("since", now))) // 60)
-            write(project, {"kind": "stall", "strand": strand, "session": name, "minutes": minutes})
-            write(project, {"kind": "notice", "strand": strand, "level": "warning",
-                            "title": f"{strand}{STALL_TITLE}",
-                            "text": f"{name}: screen unchanged for {minutes} min, possibly stalled."})
-        wrote = True
+        measure(name, project, strand, lambda n=name: local_hash(n))
+    for name, (host, project, strand) in sorted(rsessions.items()):
+        measure(name, project, strand, lambda n=name, h=host: snaps[h].signals.get(n, {}).get("pane_hash"))
 
     # expected sessions that are gone (running/waiting, no report file, no tmux session)
     for name, entry in marker.items():
-        if name not in sessions and _reset_stall(entry):
+        if name not in sessions and name not in rsessions and name not in held and _reset_stall(entry):
             wrote = True
     for project, reps in last.items():
         for strand, rep in sorted(reps.items()):
             name = f"{project}-{strand}"
             if strand == SUPERVISOR_STRAND:
                 continue
-            if (rep.get("state") not in ("running", "waiting") or name in sessions
+            host = strand_host(project, strand)
+            present = name in sessions if is_local(host) else name in rsessions
+            if (rep.get("state") not in ("running", "waiting") or present or name in held
                     or f"{project}/{strand}" in report_files):
                 continue
             entry = marker.setdefault(name, {})
@@ -452,6 +544,7 @@ def collect(cfg: ServerConfig, projects: list[Project], now: float,
             view = _strand_view(p.name, strand, reps, last_start.get(strand))
             m = marker.get(f"{p.name}-{strand}", {})
             view.stalled = bool(m.get("reported")) and not m.get("gone") and view.state in ("running", "waiting")
+            view.unreachable = unreachable(view.host)
             result.strands[f"{p.name}/{strand}"] = view
     train_entries = []
     if any(p.train for p in projects):
@@ -492,4 +585,38 @@ def collect(cfg: ServerConfig, projects: list[Project], now: float,
     for key, view in result.strands.items():
         usd = (by_strand.get(key) or {}).get("usd")
         view.usd = usd if isinstance(usd, (int, float)) else None
+    if cfg.workbenches:
+        result.hosts = _host_rows(cfg, state_dir, when, snaps, remote is not None, result.strands)
     return result
+
+
+def _host_rows(cfg: ServerConfig, state_dir: Path, when: datetime, snaps: "dict[str, Snapshot]",
+               asked: bool, strands: dict[str, StrandView]) -> list[dict]:
+    """Memory and brake state per host (this server first) and the hosts marker the watcher reads."""
+    reservations = brake.load_reservations(state_dir, when)
+    rows: list[dict] = []
+    for name in (cfg.name, *(w.name for w in cfg.workbenches)):
+        main = name == cfg.name
+        snap = snaps.get(name)
+        if main:
+            mem, up = brake.parse_meminfo(effects.read_meminfo()), True
+        else:
+            up = snap is not None and snap.reachable
+            mem = snap.mem if snap is not None and snap.ok else None
+        result = brake.evaluate(cfg, name, mem, reservations, when)
+        if not main and asked and not up:
+            state = "unreachable"
+        elif mem is None:
+            state = "unknown"
+        else:
+            state = "ok" if result.ok else "low"
+        open_strands = sum(1 for v in strands.values()
+                           if v.state in ("running", "waiting") and (v.host in ("", name) if main else v.host == name))
+        rows.append({"name": name, "role": "main" if main else "workbench",
+                     "free_gb": None if result.free_gb is None else round(result.free_gb, 1),
+                     "total_gb": None if mem is None else round(mem.total_gb, 1),
+                     "reserved_gb": result.reserved_gb, "min_free_gb": cfg.min_free_gb,
+                     "brake": state, "strands": open_strands})
+    _save_json(state_dir / "markers" / "hosts.json",
+               {r["name"]: {"free_gb": r["free_gb"], "ok": r["brake"] == "ok"} for r in rows})
+    return rows

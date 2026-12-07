@@ -25,9 +25,10 @@ def _run(args: list[str], timeout: int = 10, env: dict | None = None) -> subproc
 
 
 def read_meminfo(host: "Workbench | None" = None) -> str | None:
-    """Text of /proc/meminfo; None if unreadable. A remote host (a Workbench) is read in a later step: None."""
+    """Text of /proc/meminfo; None if unreadable (a remote host: ssh failure, timeout or non-zero exit)."""
     if host is not None:
-        return None
+        r = ssh(host.ssh, "cat /proc/meminfo", 20)
+        return r[1] if r is not None and r[0] == 0 else None
     try:
         return Path("/proc/meminfo").read_text(encoding="utf-8")
     except OSError:

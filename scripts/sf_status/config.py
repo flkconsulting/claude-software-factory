@@ -8,7 +8,7 @@ from .events import ID_RE
 
 DEFAULT_STATE_DIR = "~/.claude/software-factory/server"
 SUPERVISOR_MODELS = ("haiku", "sonnet", "opus")
-REMOTE_RE = re.compile(r"^[A-Za-z0-9_./~-]+$")
+REMOTE_RE = re.compile(r"^[A-Za-z0-9_./~][A-Za-z0-9_./~-]*$")  # no leading "-": never an option
 
 
 @dataclass(frozen=True)

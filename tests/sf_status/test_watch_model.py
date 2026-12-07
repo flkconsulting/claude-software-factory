@@ -467,3 +467,10 @@ def test_info_group_takes_notice_kind():
                     {"project": "p", "kind": "other", "time": "T2", "text": "x"}]
     info = _proj(_snap(data))["info"]
     assert [(i["kind"], i["title"]) for i in info] == [("notice", "t: hello")]
+
+
+def test_strand_fact_host_only_when_set():
+    p = _proj(_snap(_extra(strands=[_strand(text="baut", host="server-b")])))
+    assert p["running"][0]["facts"] == ["Host server-b"]
+    p = _proj(_snap(_extra(strands=[_strand(text="baut", host="")])))
+    assert "facts" not in p["running"][0]

@@ -411,8 +411,10 @@ def watch_data(state: State, now: datetime, train_marker: dict | None = None,
                      "branch": v.branch or "", "waiting_for": _line(v.waiting_for, WATCH_TEXT_MAX),
                      "text": _line(v.text, WATCH_TEXT_MAX), "stalled": bool(v.stalled),
                      "topic": _line(v.topic, WATCH_TEXT_MAX), "wave": v.wave, "order": v.order, "model": v.model,
-                     "progress": v.progress, "usd": v.usd}
+                     "progress": v.progress, "usd": v.usd,
+                     "host": v.host, "unreachable": bool(v.unreachable)}
                     for _, v in sorted(state.strands.items())],
+        "hosts": _dicts(state.hosts),
         "local": [{"project": e.get("project"), "id": e.get("id"), "strand": e.get("strand"),
                    "step": e.get("step"), "branch": e.get("branch"), "commit": e.get("commit"),
                    "since": e.get("since")} for e in _dicts(state.local)],

@@ -59,7 +59,7 @@ def _strands(data: dict, cutoff: str, t: Target) -> None:
                         "stalled": item["stalled"], "text": item["text"], "topic": item["topic"],
                         "wave": item["wave"], "order": item["order"], "branch": item["branch"],
                         "model": item["model"], "progress": item["progress"], "waiting_for": waiting,
-                        "updated": item["since"]}
+                        "updated": item["since"], "host": item["host"], "unreachable": item["unreachable"]}
         t.volatile[path] = {"usd": item["usd"]}
 
 
@@ -173,8 +173,9 @@ def _board(all_events: list[dict], data: dict, now: datetime, t: Target) -> None
         "runs": data["runs"],
         "events": [{"time": i.get("time"), "text": render._line(i.get("text"), render.WATCH_TEXT_MAX)}
                    for i in data["info"][:INFO_MAX]],
+        "hosts": [{k: h.get(k) for k in ("name", "role", "brake", "strands", "min_free_gb")} for h in data["hosts"]],
     }
-    t.volatile[BOARD_STATE] = {"updated": _iso(now)}
+    t.volatile[BOARD_STATE] = {"updated": _iso(now), "hosts": data["hosts"]}  # free memory changes every run
     if "cost" in data:
         t.volatile[BOARD_STATE]["cost"] = data["cost"]
 

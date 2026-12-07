@@ -10,7 +10,7 @@ from dataclasses import fields
 from pathlib import Path
 from typing import Callable
 
-from . import approvals, brake, budget, checks, collect, effects, events, export, launch, nudge, page, planning, projects, render, review, supervisor, train, wake
+from . import approvals, brake, budget, checks, collect, effects, events, export, launch, nudge, page, pickup, planning, projects, render, review, supervisor, train, wake
 from .config import DEFAULT_STATE_DIR, ServerConfig, load_server_config
 from .page.config import PAGE_MODELS, SLUG_RE, load_page_config
 from .planning import load_releases, load_tickets
@@ -1060,7 +1060,12 @@ def _run_run(args) -> int:
             return 0
         now = effects.now()
         items = projects.load(state_dir)
-        state = collect.collect(cfg, items, now.timestamp())
+        try:
+            remote = pickup.pickup(cfg, items, state_dir, now)  # also with --dry-run: only our own events
+        except Exception as e:  # a workbench problem must not stop the local run
+            remote = None
+            _log(state_dir, f"pickup failed: {type(e).__name__}: {_one_line(str(e))}")
+        state = collect.collect(cfg, items, now.timestamp(), remote=remote)
         budget.check(state_dir, items, state.usage, now)
         render.write(state_dir, state, now, items)
         if not args.dry_run:
