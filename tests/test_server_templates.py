@@ -281,6 +281,7 @@ def test_supervisor_task_mentions_prepare_pick_host_and_train_binding():
     for needle in ("sf-status prepare", "sf-status pick-host", "--host", "memory:<short>", "zug-", "server-a"):
         assert needle in text, needle
     assert "git worktree add -b" not in text
+    assert "always use `--host server-a`, never `pick-host`" in text
 
 
 def test_template_has_only_neutral_names():
