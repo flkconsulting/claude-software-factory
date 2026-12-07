@@ -328,7 +328,8 @@ def _handle(project: Project, state_dir: Path, now: datetime, entry: dict, q: di
             _wait(state_dir, project, now, q, date_, f"train strand {busy[0]} is open",
                   f"Train {date_} waits for train strand {busy[0]}: it ends with a done or blocked report.")
             return
-        clean = effects.git_path_clean(Path(project.folder), project.wave_plan)
+        _, repo, rel = plan_edit.location(project)
+        clean = effects.git_path_clean(repo, rel)
         if clean is not True:
             reason = "wave plan has local changes" if clean is False else "wave plan state cannot be checked"
             _wait(state_dir, project, now, q, date_, reason,
