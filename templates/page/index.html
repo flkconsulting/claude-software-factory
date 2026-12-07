@@ -6,7 +6,7 @@
 <title>Software Factory</title>
 <style>
 :root {
-  /* Layout: Kopf mit Zustand des Servers und Z&auml;hlern, darunter Fragen, Aufgaben, Freigaben, dann je Welle ein Raster aus Kacheln, rechts bzw. unten die Ereignisse. */
+  /* Layout: Kopf mit Zustand des Servers und Z&auml;hlern, darunter Fragen, Aufgaben, Freigaben, dann je Welle ein Raster aus Kacheln, danach die Mitteilungen, rechts bzw. unten die Ereignisse. */
   --grund: #f4f6f9;
   --flaeche: #ffffff;
   --text: #17212e;
@@ -223,11 +223,11 @@ a:focus-visible { outline: 2px solid var(--akzent); outline-offset: 2px; border-
         <h2>F&uuml;r dich zu tun</h2>
         <div id="tasks"><p class="leer">Nichts zu tun &ndash; alles l&auml;uft ohne dich.</p></div>
       </section>
+      <section id="wellen"><p class="leer">Noch keine Str&auml;nge gemeldet. Der Server schreibt bei seinem n&auml;chsten Durchgang.</p></section>
       <section class="kasten">
         <h2>Mitteilungen</h2>
         <div id="notices"><p class="leer">Noch keine Mitteilungen.</p></div>
       </section>
-      <section id="wellen"><p class="leer">Noch keine Str&auml;nge gemeldet. Der Server schreibt bei seinem n&auml;chsten Durchgang.</p></section>
     </div>
     <aside class="kasten">
       <h2>Ereignisse</h2>
