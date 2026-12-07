@@ -2,7 +2,7 @@
 
 All notable changes to this project are documented in this file.
 
-## [Unreleased]
+## [0.12.2]
 
 ### Changed
 - Phone page: the strands (grouped by wave) now come before the notices.
