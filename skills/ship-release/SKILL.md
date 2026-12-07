@@ -28,6 +28,7 @@ Releasing and deploying need the user's explicit approval (quote it in the start
 - Deploy, then verify: all services healthy and on the new version, migrations applied, state after equals state before, logs of the last minutes without errors, the project's smoke test passes.
 - **Do not change** on the target: user roles, data volumes, restart policy, backup settings, unless the release notes demand it and the user approved.
 - **Way back** (describe it in the report): restore configuration and the backup; for database migrations restore the dump, never downgrade the schema as the way back.
+- Pages or artifacts published from a template of the project (for example the phone page of `sf-status`) do not change with the deployment: if the template changed in this version, republish it into the existing page and put that on the acceptance list.
 - Clean up after success: remove only old images or artifacts of versions older than the previous release, one by one, never with a blanket prune.
 
 ## 3. Close

@@ -326,6 +326,10 @@ Settings, the section `page` of `~/.claude/software-factory.json` (a sibling of 
 2. Write the slug into `~/.claude/software-factory.json`, section `page`. Keep the file private; the slug is the address of your page.
 3. If the page already holds answers (an existing page, a second server, a restart with old data), run `sf-status page baseline` once **before the first `sf-status run` after switching on**. It marks everything on the page as seen without recording it and prints `baseline: <n> entries marked as seen` (exit 0; without a slug: `sf-status: no page slug configured`, exit 1). Without it, old answers would be reported as new events. A brand new page needs no baseline.
 
+### After an update of the Factory
+
+The page keeps the template it was created or last republished with; updating the plugin clone on the server does not change it. When the release notes mention the phone page or `templates/page/index.html` changed since the version the page runs (`git log <old-version>..<new-version> -- templates/page/index.html`), republish the template into the existing artifact (same slug, capabilities kept, so the link and the data stay). Keep the page's own `<title>` (for example a server name in the tab) instead of the template's `Software Factory`. Without this step the page shows new data fields not at all: the server writes them, the old page ignores them (for example the memory cards of the workbenches).
+
 ### How it works
 
 Both directions run inside `sf-status run` (cron), each as one short call of `claude` with the chosen model (default Haiku). A page step never raises out of `run` and never changes its exit code.
@@ -560,6 +564,8 @@ If it succeeds, remove the key from `server-b`.
 ### Same version on both servers
 
 The Factory versions on `server-a` and `server-b` must match (the export format is not negotiated). Update both plugin clones together; with a different version, `server-a` logs one warning "sf-status version differs" and picks up nothing from that workbench (it does not count as unreachable).
+
+Only `server-a` writes a phone page. If `server-b` has its own `page` section (for example from an earlier setup as a separate server), remove it from the `software-factory.json` there; otherwise two pages show the same project.
 
 ### Server column in the wave plan
 

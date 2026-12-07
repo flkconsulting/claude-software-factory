@@ -10,6 +10,7 @@ All notable changes to this project are documented in this file.
 ### Changed
 - `sf-status`: the wave plan may live in its own planning repository (absolute `wave_plan`, e.g. `--wave-plan /home/user/proj-a-planning/wave-plan.md`); the clean check and the approval commit run in the repository of the wave plan file, so the project repository stays untouched.
 - Phone page: the strands (grouped by wave) now come before the notices.
+- Documentation: after an update of the Factory, republish the phone page from the template when it changed (`docs/05-server-setup.md`, "After an update of the Factory"); skill `ship-release` names this step for every page built from a project template. A workbench keeps no phone page of its own.
 
 ## [0.12.0]
 
