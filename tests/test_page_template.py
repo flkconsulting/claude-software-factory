@@ -57,3 +57,25 @@ def test_template_uses_no_browser_dialogs():
     # the claude.ai viewer frame refuses alert, confirm and prompt: confirm() returns false at once
     assert not re.search(r"\b(?:alert|confirm|prompt)\(", HTML)
     assert "Wirklich freigeben?" in HTML
+
+
+def test_template_renders_host_cards_from_board_state():
+    # one dark card per host, built from board/state.hosts, drawn before the strand list
+    for needle in ("zustand.state.hosts", "zeichneHosts", 'id="hosts"', "Werkbank nicht erreichbar",
+                   "keine Starts, wartet", "min_free_gb", "free_gb", "total_gb"):
+        assert needle in HTML, needle
+    assert HTML.index('id="hosts"') < HTML.index('id="wellen"')
+    assert "hostMarke" in HTML and "s.host" in HTML and "s.unreachable" in HTML
+    assert "innerHTML" not in HTML
+
+
+def test_template_no_external_loads_still():
+    assert not re.search(r'(?:src|href)\s*=\s*["\']?https?:', HTML)
+    assert "@import" not in HTML and "url(http" not in HTML
+
+
+def test_template_without_hosts_unchanged_structure():
+    # the hosts block is hidden until board/state carries hosts; the card is drawn only for a non-empty list
+    assert re.search(r'<section[^>]*id="hosts"[^>]*hidden', HTML)
+    assert "Array.isArray(h) && h.length" in HTML
+    assert "zeichneHosts();" in HTML.split("function alles()")[1].split("\n")[0]

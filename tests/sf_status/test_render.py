@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 import re
 from datetime import datetime, timezone
 
@@ -551,3 +552,68 @@ def test_watch_data_has_host_and_hosts():
     assert (by["s2"]["host"], by["s2"]["unreachable"]) == ("server-b", True)
     assert got["hosts"] == s.hosts
     assert render.watch_data(make_state(), NOW)["hosts"] == []
+
+
+# --- hosts (memory first, variant C) ---
+
+FIXTURES = Path(__file__).parent / "fixtures"
+
+
+def host_row(name, role="workbench", free=20.0, total=32.0, brake="ok", strands=1):
+    return {"name": name, "role": role, "free_gb": free, "total_gb": total, "reserved_gb": 0,
+            "min_free_gb": 8, "brake": brake, "strands": strands}
+
+
+def two_hosts_state(**kw):
+    s = make_state(hosts=[host_row("server-a", "main", 21.4, 32.0, "ok"),
+                          host_row("server-b", "workbench", 6.2, 16.0, "low", 2)], **kw)
+    s.strands["alpha/s1"].host = "server-a"
+    s.strands["alpha/s2"] = StrandView("alpha", "s2", "running", "2026-11-22T11:00:00Z", None, "busy", False, host="server-b")
+    return s
+
+
+def test_status_without_workbench_unchanged():
+    assert render.render_markdown(make_state(), NOW) == (FIXTURES / "status_no_workbench.md").read_text()
+    assert render.render_html(make_state(), NOW) == (FIXTURES / "status_no_workbench.html").read_text()
+
+
+def test_hosts_section_before_needs_you():
+    md = render.render_markdown(two_hosts_state(), NOW)
+    heads = re.findall(r"^## (.+)$", md, re.M)
+    assert heads[:2] == ["Hosts", "Needs you"]
+    assert "| host | free GB | total GB | min | brake | strands |" in md
+    assert "| server-b | 6.2 | 16.0 | 8 | low | 2 |" in md
+    html_out = render.render_html(two_hosts_state(), NOW)
+    assert html_out.index("<h2>Hosts</h2>") < html_out.index("<h2>Needs you</h2>")
+
+
+def test_host_column_in_strands_table_only_with_workbench():
+    with_hosts = render.render_markdown(two_hosts_state(), NOW)
+    assert "| project | strand | host | state |" in with_hosts
+    assert "| alpha | s2 | server-b | running |" in with_hosts
+    assert "| project | strand | state |" in render.render_markdown(make_state(), NOW)
+
+
+def test_unreachable_host_row_and_strand_marked():
+    s = two_hosts_state()
+    s.hosts[1] = host_row("server-b", brake="unreachable", free=None, total=None, strands=1)
+    s.strands["alpha/s2"].unreachable = True
+    md = render.render_markdown(s, NOW)
+    assert "| server-b | unknown | unknown | 8 | unreachable | 1 |" in md
+    assert "| alpha | s2 | server-b (workbench unreachable) | running |" in md
+    out = render.render_html(s, NOW)
+    assert "workbench unreachable" in out and 'class="bar stale"' in out
+
+
+def test_host_text_escaped_in_html():
+    s = two_hosts_state()
+    s.hosts[1]["name"] = "<script>alert(1)</script>"
+    s.strands["alpha/s2"].host = "<script>alert(1)</script>"
+    out = render.render_html(s, NOW)
+    assert "<script>" not in out and "&lt;script&gt;" in out
+
+
+def test_low_memory_row_shows_brake_low():
+    out = render.render_html(two_hosts_state(), NOW)
+    assert 'class="bar low"' in out and "no starts, waiting" in out
+    assert "6.2" in out and "GB free of 16 GB" in out

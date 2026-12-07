@@ -30,6 +30,24 @@ CSS = ("body{font-family:sans-serif;margin:2em;max-width:70em}table{border-colla
        "td,th{border:1px solid #999;padding:.2em .5em;text-align:left;vertical-align:top}"
        "pre{background:#eee;padding:.4em}h2{margin-top:1.5em}")
 
+HOST_CSS = (".hosts{display:grid;gap:.8rem;margin:.6rem 0 1.2rem;grid-template-columns:repeat(auto-fit,minmax(18rem,1fr))}"
+            ".g{background:#16212b;color:#eef3f6;border-radius:18px;padding:.9rem 1rem 1rem}"
+            ".g.off{background:#2a2226;outline:2px dashed #d98a85;outline-offset:-6px}"
+            ".gt{display:flex;justify-content:space-between;align-items:baseline}.gt b{font-size:1.05rem}"
+            ".big{font-size:2.6rem;font-weight:300;letter-spacing:-.03em;line-height:1.1;margin:.2rem 0 0;"
+            "font-variant-numeric:tabular-nums}.big span{font-size:1rem;color:#a9b8c3;letter-spacing:0}"
+            ".bar{position:relative;height:22px;background:#2b3b48;border-radius:11px;margin:.7rem 0 .3rem}"
+            ".bar i{position:absolute;left:0;top:0;bottom:0;border-radius:11px;background:#5fc08a}"
+            ".bar.low i{background:#f0a23a}"
+            ".bar.stale i{background:repeating-linear-gradient(45deg,#6c7a85 0 6px,#4a5762 6px 12px)}"
+            ".bar u{position:absolute;top:-6px;bottom:-6px;width:3px;background:#fff;border-radius:2px}"
+            ".bar em{position:absolute;top:30px;font-style:normal;font-size:.75rem;color:#cfdae2;"
+            "transform:translateX(-50%);white-space:nowrap}"
+            ".ax{display:flex;justify-content:space-between;font-size:.75rem;color:#a9b8c3;margin-top:1.4rem}"
+            ".gn{margin:.7rem 0 0;font-size:.88rem;color:#d7e1e8}.gn.bad{color:#ffc9c5}")
+BRAKE_NOTE = {"ok": "memory ok", "low": "below the limit: no starts, waiting",
+              "unknown": "free memory unknown", "unreachable": "workbench unreachable"}
+
 
 def _clean(value) -> str:
     """Printable text: ANSI and control characters removed, newlines kept."""
@@ -103,15 +121,30 @@ def _needs_you(state: State) -> list:
     return b
 
 
+def _num(value) -> str:
+    return _cell(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else UNKNOWN
+
+
+def _hosts(state: State) -> list:
+    rows = [[_cell(_get(h, "name")), _num(h.get("free_gb")), _num(h.get("total_gb")), _num(h.get("min_free_gb")),
+             _cell(_get(h, "brake")), _num(h.get("strands"))] for h in _dicts(state.hosts)]
+    return [("cards", _dicts(state.hosts)), ("table", ["host", "free GB", "total GB", "min", "brake", "strands"], rows)]
+
+
 def _strands(state: State) -> list:
     rows = []
+    with_host = bool(state.hosts)
+    main = _cell(_get(_dicts(state.hosts)[0], "name", "")) if with_host and _dicts(state.hosts) else ""
     for key in sorted(state.strands):
         v = state.strands[key]
-        rows.append([_cell(v.project), _cell(v.strand), _cell(v.state), _cell(v.since),
-                     _cell(v.branch or ""), _cell(v.text)])
+        row = [_cell(v.project), _cell(v.strand)]
+        if with_host:
+            row.append(_cell(v.host or main) + (" (workbench unreachable)" if v.unreachable else ""))
+        rows.append(row + [_cell(v.state), _cell(v.since), _cell(v.branch or ""), _cell(v.text)])
     if not rows:
         return [("p", "None.")]
-    return [("table", ["project", "strand", "state", "since", "branch", "last message"], rows)]
+    heads = ["project", "strand"] + (["host"] if with_host else []) + ["state", "since", "branch", "last message"]
+    return [("table", heads, rows)]
 
 
 def _local(state: State) -> list:
@@ -225,7 +258,8 @@ def _recent(state: State) -> list:
 
 
 def _sections(state: State) -> list[tuple[str, list]]:
-    secs = [("Needs you", _needs_you(state)), ("Waiting for local step", _local(state))]
+    secs = [("Hosts", _hosts(state))] if _dicts(state.hosts) else []
+    secs += [("Needs you", _needs_you(state)), ("Waiting for local step", _local(state))]
     if _dicts(state.tickets):
         secs.append(("Tickets", _tickets(state)))
     secs += [("Strands", _strands(state)), ("Stalls", _stalls(state)), ("Supervisor", _supervisor(state))]
@@ -295,10 +329,39 @@ def render_markdown(state: State, now: datetime) -> str:
     return "\n".join(out).rstrip("\n") + "\n"
 
 
+def _gb(value) -> float | None:
+    return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+
+
+def _host_card(h: dict) -> str:
+    """Dark measuring card of variant C: free GB of total, bar with the min_free_gb mark, brake line."""
+    e = html.escape
+    brake = _line(_get(h, "brake"), 20)
+    free, total, floor = _gb(h.get("free_gb")), _gb(h.get("total_gb")), _gb(h.get("min_free_gb"))
+    off = brake == "unreachable"
+    pct = lambda v: 0 if v is None or not total else max(0, min(100, v / total * 100))  # noqa: E731
+    bar_cls = "bar" + (" low" if brake == "low" else "") + (" stale" if off else "")
+    free_s = f"{free:g}" if free is not None else "?"
+    total_s = f"{total:g}" if total is not None else "?"
+    mark = ""
+    if floor is not None and total:
+        mark = f'<u style="left:{pct(floor):.1f}%"></u><em style="left:{pct(floor):.1f}%">min {floor:g} GB</em>'
+    note = BRAKE_NOTE.get(brake, brake)
+    n = h.get("strands")
+    count = f" {n} {'strand' if n == 1 else 'strands'}." if isinstance(n, int) and not isinstance(n, bool) else ""
+    return (f'<div class="g{" off" if off else ""}"><div class="gt"><b>{e(_cell(_get(h, "name")))} - '
+            f'{e(_cell(_get(h, "role")))}</b><span>{e(brake)}</span></div>'
+            f'<p class="big">{e(free_s)} <span>GB free of {e(total_s)} GB{", last known" if off else ""}</span></p>'
+            f'<div class="{bar_cls}" role="img" aria-label="{e(free_s)} of {e(total_s)} GB free"><i style="width:{pct(free):.1f}%"></i>{mark}</div>'
+            f'<div class="ax"><span>0</span><span>{e(total_s)} GB</span></div>'
+            f'<p class="gn{" bad" if off else ""}">{e(note)}.{e(count)}</p></div>')
+
+
 def render_html(state: State, now: datetime) -> str:
     e = html.escape
+    css = CSS + HOST_CSS if _dicts(state.hosts) else CSS
     out = ["<!DOCTYPE html>", '<html lang="en"><head><meta charset="utf-8">', "<title>Status</title>",
-           f"<style>{CSS}</style></head><body>", "<h1>Status</h1>", f"<p>Generated: {e(_stamp(now))}</p>"]
+           f"<style>{css}</style></head><body>", "<h1>Status</h1>", f"<p>Generated: {e(_stamp(now))}</p>"]
     out += [f"<p>{e(line)}</p>" for line in _headline(state)]
     for title, blocks in _sections(state):
         out.append(f"<h2>{e(title)}</h2>")
@@ -319,6 +382,8 @@ def render_html(state: State, now: datetime) -> str:
                 out.append(f"<p>{e(blk[1])}</p>")
             elif kind == "code":
                 out.append(f"<pre>{e(blk[1])}</pre>")
+            elif kind == "cards":
+                out.append('<div class="hosts">' + "".join(_host_card(h) for h in blk[1]) + "</div>")
             elif kind == "table":
                 out.append("<table><tr>" + "".join(f"<th>{e(h)}</th>" for h in blk[1]) + "</tr>")
                 for row in blk[2]:

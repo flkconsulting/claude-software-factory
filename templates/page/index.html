@@ -136,6 +136,25 @@ a:focus-visible { outline: 2px solid var(--akzent); outline-offset: 2px; border-
 .freigabe { display: grid; gap: 8px; padding: 12px 0; border-top: 1px solid var(--linie); }
 .freigabe:first-of-type { border-top: 0; padding-top: 0; }
 .freigabe .wer { font-size: 12px; color: var(--warm); font-weight: 650; }
+.hosts { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); }
+.hosts[hidden] { display: none; }
+.hostkarte { background: #16212b; color: #eef3f6; border-radius: 18px; padding: 14px 16px 16px; }
+.hostkarte.aus { background: #2a2226; outline: 2px dashed #d98a85; outline-offset: -6px; }
+.hostkarte .kopfz { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.hostkarte .kopfz b { font-size: 16.8px; }
+.hostkarte .gross-zahl { font-size: 41.6px; font-weight: 300; letter-spacing: -.03em; line-height: 1.1; margin: 3px 0 0; font-variant-numeric: tabular-nums; }
+.hostkarte .gross-zahl span { font-size: 16px; color: #a9b8c3; letter-spacing: 0; }
+.hostkarte .leiste { position: relative; height: 22px; background: #2b3b48; border-radius: 11px; margin: 11px 0 5px; }
+.hostkarte .leiste i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 11px; background: #5fc08a; }
+.hostkarte .leiste.knapp i { background: #f0a23a; }
+.hostkarte .leiste.alt i { background: repeating-linear-gradient(45deg, #6c7a85 0 6px, #4a5762 6px 12px); }
+.hostkarte .leiste u { position: absolute; top: -6px; bottom: -6px; width: 3px; background: #fff; border-radius: 2px; }
+.hostkarte .leiste em { position: absolute; top: 30px; font-style: normal; font-size: 12px; color: #cfdae2; transform: translateX(-50%); white-space: nowrap; }
+.hostkarte .achse { display: flex; justify-content: space-between; font-size: 12px; color: #a9b8c3; margin-top: 22px; }
+.hostkarte .zustand { margin: 11px 0 0; font-size: 14px; color: #d7e1e8; }
+.hostkarte .zustand.schlecht { color: #ffc9c5; }
+.hostmarke { font-size: 12.8px; border: 1px solid var(--linie); border-radius: 12px; padding: 1px 10px; color: var(--text); background: var(--grund); }
+.hostmarke.aus { border-color: #d98a85; color: #8c1d18; }
 .gross { position: fixed; inset: 0; background: rgba(10,15,25,.82); display: grid; place-items: center; z-index: 50; padding: 16px; }
 .gross[hidden] { display: none; }
 .gross figure { margin: 0; max-width: min(1400px, 100%); max-height: 100%; display: grid; gap: 8px; background: var(--flaeche); padding: 10px; border-radius: 10px; overflow: auto; }
@@ -182,6 +201,7 @@ a:focus-visible { outline: 2px solid var(--akzent); outline-offset: 2px; border-
 
   <div class="raster">
     <div style="display:grid;gap:18px">
+      <section class="kasten-los" id="hosts" hidden aria-label="Speicher je Server"></section>
       <section class="kasten morgen" id="morgen-kasten" hidden>
         <h2 id="morgen-titel">&Uuml;ber Nacht</h2>
         <ul id="morgen"></ul>
@@ -308,12 +328,37 @@ function zeichneFragen() {
     f.append(d);
   }
 }
+const HOST_ZUSTAND = { ok: "Speicher in Ordnung", low: "Unter der Grenze: keine Starts, wartet", unknown: "Freier Speicher unbekannt", unreachable: "Werkbank nicht erreichbar" };
+const zahl1 = (v) => (typeof v === "number" && isFinite(v) ? String(Math.round(v * 10) / 10).replace(".", ",") : "?");
+const hostMarke = (name, aus) => el("span", "hostmarke" + (aus ? " aus" : ""), name);
+function hostKarte(h) {
+  const aus = h.brake === "unreachable", frei = typeof h.free_gb === "number" ? h.free_gb : NaN, ges = typeof h.total_gb === "number" ? h.total_gb : NaN, grenze = typeof h.min_free_gb === "number" ? h.min_free_gb : NaN;
+  const proz = (v) => (isFinite(v) && ges > 0 ? Math.max(0, Math.min(100, v / ges * 100)) : 0);
+  const k = el("div", "hostkarte" + (aus ? " aus" : ""));
+  const kz = el("div", "kopfz"); kz.append(el("b", null, (h.name || "?") + " · " + (h.role === "main" ? "Hauptserver" : h.role === "workbench" ? "Werkbank" : (h.role || ""))), el("span", null, h.brake || "")); k.append(kz);
+  const g = el("p", "gross-zahl", zahl1(h.free_gb)); g.append(" ", el("span", null, "GB frei von " + zahl1(h.total_gb) + (aus ? ", letzter Stand" : ""))); k.append(g);
+  const l = el("div", "leiste" + (h.brake === "low" ? " knapp" : "") + (aus ? " alt" : "")); l.setAttribute("role", "img"); l.setAttribute("aria-label", zahl1(h.free_gb) + " von " + zahl1(h.total_gb) + " GB frei, Grenze " + zahl1(h.min_free_gb) + " GB");
+  const i = el("i"); i.style.width = proz(frei) + "%"; l.append(i);
+  if (isFinite(grenze) && ges > 0) { const u = el("u"); u.style.left = proz(grenze) + "%"; const em = el("em", null, "Grenze " + zahl1(grenze) + " GB"); em.style.left = proz(grenze) + "%"; l.append(u, em); }
+  k.append(l);
+  const a = el("div", "achse"); a.append(el("span", null, "0"), el("span", null, zahl1(h.total_gb) + " GB")); k.append(a);
+  k.append(el("p", "zustand" + (aus ? " schlecht" : ""), (HOST_ZUSTAND[h.brake] || h.brake || "") + ". " + (Number.isInteger(h.strands) ? h.strands + (h.strands === 1 ? " Strang." : " Str\u00e4nge.") : "")));
+  return k;
+}
+function zeichneHosts() {
+  const s = document.getElementById("hosts"), h = zustand.state && zustand.state.hosts;
+  s.replaceChildren();
+  if (!(Array.isArray(h) && h.length)) { s.hidden = true; return; }
+  s.hidden = false;
+  const r = el("div", "hosts"); h.forEach((x) => { if (x && typeof x === "object") r.append(hostKarte(x)); }); s.append(r);
+}
 function kachel(s) {
   const k = el("article", "kachel " + (KLASSE[s.state] || "s-wartet") + (s.stalled === true ? " s-haengt" : ""));
   const n = el("div", "name"); n.append(el("b", null, key(s)));
   const marken = el("span", "marken"); marken.append(el("span", "marke", STATUS[s.state] || s.state || ""));
   if (s.stalled === true) marken.append(el("span", "marke haengt", "h\u00e4ngt"));
   n.append(marken); k.append(n);
+  if (s.host) { const hz = el("div", "bezug"); hz.append(hostMarke(s.host, s.unreachable === true)); if (s.unreachable === true) hz.append("Werkbank nicht erreichbar"); k.append(hz); }
   if (s.topic) k.append(el("div", "thema", s.topic));
   if (s.text) k.append(el("div", "schritt", s.text));
   if (Array.isArray(s.waiting_for) && s.waiting_for.length) {
@@ -552,7 +597,7 @@ function zeichneNotices() {
     m.append(d);
   }
 }
-function alles() { zeichnePuls(); zeichneZaehler(); zeichneMorgen(); zeichneReviews(); zeichneFragen(); zeichneFreigaben(); zeichneAufgaben(); zeichneNotices(); zeichneWellen(); zeichneEreignisse(); }
+function alles() { zeichnePuls(); zeichneZaehler(); zeichneMorgen(); zeichneReviews(); zeichneFragen(); zeichneFreigaben(); zeichneAufgaben(); zeichneNotices(); zeichneHosts(); zeichneWellen(); zeichneEreignisse(); }
 alles();
 setInterval(zeichnePuls, 60000);
 document.getElementById("entscheid").addEventListener("click", () => { const k = document.getElementById("fragen-kasten"); if (!k.hidden) k.scrollIntoView({ behavior: "smooth", block: "start" }); });

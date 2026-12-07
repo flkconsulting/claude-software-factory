@@ -341,14 +341,16 @@ Documents of the page database; fields written by the page are marked **page**, 
 
 | Path | Server fields | Page fields |
 | --- | --- | --- |
-| `board/state` | `updated`, `note`, `quota`, `cost`, `runs`, `events` (info items, at most 30) | none |
+| `board/state` | `updated`, `note`, `quota`, `cost`, `runs`, `events` (info items, at most 30), `hosts` (only with workbenches: `name`, `role`, `free_gb`, `total_gb`, `reserved_gb`, `min_free_gb`, `brake`, `strands`) | none |
 | `board/tomorrow` | `time`, `lines` (at most 6) | none |
-| `strands/<project>-<strand>` | `project`, `strand`, `state` (`running`, `waiting`, `blocked`, `done`), `stalled`, `text`, `topic`, `wave`, `order`, `branch`, `model`, `progress`, `usd`, `waiting_for`, `updated` | none |
+| `strands/<project>-<strand>` | `project`, `strand`, `state` (`running`, `waiting`, `blocked`, `done`), `stalled`, `text`, `topic`, `wave`, `order`, `branch`, `model`, `progress`, `usd`, `waiting_for`, `host`, `unreachable`, `updated` | none |
 | `questions/<project>-<id>` | `project`, `strand`, `id`, `question`, `background`, `recommendation`, `open`, `since` | **page** `answer`, `answered_at` |
 | `tasks/<project>-<id>` | `project`, `strand`, `id`, `title`, `why`, `priority`, `link`, `link_text`, `created`, `open`, `since` | **page** `done`, `done_at` |
 | `notices/<time>-<hash>` | `project`, `strand`, `time`, `level`, `title`, `text` | **page** `dismissed`, `dismissed_at` |
 | `reviews/<project>-<strand>` | `project`, `strand`, `round`, `title`, `images` (`name`, `caption`, `asset_id`), `open` | **page** `decision` (`round`, `status` `accepted` or `remarks`, `general`, `images`, `at`) |
 | `approvals/<project>-<short>` | `project`, `short`, `strand`, `text`, `open`, `since` | **page** `decision` (`value` `approved` or `rejected`, `text`, `at`) |
+
+With workbenches configured, the page and `status.html` show one dark memory card per host above all strands (free GB of total, bar with the `min_free_gb` mark, brake line: `ok`, `low` = no starts, waiting, `unknown`, `unreachable` = workbench unreachable) and a host chip on each strand; `STATUS.md` and `status.html` get a "Hosts" section before "Needs you" and a `host` column in the strand table. Without workbenches nothing changes.
 
 `open` is written by the server only: `true` when the document is created, `false` once the event files show the item closed (answered, done, decided, approved or rejected, or replaced by a newer round). The template shows only `open == true`. Closed documents stay on the page until they leave the server's view 24 hours after they close; then the next write deletes them, also a document the page still shows open (for example because writes failed or paused in that time). An answer sent from a card whose document is already deleted is not saved, and the button says so (`Nicht gesendet` or `Nicht gespeichert`). `since` is the time of the latest request, question or task event for that item (from the event files). When a question is asked again, a task reopened or an approval requested again under the same id, `since` moves forward; an answer, `done` or decision on the page whose time (`answered_at`, `done_at`, `decision.at`) is older than `since` belongs to the earlier request: the template shows the item as undecided again and the read run ignores it. A page field without a readable time counts as current. The page UI shows the supervisor heartbeat as "Server" ("aktiv - letzter Durchgang vor n min").
 
