@@ -1,7 +1,7 @@
 {
   "name": "kontextlast",
   "description": "Mod: shows the session's context load against the software-factory thresholds in the status line",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "author": {
     "name": "FLK Consulting UG"
   },

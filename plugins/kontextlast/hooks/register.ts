@@ -33,6 +33,13 @@ export const register: Register = on => {
     return next(e)
   })
 
+  // /clear and /resume raise no session.start, and the next measurement only
+  // comes after the next turn: reset the line so the old load does not linger.
+  on('session.end', ($, e, next) => {
+    if (e.reason === 'clear' || e.reason === 'resume') $.ui.status(line(undefined, thresholds))
+    return next(e)
+  })
+
   on('session.measure', ($, e, next) => {
     if (e.changed.includes('context')) $.ui.status(line(e.context.tokens, thresholds))
     return next(e)

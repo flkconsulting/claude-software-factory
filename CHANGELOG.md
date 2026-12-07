@@ -2,6 +2,11 @@
 
 All notable changes to this project are documented in this file.
 
+## [Unreleased]
+
+### Fixed
+- Mod `kontextlast` 0.1.1: after `/clear` or `/resume` the status line kept the load of the old conversation until the next turn, because Claude Code raises no `session.start` there. The mod now resets the line on `session.end` with reason `clear` or `resume`; the next measurement fills it again. (`session.load` would fit better but is unknown to Claude Code 2.1.332 and would keep the mod from loading there.)
+
 ## [0.13.2]
 
 ### Changed

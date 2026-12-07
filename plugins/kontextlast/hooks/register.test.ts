@@ -49,3 +49,27 @@ test('a measurement without a context change leaves the line alone', async ($, o
   await measure($, 999_000, ['cost'])
   expect(seen.length).toBe(before)
 })
+
+const end = ($: any, reason: string) => $.session.end({ reason })
+
+test('a /clear or /resume resets the line until the next measurement', async ($, on) => {
+  const seen = setup(on, null, 200_000)
+  on('session.end', () => ({ sessionId: 'alt' }))
+  await start($)
+  expect(seen.at(-1)).toBe('⚠ Kontext 200k · Schwelle 1 · bis 2: 100k')
+  await end($, 'clear')
+  expect(seen.at(-1)).toBe('Kontext: –')
+  await measure($, 12_000)
+  expect(seen.at(-1)).toBe('Kontext 12k · bis 1: 138k')
+  await end($, 'resume')
+  expect(seen.at(-1)).toBe('Kontext: –')
+})
+
+test('a real exit leaves the line alone', async ($, on) => {
+  const seen = setup(on, null, 42_000)
+  on('session.end', () => ({ sessionId: 'alt' }))
+  await start($)
+  const before = seen.length
+  await end($, 'prompt_input_exit')
+  expect(seen.length).toBe(before)
+})
