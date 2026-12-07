@@ -70,8 +70,8 @@ Variant B (Stage 2) runs longer work on a dedicated server: strands in tmux, a c
 | Skill `frontend-design` | Distinctive visual design for new or reworked user interfaces (design plan, review against the brief, build, self-critique); unchanged copy of `frontend-design` 1.1.1 from `claude-plugins-official`, Apache-2.0 | `skills/frontend-design/` |
 | Skill `humanize-de` | Removes AI traces from German text (website, LinkedIn, letters) with few targeted edits: twelve patterns, a threshold below which the text comes back unchanged, and untouchable claims, headings and lists | `skills/humanize-de/` |
 | Templates | Global and project instructions, planning folder, rules (model choice, session handover, briefing, final report, structured questions) | `templates/` |
-| `sf-status` | Server state, status board, wake triggers, supervisor run, strand launch and answers (variant B) | `scripts/bin/sf-status`, `scripts/sf_status/` |
-| Heavy-run limiter | Runs a heavy command only while one of N slots is free (variant B) | `scripts/heavy-run.sh` |
+| `sf-status` | Server state, status board, wake triggers, supervisor run, strand launch and answers, optional workbench (second server, see [the server setup](docs/05-server-setup.md#workbench-second-server)) (variant B) | `scripts/bin/sf-status`, `scripts/sf_status/` |
+| Heavy-run limiter | Runs a heavy command only while one of N slots is free and enough memory is available (variant B) | `scripts/heavy-run.sh` |
 | Server templates | Supervisor task, wave plan, strand start file, watcher, cron line, deny list (variant B) | `templates/server/` |
 | Local-step watcher | Polls the server over ssh and wakes the local chat session when a strand announces a step that must run locally (variant B) | `scripts/local-watch.sh` |
 | Secret scan helpers | Pre-push hook and a blocklist check for this repository's own contributors | `scripts/` |

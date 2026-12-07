@@ -129,3 +129,18 @@ def test_readme_lists_watcher_stage3_actions():
 def test_ci_runs_watch_images_test():
     text = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
     assert "tests/sf_status/test_watch_images.py" in text
+
+
+def test_server_doc_documents_workbench():
+    text = _doc()
+    headings = [h.lower() for h in re.findall(r"^#{1,3} (.+)$", text, re.M)]
+    assert any("workbench" in h for h in headings)
+    for needle in ("min_free_gb", "workbenches", "pick-host", "prepare", "fast-forward", "75"):
+        assert needle in text, needle
+
+
+def test_changelog_unreleased_mentions_workbench():
+    text = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+    section = text.split("## [Unreleased]", 1)[1].split("\n## [", 1)[0]
+    assert "### Added" in section and "### Changed" in section
+    assert "orkbench" in section and "75" in section

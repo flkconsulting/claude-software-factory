@@ -165,6 +165,9 @@ The `server` section of `~/.claude/software-factory.json` (defaults and validati
 | `usage_report` | `true` | Include the usage and cost summary (from the session transcripts) on the status board. |
 | `auto_compact_window` | `200000` | Value of `CLAUDE_CODE_AUTO_COMPACT_WINDOW` for strands started by `launch`. |
 | `state_dir` | `~/.claude/software-factory/server` | State folder (`<state-dir>` in this guide); an absolute path or one starting with `~/`. |
+| `name` | `local` | This server's name in the `server` column of the wave plan and in the `host` field of events. Letters, digits, `-`, `_`; must differ from every workbench name. |
+| `min_free_gb` | `8` | Free memory (`MemAvailable`) in GB a server must have before `launch` starts a strand or `heavy-run.sh` starts a heavy run on it. |
+| `workbenches` | none | List of second servers (see "Workbench (second server)"). Each entry has `name`, `ssh`, `project`, `clone` (absolute path of the project clone on the workbench) and optionally `remote` (the `sf-status` command there, default `sf-status`). Invalid entries are ignored; without the key everything runs locally. |
 
 The optional phone page has its own section `page` (`slug`, `write_minutes`, `read_minutes`, `model`) next to `server`; see "Phone page".
 
@@ -517,6 +520,73 @@ Set them with `sf-status project add ...` or later with `sf-status project set -
 8. The release comes only after an acceptance without findings and an empty `sf-status backport` (`git cherry`, see "Backport check"). Tag and push are commands for the human.
 
 The board shows `Next train: <date> - <in> in / <working> in progress / <waiting> waiting for you` and `On the test environment: ...`. A critical bug (`safety` trigger) in a candidate version leads to a question "critical bug T-<n>". Setup: `/setup-workflow` step 10 (a); the push permission for `release/*` is a decision of the human, never force-push, never `main`.
+
+## Workbench (second server)
+
+Occasion: one server runs out of memory when several strands and test stacks run at once. A workbench is a second server that runs strands and heavy runs for the same project. Effect: `server-a` (the main server, with the supervisor and the cron job) starts strands on `server-b` over ssh and collects their state; `server-b` has no supervisor and no cron job of its own. Limit: only strands are distributed. The release train, the rollout, the test-server steps and rollback stay on `server-a`.
+
+### Setting up the workbench
+
+1. On `server-b` do steps 1 to 6 of this guide for the same project: user without root, packages, `claude` login (by hand), plugin, `sf-status` on the PATH, and a clone of the project with the pre-push hook and gitleaks installed in that clone.
+2. Register the project with `sf-status project add ... --supervisor no`. The workbench has no supervisor and no cron job: do not run step 8 there, and do not switch `server.supervisor` on.
+3. Give `server-b` its own `~/.claude/software-factory.json` with at least `heavy_slots` and `min_free_gb` in the `server` section: the limits apply per server.
+4. Check that `sf-status` runs in a non-interactive ssh session (`ssh <ssh-target> sf-status config name`).
+5. On `server-a` add the workbench to the `server` section:
+
+```json
+"name": "server-a",
+"min_free_gb": 8,
+"workbenches": [
+  {"name": "server-b", "ssh": "<ssh-target>", "project": "proj-a", "clone": "/home/user/proj-a"}
+]
+```
+
+`ssh` must be a key-based login that works without a prompt (`BatchMode`). `max_strands` counts strands over all servers; there is no limit per server.
+
+### Collecting instead of pushing
+
+`server-a` fetches; `server-b` never calls `server-a`. Every cron run (every 3 minutes) `server-a` asks each workbench for new events, reports, stall signals and its memory with `sf-status export --project <name> --since <byte offset>` and merges them into its own event file (field `host` names the server). A broken answer or a timeout counts as a failed pickup and never blocks the local part of the run. Raw transcripts never travel over ssh. After 2 failed pickups in a row a notice "workbench unreachable" appears once; when a pickup works again, one recovery notice follows.
+
+Do not give `server-b` a key or a login for `server-a`. Check it from the workbench; this command must fail:
+
+```
+ssh -o BatchMode=yes <ssh-target-of-server-a> true
+```
+
+If it succeeds, remove the key from `server-b`.
+
+### Same version on both servers
+
+The Factory versions on `server-a` and `server-b` must match (the export format is not negotiated). Update both plugin clones together; a workbench with an older `sf-status` fails its pickups.
+
+### Server column in the wave plan
+
+The wave plan gets an optional column `server`: the name of the server the strand runs on. An empty cell or a missing column means "pick-host": `sf-status pick-host --project <name> --short <short>` prints the server with the most free memory that passes the memory brake (exit 75 if none does; one notice per waiting phase). Rows of the release train, rollout, test-server and rollback always run on the own server (`server-a`), never on pick-host. The template `templates/server/wave-plan.md` is unchanged; add the column by hand. Adding it to a plan with approved rows changes every row, so run `sf-status wake fast-forward` once right after adding it, as for the `base` column.
+
+Commands that take the host:
+
+- `sf-status prepare --host <name> --project <name> --short <short> --branch <branch> [--base <base>]` creates the worktree `<folder>-<short>` on that server and prints its path (without `--host`: here).
+- `sf-status launch ... --host <name>` starts the strand there.
+- `sf-status deliver --host <name> ...` overrides the host of a follow-up; by default it goes to the host of the strand's start event.
+- `sf-status export --project <name> --since <n>` is what `server-a` runs over ssh on the workbench; `sf-status arrived` is a hidden helper used the same way (it checks over ssh whether a follow-up arrived).
+
+### Memory brake
+
+Before a strand starts, `launch` reads `MemAvailable` of the target server. Below `min_free_gb` (8 GB) it starts nothing and exits with 75: that is waiting, not an error, the supervisor tries again on the next run. Each accepted start reserves 5 GB for 10 minutes, so two simultaneous starts cannot both take the last free memory. If the memory cannot be read (empty or unreadable answer, ssh timeout), `launch` also starts nothing (message "cannot read free memory of <host>", exit 75) and the status board shows "unknown". `heavy-run.sh` waits for `min_free_gb` as well as for a free slot, says "waiting for free memory" once, and does not block when it cannot read `/proc/meminfo`.
+
+### Cleanup
+
+The cron run removes what finished strands leave behind. Only containers whose compose project equals `<project>-<short>` or starts with `<project>-<short>-` are touched; if several strands match, the longest name wins, and only that strand's state counts (state is its last start or report event; `done` and `blocked` mean finished). Also removed are testcontainers and ryuk containers older than 2 hours. The command is `docker rm -f` without volumes; foreign containers are never touched. This relies on the compose project name being the worktree folder name `<project>-<short>`, which holds when the basename of the project folder equals the project name. If your stack names its compose project differently, nothing is removed.
+
+### Workbench unreachable
+
+The notice "workbench unreachable" (after 2 failed pickups in a row) means: check `ssh <ssh-target> sf-status config name` by hand, the network, disk and memory of `server-b`. Strands there keep running; their events arrive when the pickup works again (`export` reports a reset if the event file there shrank, and `server-a` then reads it from the start without duplicates). Until then the board shows the last known state.
+
+### Way back
+
+Remove the `workbenches` entry from the configuration and empty the `server` column: everything runs locally as before. Let running strands on `server-b` finish first, or fetch them with `sf-status export`; their events stay in the event file on `server-a` (field `host`). `server-b` itself is not touched.
+
+Skills and rules outside this repository (for example project skills that start strands or roll out versions) are adapted separately; this guide does not change them.
 
 ## Switching off
 

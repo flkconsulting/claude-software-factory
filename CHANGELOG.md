@@ -2,6 +2,21 @@
 
 All notable changes to this project are documented in this file.
 
+## [Unreleased]
+
+### Added
+- Workbench (second server): `server.workbenches` and `server.name` in the configuration; `server-a` starts strands on a second server over ssh and collects their events, reports and memory every cron run (`sf-status export`, hidden helper `sf-status arrived`). The workbench never needs a key for `server-a`. Notice "workbench unreachable" after two failed pickups in a row.
+- Memory brake: `server.min_free_gb` (default 8) with a reservation of 5 GB for 10 minutes per start; memory per server on the status board.
+- `sf-status prepare --host ... --project ... --short ... --branch ... [--base ...]` creates a strand's worktree here or on a workbench.
+- Optional column `server` in the wave plan; an empty cell or a missing column picks a host (`pick-host`) by free memory. Train, rollout, test-server and rollback rows always use the own server.
+- Cleanup of containers of finished strands (compose project `<project>-<short>`) and of testcontainers/ryuk containers older than 2 hours.
+- `sf-status deliver --host` overrides the host of a follow-up.
+- Documentation: section "Workbench (second server)" in `docs/05-server-setup.md`.
+
+### Changed
+- `sf-status launch` ends with exit code 75 (waiting, no error) when the target server has too little free memory or its memory cannot be read.
+- `heavy-run.sh` waits for `min_free_gb` of free memory as well as for a free slot.
+
 ## [0.11.0]
 
 ### Added
