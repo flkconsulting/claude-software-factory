@@ -298,3 +298,44 @@ def test_follow_up_step_free_text_bounded(state):
         with pytest.raises(ValueError):
             events.append(state, "p", {"kind": "follow_up", "strand": "s1", "id": "f2", "on": "done",
                                        "who": "human", "step": bad})
+
+
+def test_append_picked_keeps_time_adds_host(state):
+    ev = {**_report("remote"), "time": "2026-01-02T03:04:05Z", "project": "p"}
+    now = datetime(2026, 1, 2, 4, 0, 0, tzinfo=timezone.utc)
+    stored = events.append_picked(state, "p", ev, "server-b", now)
+    assert stored["time"] == "2026-01-02T03:04:05Z"
+    assert stored["host"] == "server-b" and stored["picked_at"] == "2026-01-02T04:00:00Z"
+    got, _ = events.read(state, "p")
+    assert got == [stored]
+
+
+def test_append_picked_validates(state):
+    now = datetime(2026, 1, 2, 4, 0, 0, tzinfo=timezone.utc)
+    ev = {**_report("x"), "time": "2026-01-02T03:04:05Z", "project": "p"}
+    with pytest.raises(ValueError):
+        events.append_picked(state, "p", {**ev, "kind": "nope"}, "server-b", now)
+    with pytest.raises(ValueError):
+        events.append_picked(state, "p", ev, "Bad Host", now)
+    with pytest.raises(ValueError):
+        events.append_picked(state, "p", {**ev, "time": "yesterday"}, "server-b", now)
+    assert not (state / "events" / "p.jsonl").exists()
+
+
+def test_host_field_validated(state):
+    with pytest.raises(ValueError):
+        events.append(state, "p", {**_report(), "host": "Bad Host"})
+    with pytest.raises(ValueError):
+        events.append(state, "p", {**_report(), "picked_at": "later"})
+    stored = events.append(state, "p", {**_report(), "host": "server-b"})
+    assert stored["host"] == "server-b"
+    events.append(state, "p", {"kind": "start", "strand": "a", "topic": "t", "text": "x", "host": "server-b"})
+    events.append(state, "p", {"kind": "delivered", "strand": "a", "seq": 1, "host": "server-b"})
+
+
+def test_event_hash_ignores_host_and_picked_at():
+    ev = {**_report("é"), "time": "2026-01-02T03:04:05Z", "project": "p"}
+    h = events.event_hash(ev)
+    assert len(h) == 12
+    assert events.event_hash({**ev, "host": "server-b", "picked_at": "2026-01-02T04:00:00Z"}) == h
+    assert events.event_hash({**ev, "text": "other"}) != h

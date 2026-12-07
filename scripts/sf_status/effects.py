@@ -82,17 +82,56 @@ def git_remote_head(folder: Path, branch: str) -> str | None:
     return lines[0].split()[0] if lines and lines[0].split() else None
 
 
+def parse_panes(stdout: str) -> list[tuple[str, str]]:
+    """(session name, path of its first listed pane) from `#{session_name}|#{pane_current_path}` lines."""
+    out: dict[str, str] = {}
+    for line in stdout.splitlines():
+        name, sep, path = line.partition("|")
+        if sep and name and name not in out:
+            out[name] = path
+    return list(out.items())
+
+
 def tmux_sessions() -> list[tuple[str, str]]:
     """(session name, current path of its first pane); empty if tmux is missing or has no server."""
     r = _run(["tmux", "list-panes", "-a", "-F", "#{session_name}|#{pane_current_path}"])
     if r is None or r.returncode != 0:
         return []
-    out: dict[str, str] = {}
-    for line in r.stdout.splitlines():
-        name, sep, path = line.partition("|")
-        if sep and name and name not in out:
-            out[name] = path
-    return list(out.items())
+    return parse_panes(r.stdout)
+
+
+_SSH_OPTIONS = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=15"]
+
+
+def ssh(target: str, command: str, timeout: int = 30, stdin: str | None = None) -> tuple[int, str, str] | None:
+    """Run a command on another server; (exit code, stdout, stderr), None on timeout or if ssh cannot start.
+
+    `target` comes from the server config (no whitespace, no leading "-"); "--" ends the options anyway."""
+    argv = ["ssh", *_SSH_OPTIONS, "-o", "ServerAliveInterval=15", "--", target, command]
+    try:
+        kw = {} if stdin is None else {"input": stdin}
+        r = subprocess.run(argv, capture_output=True, text=True, timeout=timeout, **kw)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return r.returncode, r.stdout, r.stderr
+
+
+def scp(target: str, local: Path, remote_path: str, timeout: int = 30) -> bool:
+    """Copy one local file to `remote_path` on another server; False on any failure."""
+    argv = ["scp", *_SSH_OPTIONS, "--", str(local), f"{target}:{remote_path}"]
+    try:
+        r = subprocess.run(argv, capture_output=True, text=True, timeout=timeout)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return r.returncode == 0
+
+
+def remote_tmux_sessions(target: str) -> list[tuple[str, str]] | None:
+    """Like tmux_sessions() on another server; None if the server cannot be reached (no tmux server is [])."""
+    r = ssh(target, "tmux list-panes -a -F '#{session_name}|#{pane_current_path}' 2>/dev/null || true")
+    if r is None or r[0] != 0:
+        return None
+    return parse_panes(r[1])
 
 
 def capture_pane(session: str) -> str | None:
@@ -161,6 +200,34 @@ def _transcripts(session: str) -> list[Path]:
         if isinstance(sid, str) and re.fullmatch(r"[0-9A-Za-z-]+", sid):
             found += (base / "projects").glob(f"*/{sid}.jsonl")
     return found
+
+
+def last_transcript_message(session: str) -> str | None:
+    """Time (UTC ISO, `YYYY-MM-DDTHH:MM:SSZ`) of the newest message of the Claude Code sessions in a tmux
+    session; None if there is none or on any failure. Only the time leaves this function, never text."""
+    newest: datetime | None = None
+    try:
+        for path in _transcripts(session):
+            with open(path, "rb") as f:
+                f.seek(0, os.SEEK_END)
+                f.seek(max(0, f.tell() - 262144))
+                tail = f.read().decode("utf-8", errors="replace")
+            for line in reversed(tail.splitlines()):
+                try:
+                    record = json.loads(line)
+                    if not isinstance(record, dict) or record.get("type") not in ("user", "assistant"):
+                        continue
+                    stamp = datetime.fromisoformat(record["timestamp"].replace("Z", "+00:00"))
+                except (ValueError, KeyError, TypeError, AttributeError):
+                    continue
+                if stamp.tzinfo is None:
+                    stamp = stamp.replace(tzinfo=timezone.utc)
+                if newest is None or stamp > newest:
+                    newest = stamp
+                break
+    except (OSError, RuntimeError):
+        return None
+    return newest.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if newest else None
 
 
 def _typed_text(record: dict) -> str | None:

@@ -10,7 +10,7 @@ from dataclasses import fields
 from pathlib import Path
 from typing import Callable
 
-from . import approvals, brake, budget, checks, collect, effects, events, launch, nudge, page, planning, projects, render, review, supervisor, train, wake
+from . import approvals, brake, budget, checks, collect, effects, events, export, launch, nudge, page, planning, projects, render, review, supervisor, train, wake
 from .config import DEFAULT_STATE_DIR, ServerConfig, load_server_config
 from .page.config import PAGE_MODELS, SLUG_RE, load_page_config
 from .planning import load_releases, load_tickets
@@ -1193,6 +1193,24 @@ def _run_pick_host(args) -> int:
     return 0
 
 
+def _add_export(sub) -> None:
+    p = sub.add_parser("export", help="print events, reports, stall signals and memory of a project as one JSON object "
+                                      "(read only; a second server pulls it over ssh)")
+    p.add_argument("--project", required=True)
+    p.add_argument("--since", type=int, default=0, help="byte offset of the event file to read from")
+
+
+def _run_export(args) -> int:
+    cfg = _config()
+    if cfg is None:
+        return 1
+    project = _project(args.project, Path(cfg.state_dir))
+    if project is None:
+        return 1
+    print(json.dumps(export.build(cfg, project, max(args.since, 0)), sort_keys=True, ensure_ascii=False))
+    return 0
+
+
 def _add_deliver(sub) -> None:
     p = sub.add_parser("deliver", help="append a follow-up to the start file and point the strand to it")
     _common(p)
@@ -1375,6 +1393,7 @@ COMMANDS: dict[str, tuple[Callable, Callable[[argparse.Namespace], int]]] = {
     "supervise": (_add_supervise, _run_supervise),
     "launch": (_add_launch, _run_launch),
     "pick-host": (_add_pick_host, _run_pick_host),
+    "export": (_add_export, _run_export),
     "deliver": (_add_deliver, _run_deliver),
     "local": (_add_local, _run_local),
     "page": (_add_page, _run_page),

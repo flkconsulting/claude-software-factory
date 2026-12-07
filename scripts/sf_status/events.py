@@ -2,6 +2,7 @@
 
 Readers keep a byte offset per project in markers/<reader>.json.
 """
+import hashlib
 import json
 import os
 import re
@@ -60,6 +61,8 @@ SCHEMA: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
     "quota": (("text",), ()),
     "tomorrow": (("lines",), ()),
 }
+COMMON_FIELDS = ("kind", "strand", "time", "project", "host", "picked_at")  # host, picked_at: optional on every kind
+TIME_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
 ID_FIELDS = ("id", "question_id", "request_id", "follow_up_id")
 
 
@@ -85,9 +88,13 @@ def _validate(project: str, event: dict) -> None:
     for name in required:
         if name not in event:
             raise ValueError(f"event kind {kind!r} needs field {name!r}")
-    extra = set(event) - set(required) - set(optional) - {"kind", "strand", "time", "project"}
+    extra = set(event) - set(required) - set(optional) - set(COMMON_FIELDS)
     if extra:
         raise ValueError(f"unexpected fields for {kind!r}: {', '.join(sorted(extra))}")
+    if "host" in event and not valid_id(event["host"]):
+        raise ValueError(f"invalid host: {event['host']!r}")
+    if "picked_at" in event and not (isinstance(event["picked_at"], str) and TIME_RE.fullmatch(event["picked_at"])):
+        raise ValueError(f"invalid picked_at: {event['picked_at']!r}")
     for name in ID_FIELDS:
         if name in event and not valid_id(event[name]):
             raise ValueError(f"invalid id in field {name!r}: {event[name]!r}")
@@ -235,6 +242,11 @@ def append(state_dir: Path, project: str, event: dict, now: datetime | None = No
     _validate(project, event)
     now = now or datetime.now(timezone.utc)
     stored = {**event, "time": now.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "project": project}
+    _write_line(state_dir, project, stored)
+    return stored
+
+
+def _write_line(state_dir: Path, project: str, stored: dict) -> None:
     raw = (json.dumps(stored, sort_keys=True, ensure_ascii=False) + "\n").encode("utf-8")
     if len(raw) > MAX_LINE:
         raise ValueError(f"event too long ({len(raw)} bytes, at most {MAX_LINE}); shorten the text")
@@ -246,7 +258,24 @@ def append(state_dir: Path, project: str, event: dict, now: datetime | None = No
             raise OSError("event written only partially")
     finally:
         os.close(fd)
+
+
+def append_picked(state_dir: Path, project: str, event: dict, host: str, now: datetime) -> dict:
+    """Append an event picked up from another server: its `time` stays, `host` and `picked_at` are added and
+    `project` is the local project name (the other server may call it differently)."""
+    if not (isinstance(event.get("time"), str) and TIME_RE.fullmatch(event["time"])):
+        raise ValueError(f"invalid time: {event.get('time')!r}")
+    stored = {**event, "project": project, "host": host,
+              "picked_at": now.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
+    _validate(project, stored)
+    _write_line(state_dir, project, stored)
     return stored
+
+
+def event_hash(event: dict) -> str:
+    """12 hex digits identifying an event independent of where it is stored (ignores host and picked_at)."""
+    plain = {k: v for k, v in event.items() if k not in ("host", "picked_at")}
+    return hashlib.sha1(json.dumps(plain, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()[:12]
 
 
 def read(state_dir: Path, project: str, offset: int = 0) -> tuple[list[dict], int]:

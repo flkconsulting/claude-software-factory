@@ -62,3 +62,69 @@ def _no_real_claude(request, monkeypatch):
         return real_run(argv, *args, **kwargs)
 
     monkeypatch.setattr("sf_status.page.claude.subprocess.run", guard)
+
+
+@pytest.fixture(autouse=True)
+def _no_real_ssh(monkeypatch):
+    """No test may start the real `ssh`, `scp` or `docker`; use fake_ssh or replace the effect."""
+    import subprocess
+    real_run, real_popen = subprocess.run, subprocess.Popen
+
+    def blocked(argv) -> bool:
+        first = argv if isinstance(argv, (str, bytes, Path)) else (argv[0] if argv else "")
+        return Path(str(first)).name in ("ssh", "scp", "docker")
+
+    def run_guard(argv, *args, **kwargs):
+        if blocked(argv):
+            raise AssertionError(f"test reached subprocess for {argv[0]!r}; use fake_ssh or replace the effect")
+        return real_run(argv, *args, **kwargs)
+
+    class PopenGuard(real_popen):
+        def __init__(self, argv, *args, **kwargs):
+            if blocked(argv):
+                raise AssertionError(f"test reached subprocess for {argv[0]!r}; use fake_ssh or replace the effect")
+            super().__init__(argv, *args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", run_guard)
+    monkeypatch.setattr(subprocess, "Popen", PopenGuard)
+
+
+class FakeSsh:
+    """Recorder replacing effects.ssh/scp/remote_tmux_sessions.
+
+    `routes[target]` is called as route(command, stdin) and returns (exit code, stdout, stderr) or None
+    (timeout); a target without a route behaves like a timeout. `calls` holds every call as a tuple
+    (kind, target, ...): ("ssh", target, command, stdin), ("scp", target, local, remote_path),
+    ("tmux", target)."""
+
+    def __init__(self):
+        self.routes: dict = {}
+        self.calls: list[tuple] = []
+        self.sessions: dict[str, list[tuple[str, str]] | None] = {}  # target -> remote_tmux_sessions result
+
+    def ssh(self, target, command, timeout=30, stdin=None):
+        self.calls.append(("ssh", target, command, stdin))
+        route = self.routes.get(target)
+        return route(command, stdin) if route else None
+
+    def scp(self, target, local, remote_path, timeout=30):
+        self.calls.append(("scp", target, local, remote_path))
+        route = self.routes.get(target)
+        if route is None:
+            return False
+        result = route(f"scp {remote_path}", None)
+        return result is not None and result[0] == 0
+
+    def remote_tmux_sessions(self, target):
+        self.calls.append(("tmux", target))
+        return self.sessions.get(target)
+
+
+@pytest.fixture
+def fake_ssh(monkeypatch) -> FakeSsh:
+    from sf_status import effects
+    fake = FakeSsh()
+    monkeypatch.setattr(effects, "ssh", fake.ssh)
+    monkeypatch.setattr(effects, "scp", fake.scp)
+    monkeypatch.setattr(effects, "remote_tmux_sessions", fake.remote_tmux_sessions)
+    return fake

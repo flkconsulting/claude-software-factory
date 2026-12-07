@@ -1,3 +1,4 @@
+import json
 import subprocess
 
 from sf_status import effects
@@ -109,3 +110,82 @@ def test_failed_commit_leaves_index_clean(tmp_path):
     assert staged == ""
     (work / "a.txt").write_bytes(original)
     assert effects.git_path_clean(work, "a.txt") is True
+
+
+def test_ssh_argv_and_timeout(monkeypatch):
+    seen = []
+
+    def fake_run(argv, **kw):
+        seen.append((argv, kw))
+        return subprocess.CompletedProcess(argv, 3, "out", "err")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    assert effects.ssh("user@server-b", "echo hi", timeout=7, stdin="data") == (3, "out", "err")
+    argv, kw = seen[0]
+    assert argv[0] == "ssh" and "BatchMode=yes" in argv
+    assert argv[-3:] == ["--", "user@server-b", "echo hi"]
+    assert kw["timeout"] == 7 and kw["input"] == "data"
+
+    def timeout_run(argv, **kw):
+        raise subprocess.TimeoutExpired(argv, 7)
+
+    monkeypatch.setattr(subprocess, "run", timeout_run)
+    assert effects.ssh("user@server-b", "x") is None
+
+    def oserror_run(argv, **kw):
+        raise OSError("no ssh")
+
+    monkeypatch.setattr(subprocess, "run", oserror_run)
+    assert effects.ssh("user@server-b", "x") is None
+
+
+def test_scp_argv(monkeypatch, tmp_path):
+    seen = []
+    monkeypatch.setattr(subprocess, "run", lambda argv, **kw: seen.append(argv) or subprocess.CompletedProcess(argv, 0, "", ""))
+    assert effects.scp("user@server-b", tmp_path / "f.png", "/home/user/f.png") is True
+    assert seen[0][0] == "scp" and "BatchMode=yes" in seen[0]
+    assert seen[0][-3:] == ["--", str(tmp_path / "f.png"), "user@server-b:/home/user/f.png"]
+    monkeypatch.setattr(subprocess, "run", lambda argv, **kw: subprocess.CompletedProcess(argv, 1, "", "no"))
+    assert effects.scp("user@server-b", tmp_path / "f.png", "/home/user/f.png") is False
+
+
+def test_parse_panes():
+    out = "proj-a-x|/home/user/a\nproj-a-x|/home/user/b\nbad line\n|/p\nproj-a-y|/home/user/c\n"
+    assert effects.parse_panes(out) == [("proj-a-x", "/home/user/a"), ("proj-a-y", "/home/user/c")]
+    assert effects.parse_panes("") == []
+
+
+def test_remote_tmux_sessions(monkeypatch):
+    calls = []
+
+    def fake(target, command, timeout=30, stdin=None):
+        calls.append((target, command))
+        return (0, "proj-a-x|/home/user/a\n", "")
+
+    monkeypatch.setattr(effects, "ssh", fake)
+    assert effects.remote_tmux_sessions("user@server-b") == [("proj-a-x", "/home/user/a")]
+    assert calls[0][0] == "user@server-b" and "tmux list-panes" in calls[0][1]
+    monkeypatch.setattr(effects, "ssh", lambda *a, **k: None)
+    assert effects.remote_tmux_sessions("user@server-b") is None
+    monkeypatch.setattr(effects, "ssh", lambda *a, **k: (255, "", "refused"))
+    assert effects.remote_tmux_sessions("user@server-b") is None
+
+
+def test_guard_blocks_real_ssh():
+    import pytest
+    with pytest.raises(AssertionError):
+        subprocess.run(["ssh", "-V"])
+
+
+def test_last_transcript_message_returns_only_time(tmp_path, monkeypatch):
+    f = tmp_path / "t.jsonl"
+    lines = [
+        {"type": "user", "timestamp": "2026-01-02T03:00:00.000Z", "message": {"content": "SECRET one"}},
+        {"type": "assistant", "timestamp": "2026-01-02T03:04:05.123Z", "message": {"content": "SECRET two"}},
+        {"type": "summary", "timestamp": "2026-01-02T09:00:00.000Z"},
+    ]
+    f.write_text("\n".join(json.dumps(x) for x in lines) + "\nnot json\n", encoding="utf-8")
+    monkeypatch.setattr(effects, "_transcripts", lambda session: [f])
+    assert effects.last_transcript_message("proj-a-x") == "2026-01-02T03:04:05Z"
+    monkeypatch.setattr(effects, "_transcripts", lambda session: [])
+    assert effects.last_transcript_message("proj-a-x") is None
