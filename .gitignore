@@ -8,3 +8,4 @@ plugins/*/.claude-plugin/types/
 plugins/*/tsconfig.json
 watcher/node_modules/
 watcher/dist/
+merken.txt
