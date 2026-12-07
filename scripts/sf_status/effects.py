@@ -109,9 +109,10 @@ def ssh(target: str, command: str, timeout: int = 30, stdin: str | None = None) 
     `target` comes from the server config (no whitespace, no leading "-"); "--" ends the options anyway."""
     argv = ["ssh", *_SSH_OPTIONS, "-o", "ServerAliveInterval=15", "--", target, command]
     try:
-        kw = {} if stdin is None else {"input": stdin}
-        r = subprocess.run(argv, capture_output=True, text=True, timeout=timeout, **kw)
-    except (OSError, subprocess.SubprocessError):
+        kw = {"stdin": subprocess.DEVNULL} if stdin is None else {"input": stdin}  # never read the caller's stdin
+        r = subprocess.run(argv, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                           timeout=timeout, **kw)
+    except (OSError, ValueError, subprocess.SubprocessError):
         return None
     return r.returncode, r.stdout, r.stderr
 
@@ -120,8 +121,9 @@ def scp(target: str, local: Path, remote_path: str, timeout: int = 30) -> bool:
     """Copy one local file to `remote_path` on another server; False on any failure."""
     argv = ["scp", *_SSH_OPTIONS, "--", str(local), f"{target}:{remote_path}"]
     try:
-        r = subprocess.run(argv, capture_output=True, text=True, timeout=timeout)
-    except (OSError, subprocess.SubprocessError):
+        r = subprocess.run(argv, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                           timeout=timeout, stdin=subprocess.DEVNULL)
+    except (OSError, ValueError, subprocess.SubprocessError):
         return False
     return r.returncode == 0
 

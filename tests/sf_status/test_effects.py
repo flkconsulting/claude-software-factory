@@ -189,3 +189,20 @@ def test_last_transcript_message_returns_only_time(tmp_path, monkeypatch):
     assert effects.last_transcript_message("proj-a-x") == "2026-01-02T03:04:05Z"
     monkeypatch.setattr(effects, "_transcripts", lambda session: [])
     assert effects.last_transcript_message("proj-a-x") is None
+
+
+def test_ssh_and_scp_survive_undecodable_output(monkeypatch, tmp_path):
+    def bad_run(argv, **kw):
+        raise UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte")
+
+    monkeypatch.setattr(subprocess, "run", bad_run)
+    assert effects.ssh("user@server-b", "x") is None
+    assert effects.scp("user@server-b", tmp_path / "f", "/home/user/f") is False
+
+
+def test_ssh_without_stdin_uses_devnull(monkeypatch):
+    seen = []
+    monkeypatch.setattr(subprocess, "run", lambda argv, **kw: seen.append(kw) or subprocess.CompletedProcess(argv, 0, "", ""))
+    effects.ssh("user@server-b", "x")
+    assert seen[0]["stdin"] == subprocess.DEVNULL and "input" not in seen[0]
+    assert seen[0]["errors"] == "replace"

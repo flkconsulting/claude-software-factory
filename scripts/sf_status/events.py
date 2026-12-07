@@ -262,7 +262,9 @@ def _write_line(state_dir: Path, project: str, stored: dict) -> None:
 
 def append_picked(state_dir: Path, project: str, event: dict, host: str, now: datetime) -> dict:
     """Append an event picked up from another server: its `time` stays, `host` and `picked_at` are added and
-    `project` is the local project name (the other server may call it differently)."""
+    `project` is the local project name (the other server may call it differently).
+    Raises ValueError if the event is invalid or the line exceeds MAX_LINE after adding host and picked_at
+    (callers skip the event and log it)."""
     if not (isinstance(event.get("time"), str) and TIME_RE.fullmatch(event["time"])):
         raise ValueError(f"invalid time: {event.get('time')!r}")
     stored = {**event, "project": project, "host": host,
