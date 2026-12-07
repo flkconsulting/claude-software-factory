@@ -44,7 +44,7 @@ General rules for this command:
 
 8. **Server checks (variant B only).** Check with `command -v` for `tmux`, `crontab` and `flock` and for `sf-status` on the `PATH`. This command never installs anything: for each missing item print one line with its purpose and the install hint from `docs/05-server-setup.md`, and stop here until the required items exist. On macOS, `flock` comes from `util-linux`, and `readlink -f` needs macOS 12.3 or newer.
 
-9. **Server settings (variant B only).** Propose the section `server` of `~/.claude/software-factory.json` as a diff (the general rule for `~/.claude/` applies). Show `"enabled": true` and `"supervisor": false` and name the other defaults (stall 45 minutes, 2 heavy-run slots, 4 strands, state folder `~/.claude/software-factory/server`); change a value only if the user asks.
+9. **Server settings (variant B only).** Propose the section `server` of `~/.claude/software-factory.json` as a diff (the general rule for `~/.claude/` applies). Show `"enabled": true` and `"supervisor": false` and name the other defaults (stall 45 minutes, 2 heavy-run slots, 4 strands, state folder `~/.claude/software-factory/server`); Ask whether this machine is a main server; show `"role": "main"` or `"role": "local"` in the diff. Change any other value only if the user asks.
 
 10. **Register the project (variant B only).** Propose `sf-status project add <name> --title <title> --folder <project-folder>`, with `--main-branch`, `--supervisor` and `--never-touch` as needed, built from the confirmed project facts. Run it only after the user agrees. If it refuses because the pre-push hook with `gitleaks` is missing, report that and let the user fix it; do not write the hook yourself.
 

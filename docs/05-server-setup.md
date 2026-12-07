@@ -166,6 +166,7 @@ The `server` section of `~/.claude/software-factory.json` (defaults and validati
 | `auto_compact_window` | `200000` | Value of `CLAUDE_CODE_AUTO_COMPACT_WINDOW` for strands started by `launch`. `launch` also sets `CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false`: a strand shows no grey input suggestion, which a plain `tmux capture-pane` (without `-e`) would show like typed but unsent text. |
 | `state_dir` | `~/.claude/software-factory/server` | State folder (`<state-dir>` in this guide); an absolute path or one starting with `~/`. |
 | `name` | `local` | This server's name in the `server` column of the wave plan and in the `host` field of events. Letters, digits, `-`, `_`; must differ from every workbench name. |
+| `role` | `local` | `main` for a main server (1–n per setup, each with 0–n workbenches), `local` for a local installation and everything else. Only `main` checks where Docker keeps its data (see "Docker data on a data disk"). |
 | `min_free_gb` | `8` | Free memory (`MemAvailable`) in GB a server must have before `launch` starts a strand or `heavy-run.sh` starts a heavy run on it. |
 | `workbenches` | none | List of second servers (see "Workbench (second server)"). Each entry has `name`, `ssh`, `project`, `clone` (absolute path of the project clone on the workbench) and optionally `remote` (the `sf-status` command there, default `sf-status`). Invalid entries are ignored; without the key everything runs locally. |
 

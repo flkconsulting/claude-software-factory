@@ -8,6 +8,7 @@ from .events import ID_RE
 
 DEFAULT_STATE_DIR = "~/.claude/software-factory/server"
 SUPERVISOR_MODELS = ("haiku", "sonnet", "opus")
+ROLES = ("main", "local")
 REMOTE_RE = re.compile(r"^[A-Za-z0-9_./~][A-Za-z0-9_./~-]*$")  # no leading "-": never an option
 
 
@@ -39,6 +40,7 @@ class ServerConfig:
     auto_compact_window: int = 200000
     state_dir: Path = Path(DEFAULT_STATE_DIR)
     name: str = "local"  # this server's name in the "server" column
+    role: str = "local"  # "main" = main server (checks Docker data location), "local" = everything else
     min_free_gb: int = 8
     workbenches: tuple[Workbench, ...] = ()
 
@@ -85,6 +87,8 @@ def _workbenches(value, own_name: str) -> tuple[Workbench, ...]:
 
 def _valid(name: str, value, default, home: Path):
     """Return the validated value or None if it is invalid."""
+    if name == "role":
+        return value if isinstance(value, str) and value in ROLES else None
     if isinstance(default, bool):
         return value if isinstance(value, bool) else None
     if isinstance(default, int):
