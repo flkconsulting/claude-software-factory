@@ -554,7 +554,7 @@ Occasion: one server runs out of memory when several strands and test stacks run
 ]
 ```
 
-`ssh` must be a key-based login that works without a prompt (`BatchMode`). Strand slots are counted per server: `server.max_strands` of the main server and the optional key `max_strands` of a workbench entry (default 4; an invalid value counts as 4) each limit the running strands on that server over all projects. When the target server is full, `launch` starts nothing and exits with 75 (notice "<short>: waiting for a free slot", mark `markers/slots.json`; the supervisor tries again on the next run). `pick-host` only chooses a host that has a free slot and passes the memory brake; a workbench whose tmux listing cannot be read is never chosen, and if no host qualifies it exits with 75. The status board shows `n/m` strands per server (`?/m` while a workbench cannot be read).
+`ssh` must be a key-based login that works without a prompt (`BatchMode`). Strand slots are counted per server: `server.max_strands` of the main server and the optional key `max_strands` of a workbench entry (default 4; an invalid value counts as 4) each limit the running strands on that server over all projects. When the target server is full, `launch` starts nothing and exits with 75 (notice "<short>: waiting for a free slot", mark `markers/slots.json`; the supervisor tries the row again when a `done:` or `blocked:` trigger frees a slot). `pick-host` only chooses a host that has a free slot and passes the memory brake; a workbench whose tmux listing cannot be read is never chosen, and if no host qualifies it exits with 75. The status board shows `n/m` strands per server (`?/m` while a workbench cannot be read).
 
 ```json
 {"name": "server-b", "ssh": "<ssh-target>", "project": "proj-a", "clone": "/home/user/proj-a", "max_strands": 6}
@@ -584,7 +584,7 @@ Only `server-a` writes a phone page. If `server-b` has its own `page` section (f
 
 ### Server column in the wave plan
 
-The wave plan gets an optional column `server`: the name of the server the strand runs on. An empty cell or a missing column means "pick-host": `sf-status pick-host --project <name> --short <short>` prints the server with the most free memory that passes the memory brake (exit 75 if none does; one notice per waiting phase). Rows of the release train, rollout, test-server and rollback always run on the own server (`server-a`), never on pick-host. The template `templates/server/wave-plan.md` is unchanged; add the column by hand. Adding it to a plan with approved rows changes every row, so run `sf-status wake fast-forward` once right after adding it, as for the `base` column.
+The wave plan gets an optional column `server`: the name of the server the strand runs on. An empty cell or a missing column means "pick-host": `sf-status pick-host --project <name> --short <short>` prints the server that has a free strand slot and, among those, the most free memory that passes the memory brake (exit 75 if none does; one notice per waiting phase). Rows of the release train, rollout, test-server and rollback always run on the own server (`server-a`), never on pick-host: the supervisor starts these rows with `launch --host server-a --slot test` (one extra slot, see "Extra slot for a test"). The template `templates/server/wave-plan.md` is unchanged; add the column by hand. Adding it to a plan with approved rows changes every row, so run `sf-status wake fast-forward` once right after adding it, as for the `base` column.
 
 Commands that take the host:
 

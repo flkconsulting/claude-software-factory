@@ -1,5 +1,6 @@
 """Strand slots per server: capacity, running strands and whether one more may start."""
 import dataclasses
+import os
 
 from . import collect
 from .config import ServerConfig, find_workbench
@@ -18,6 +19,8 @@ def used(cfg: ServerConfig, items: list[Project], host: str, listing: list[tuple
     """Running strands on `host`: all projects on the main server, the workbench's project on a workbench."""
     state_dir = cfg.state_dir
     if host == cfg.name:
+        # tmux reports resolved paths; a registration made with a symlinked folder must still match
+        items = [dataclasses.replace(p, folder=os.path.realpath(p.folder)) for p in items]
         return sum(len(collect.running_strand_sessions(items, p.name, state_dir, listing)) for p in items)
     wb = find_workbench(cfg, host)
     if wb is None:

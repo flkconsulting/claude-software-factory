@@ -333,8 +333,9 @@ def pick(tmp_path, monkeypatch, fake_ssh):
         ]}}), encoding="utf-8")
     (sdir / "server").mkdir()
     (sdir / "server" / "projects.json").write_text(json.dumps({"projects": [
-        {"name": "proj-a", "title": "Proj A", "folder": "/home/user/repo"}]}), encoding="utf-8")
+        {"name": "proj-a", "title": "Proj A", "folder": str(tmp_path / "repo")}]}), encoding="utf-8")
     state = types_ns()
+    state.folder = str(tmp_path / "repo")
     state.mem = {"server-a": 10, "server-b": 20, "server-c": None, "server-d": 99}
     state.sessions = []
     monkeypatch.setattr(effects, "tmux_sessions", lambda: list(state.sessions))
@@ -383,7 +384,7 @@ def test_pick_host_wait_notice_once_per_phase(pick, capsys):
 
 
 def _fill_main(pick, n=4):
-    pick.sessions = [(f"proj-a-m{i}", f"/home/user/repo-m{i}") for i in range(n)]
+    pick.sessions = [(f"proj-a-m{i}", f"{pick.folder}-m{i}") for i in range(n)]
 
 
 def test_pick_host_skips_full_main(pick, capsys):
@@ -623,3 +624,9 @@ def test_local_result_mirror_failure_is_only_a_warning(env, fake_ssh, remote, ca
     fake_ssh.routes[TARGET] = lambda command, stdin: (1, "", "no request")
     launch.mirror_local_result(env.cfg, env.project, "alpha", "alpha-l1", "ok", "fine")
     assert "could not close the local request alpha-l1 on server-b" in capsys.readouterr().err
+
+
+def test_pick_host_invalid_project_name_fails_cleanly(pick, capsys):
+    assert cli.main(["pick-host", "--project", "Bad Name/..", "--short", "alpha"]) == 1
+    err = capsys.readouterr().err
+    assert err.startswith("sf-status: ") and "Traceback" not in err

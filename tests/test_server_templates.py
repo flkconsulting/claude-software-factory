@@ -283,6 +283,7 @@ def test_supervisor_task_mentions_prepare_pick_host_and_train_binding():
     assert "git worktree add -b" not in text
     assert "always use `--host <own> --slot test` (one extra slot above `max_strands`), never `pick-host`" in text
     assert "Exit 75 means no free slot or the memory brake" in text
+    assert "--host <h> [--slot test] --worktree" in text
 
 
 def test_template_has_only_neutral_names():

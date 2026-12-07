@@ -159,9 +159,11 @@ def _brake(cfg: ServerConfig, state_dir: Path, host: str, wb: Workbench | None,
 
 def _wait(cfg: ServerConfig, project: Project, short: str, result: brake.BrakeResult | None,
           slot_full: str | None) -> int:
-    """Exit 75 of a start that has to wait: report why and keep the mark of that kind."""
+    """Exit 75 of a start that has to wait: report why and keep the mark of that kind, clear the other."""
     print(f"sf-status: {slot_full or result.reason}", file=sys.stderr)
-    record_wait(cfg, project.name, short, True, kind="slot" if slot_full else "memory")
+    kind = "slot" if slot_full else "memory"
+    record_wait(cfg, project.name, short, True, kind=kind)
+    record_wait(cfg, project.name, short, False, kind="memory" if slot_full else "slot")
     return brake.EXIT_WAIT
 
 

@@ -50,3 +50,13 @@ def test_free(tmp_path):
     assert slots.free(cfg, items, "server-a", None) is False
     assert slots.free(cfg, items, "server-a", two, extra=1) is True
     assert slots.free(cfg, items, "server-a", three, extra=1) is False
+
+
+def test_used_main_counts_symlinked_registration(tmp_path):
+    real = tmp_path / "real"
+    real.mkdir()
+    link = tmp_path / "link"
+    link.symlink_to(real)
+    items = [Project("proj-a", "A", str(link))]
+    listing = [("proj-a-s1", str(real) + "-s1")]  # tmux reports resolved paths
+    assert slots.used(_cfg(tmp_path), items, "server-a", listing) == 1

@@ -1225,6 +1225,9 @@ def _run_pick_host(args) -> int:
     cfg = _config()
     if cfg is None:
         return 1
+    if not events.valid_id(args.project):
+        print(f"sf-status: invalid project id {args.project!r}", file=sys.stderr)
+        return 1
     state_dir = Path(cfg.state_dir)
     now = effects.now()
     items = projects.load(state_dir)

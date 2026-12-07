@@ -208,6 +208,23 @@ def test_slot_wait_notice_once_and_no_memory_mark(cfg, project, worktree, fake, 
     assert "demo/alpha" not in json.loads((state / "markers" / "slots.json").read_text())
 
 
+def test_slot_wait_clears_memory_mark_and_back(cfg, project, worktree, fake, tmp_path):
+    cfg = dataclasses.replace(cfg, max_strands=1)
+    start_file(cfg)
+    state = Path(cfg.state_dir)
+    launch.record_wait(cfg, "demo", "alpha", True, kind="memory")
+    assert json.loads((state / "markers" / "brake.json").read_text()) == {"demo/alpha": True}
+    fake.sessions = [("demo-one", str(tmp_path / "repo-one"))]
+    assert launch.launch(cfg, project, "alpha", "sonnet", worktree, "t") == 75
+    assert "demo/alpha" not in json.loads((state / "markers" / "brake.json").read_text())
+    assert json.loads((state / "markers" / "slots.json").read_text()) == {"demo/alpha": True}
+    fake.sessions = []
+    fake.meminfo = "MemTotal: 33554432 kB\nMemAvailable: 1048576 kB\n"  # 1 GB: memory brake
+    assert launch.launch(cfg, project, "alpha", "sonnet", worktree, "t") == 75
+    assert "demo/alpha" not in json.loads((state / "markers" / "slots.json").read_text())
+    assert json.loads((state / "markers" / "brake.json").read_text()) == {"demo/alpha": True}
+
+
 def test_test_slot_one_over_max(cfg, project, worktree, fake, tmp_path):
     cfg = dataclasses.replace(cfg, max_strands=2)
     start_file(cfg)
