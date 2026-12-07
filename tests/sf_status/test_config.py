@@ -192,3 +192,17 @@ def test_role_main_accepted_invalid_falls_back(tmp_path):
     assert load_server_config(tmp_path).role == "local"
     write_cfg(tmp_path, {"server": {"role": 1}})
     assert load_server_config(tmp_path).role == "local"
+
+
+def test_workbench_max_strands_default_and_invalid(tmp_path):
+    values = [None, 2, 0, -1, "3", True]
+    entries = []
+    for i, v in enumerate(values):
+        e = {**WB, "name": f"server-{i}"}
+        if v is not None:
+            e["max_strands"] = v
+        entries.append(e)
+    write_cfg(tmp_path, {"server": {"workbenches": entries}})
+    c = load_server_config(tmp_path)
+    assert [w.name for w in c.workbenches] == [f"server-{i}" for i in range(len(values))]
+    assert [w.max_strands for w in c.workbenches] == [4, 2, 4, 4, 4, 4]

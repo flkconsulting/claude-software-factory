@@ -19,6 +19,7 @@ class Workbench:
     project: str
     clone: Path
     remote: str = "sf-status"
+    max_strands: int = 4
 
 
 @dataclass(frozen=True)
@@ -81,7 +82,10 @@ def _workbenches(value, own_name: str) -> tuple[Workbench, ...]:
         if not ok:
             continue
         seen.add(name)
-        result.append(Workbench(name, ssh, project, Path(clone), remote))
+        limit = e.get("max_strands")
+        if not (isinstance(limit, int) and not isinstance(limit, bool) and limit > 0):
+            limit = 4
+        result.append(Workbench(name, ssh, project, Path(clone), remote, limit))
     return tuple(result)
 
 
