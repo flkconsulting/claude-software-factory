@@ -14,9 +14,14 @@ REAL_BUILDER_PRUNE, REAL_ROOT_DIR = effects.docker_builder_prune, effects.docker
 NOW = datetime(2026, 12, 7, 12, 0, tzinfo=timezone.utc)
 
 
-def c(cid, project="", image="img", age_h=0.0, name=None):
+def c(cid, project="", image="img", age_h=0.0, name=None, image_id=""):
     created = (NOW - timedelta(hours=age_h)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    return {"id": cid, "name": name or cid, "project": project, "image": image, "created": created}
+    return {"id": cid, "name": name or cid, "project": project, "image": image, "created": created,
+            "image_id": image_id}
+
+
+def img(repo, tag, iid="sha256:x"):
+    return {"repo": repo, "tag": tag, "id": iid}
 
 
 def ids(plan_result):
@@ -80,12 +85,29 @@ def env(tmp_path):
 
 
 class FakeDocker:
-    def __init__(self, monkeypatch, listing=None, rm_ok=True):
+    def __init__(self, monkeypatch, listing=None, rm_ok=True, images=None, builder=None, rmi_ok=True):
         self.listing = listing if listing is not None else {}
         self.rm_ok = rm_ok
         self.rm_calls = []
+        self.images = images if images is not None else {}
+        self.rmi_ok = rmi_ok
+        self.builder = builder
+        self.rmi_calls = []
+        self.prune_calls = []
+        monkeypatch.setattr(effects, "docker_images", lambda host=None: self.images.get(host.name if host else None))
+        monkeypatch.setattr(effects, "docker_rmi", self._rmi)
+        monkeypatch.setattr(effects, "docker_image_prune", self._prune)
+        monkeypatch.setattr(effects, "docker_builder_prune", lambda host=None: self.builder)
         monkeypatch.setattr(effects, "docker_ps", lambda host=None: self.listing.get(host.name if host else None))
         monkeypatch.setattr(effects, "docker_rm", self._rm)
+
+    def _rmi(self, refs, host=None):
+        self.rmi_calls.append((host.name if host else None, list(refs)))
+        return self.rmi_ok
+
+    def _prune(self, host=None):
+        self.prune_calls.append(host.name if host else None)
+        return True
 
     def _rm(self, ids_, host=None):
         self.rm_calls.append((host.name if host else None, list(ids_)))
@@ -306,3 +328,88 @@ def test_delivery_to_a_blocked_strand_reopens_only_that_strand(tmp_path):
     events.append(tmp_path, "proj-a", {"kind": "report", "strand": "beta", "state": "done", "text": "x"})
     events.append(tmp_path, "proj-a", {"kind": "delivered", "strand": "alpha", "seq": 1})
     assert cleanup.strand_states(tmp_path, "proj-a") == {"alpha": "running", "beta": "done"}
+
+
+def _plan(images, containers=(), strands=None, foreign=None):
+    used = cleanup.in_use(images, list(containers))
+    return cleanup.strand_image_plan(images, used, "proj-a", strands or {"alpha": "done"}, foreign)
+
+
+def test_strand_image_of_done_strand_removed_release_and_probe_kept():
+    images = [img("repo", "proj-a-alpha", "1"), img("repo", "2.1.1", "2"), img("repo", "probe", "3"),
+              img("repo", "lokal", "4")]
+    assert _plan(images) == ["repo:proj-a-alpha"]
+
+
+def test_strand_image_of_running_strand_kept():
+    assert _plan([img("repo", "proj-a-beta")], strands={"beta": "running"}) == []
+
+
+def test_strand_image_longest_match_and_foreign_project():
+    got = _plan([img("repo", "proj-a-x-y")], strands={"x": "done"}, foreign={"proj-a-x-y": "running"})
+    assert got == []
+
+
+def test_image_used_by_stopped_container_kept():
+    assert _plan([img("repo", "proj-a-alpha", "sha256:X")], [c("1", image_id="sha256:X")]) == []
+
+
+def test_all_tags_of_a_used_id_kept():
+    images = [img("repo", "proj-a-alpha", "sha256:X"), img("repo", "2.1.1", "sha256:X")]
+    assert _plan(images, [c("1", image="repo:2.1.1")]) == []
+
+
+def test_in_use_matching_rules():
+    images = [img("repo", "latest", "sha256:abcdef"), img("other", "1", "sha256:123456")]
+    assert cleanup.in_use(images, [c("1", image="repo")]) == {"sha256:abcdef"}
+    assert cleanup.in_use(images, [c("1", image="123456")]) == {"sha256:123456"}
+    assert cleanup.in_use(images, [c("1", image="other")]) == set()
+
+
+def test_none_tags_never_planned():
+    assert _plan([img("<none>", "<none>"), img("repo", "<none>")]) == []
+    assert cleanup.test_image_plan([img("<none>", "<none>")], set()) == []
+
+
+def test_test_tags_keep_newest_numerically():
+    images = [img("repo", t, str(i)) for i, t in enumerate(
+        ["3.0.0-test.9", "3.0.0-test.10", "3.0.0-test.2", "3.1.0-test.1", "2.1.1"])]
+    assert cleanup.test_image_plan(images, set()) == ["repo:3.0.0-test.9", "repo:3.0.0-test.2"]
+
+
+def test_test_tags_grouped_per_repository():
+    assert cleanup.test_image_plan([img("a", "3.0.0-test.1"), img("b", "3.0.0-test.2")], set()) == []
+
+
+def test_run_removes_images_after_containers_and_notices(env, monkeypatch):
+    cfg, projects, state = env
+    fake = FakeDocker(monkeypatch, {None: [c("1", "proj-a-alpha", image_id="X")]},
+                      images={None: [img("repo", "proj-a-alpha", "X")]})
+    cleanup.run(cfg, projects, state, NOW, {})
+    assert fake.rm_calls == [(None, ["1"])]
+    assert fake.rmi_calls == [(None, ["repo:proj-a-alpha"])]
+    assert fake.prune_calls == [None]
+    assert notices(state)[0]["title"] == "cleaned 1 containers, 1 images on server-a"
+
+
+def test_run_builder_reclaim_only_notice(env, monkeypatch):
+    cfg, projects, state = env
+    FakeDocker(monkeypatch, {None: []}, builder="1.2GB")
+    cleanup.run(cfg, projects, state, NOW, {})
+    assert notices(state)[0]["title"] == "cleaned 1.2GB build cache on server-a"
+
+
+def test_run_builder_zero_no_notice(env, monkeypatch):
+    cfg, projects, state = env
+    FakeDocker(monkeypatch, {None: []}, builder="0B")
+    cleanup.run(cfg, projects, state, NOW, {})
+    assert notices(state) == []
+
+
+def test_run_image_calls_failing_on_workbench_logged_not_raised(env, monkeypatch):
+    cfg, projects, state = env
+    FakeDocker(monkeypatch, {"server-b": [c("1", "proj-a-alpha")]})
+    cleanup.run(cfg, projects, state, NOW, {"server-b": Snapshot("server-b", ok=True, reachable=True)})
+    assert notices(state)[-1]["title"] == "cleaned 1 containers on server-b"
+    log = (state / "run.log").read_text()
+    assert "docker images failed" in log and "docker builder prune failed" in log

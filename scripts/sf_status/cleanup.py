@@ -1,9 +1,15 @@
-"""Automatic cleanup at the end of a collect run: docker stacks of finished strands and old ryuk containers.
+"""Automatic cleanup at the end of a collect run: docker stacks of finished strands and old ryuk containers,
+then images and build cache.
 
 Only two kinds of container are ever removed: a compose stack whose project is `<project>-<short>` (or starts
 with `<project>-<short>-`) of a strand whose last report is done/blocked, and testcontainers/ryuk containers
 older than RYUK_HOURS. A stack belongs to the strand with the longest matching name; everything else stays.
+
+Images: after the containers, tags named like a finished strand's stack and all but the highest `X.Y.Z-test.N`
+of each (repository, X.Y.Z) are removed (`docker rmi`, never forced), then dangling images and old build cache are
+pruned. Release tags, `probe`, `<none>` and every image a remaining container (also stopped) uses always stay.
 """
+import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -14,6 +20,8 @@ from .projects import SYSTEM_STRAND, Project, _log
 
 RYUK_HOURS = 2
 RYUK_IMAGE = "testcontainers/ryuk"
+KEEP_TAGS = frozenset({"probe"})
+TEST_TAG_RE = re.compile(r"^(\d+\.\d+\.\d+)-test\.(\d+)$")
 
 
 def _owner(compose: str, names: dict[str, str]) -> str | None:
@@ -38,15 +46,67 @@ def _older_than(created: str, now: datetime, hours: int) -> bool:
     return now - made > timedelta(hours=hours)
 
 
-def plan(containers: list[dict], project: str, strands: dict[str, str], now: datetime,
-         foreign: dict[str, str] | None = None) -> list[dict]:
-    """The containers to remove. `strands` = {short: last report state or "running"} of this project;
-    `foreign` = stack names `<project>-<short>` of other projects, which compete for the longest match."""
+def _competing(project: str, strands: dict[str, str], foreign: dict[str, str] | None) -> tuple[dict, dict]:
     names = {f"{project}-{short}": state for short, state in strands.items()}
     competing = dict(foreign or {})
     for key, state in names.items():  # same stack name in two projects: stays unless both are finished
         other = competing.get(key)
         competing[key] = state if other is None or other in FINISHED else other
+    return names, competing
+
+
+def in_use(images: list[dict], containers: list[dict]) -> set[str]:
+    """IDs of images a container uses (by image id, repo:tag, repo with tag latest, or id prefix)."""
+    used: set[str] = set()
+    for cont in containers:
+        ref = str(cont.get("image") or "")
+        cid = str(cont.get("image_id") or "")
+        for im in images:
+            iid = im["id"]
+            bare = iid.removeprefix("sha256:")
+            if (cid and cid == iid) or ref == f"{im['repo']}:{im['tag']}" \
+                    or (ref == im["repo"] and im["tag"] == "latest") or (ref and bare.startswith(ref)):
+                used.add(iid)
+    return used
+
+
+def _candidate(im: dict, used: set[str]) -> bool:
+    return "<none>" not in (im["repo"], im["tag"]) and im["tag"] not in KEEP_TAGS and im["id"] not in used
+
+
+def strand_image_plan(images: list[dict], used: set[str], project: str, strands: dict[str, str],
+                      foreign: dict[str, str] | None = None) -> list[str]:
+    """repo:tag of images whose tag is the stack name of a finished strand of this project."""
+    names, competing = _competing(project, strands, foreign)
+    out = []
+    for im in images:
+        if not _candidate(im, used):
+            continue
+        owner = _owner(im["tag"], competing)
+        if owner is not None and owner in names and competing[owner] in FINISHED:
+            out.append(f"{im['repo']}:{im['tag']}")
+    return out
+
+
+def test_image_plan(images: list[dict], used: set[str]) -> list[str]:
+    """repo:tag of old `X.Y.Z-test.N` builds: per (repo, X.Y.Z) only the highest N stays."""
+    groups: dict[tuple[str, str], list[tuple[int, dict]]] = {}
+    for im in images:
+        m = TEST_TAG_RE.match(im["tag"])
+        if m and "<none>" not in (im["repo"], im["tag"]):
+            groups.setdefault((im["repo"], m.group(1)), []).append((int(m.group(2)), im))
+    out = []
+    for members in groups.values():
+        newest = max(n for n, _ in members)
+        out += [f"{im['repo']}:{im['tag']}" for n, im in members if n != newest and _candidate(im, used)]
+    return out
+
+
+def plan(containers: list[dict], project: str, strands: dict[str, str], now: datetime,
+         foreign: dict[str, str] | None = None) -> list[dict]:
+    """The containers to remove. `strands` = {short: last report state or "running"} of this project;
+    `foreign` = stack names `<project>-<short>` of other projects, which compete for the longest match."""
+    names, competing = _competing(project, strands, foreign)
     remove = []
     for cont in containers:
         if _is_ryuk(str(cont.get("image") or "")):
@@ -89,14 +149,49 @@ def _clean_host(state_dir: Path, now: datetime, host_name: str, wb, scope: list[
         foreign = {f"{p}-{s}": st for p, states in all_states.items() if p != project for s, st in states.items()}
         for cont in plan(containers, project, all_states[project], now, foreign):
             chosen.setdefault(cont["id"], project)
-    if not chosen:
+    removed = 0
+    if chosen:
+        if not effects.docker_rm(list(chosen), wb):
+            _log(state_dir, f"cleanup {host_name}: docker rm failed for {len(chosen)} containers")
+            return
+        removed = len(chosen)
+    owner_project = next(iter(chosen.values())) if chosen else scope[0]
+    gone = set(chosen)
+    images = effects.docker_images(wb)
+    n_images = 0
+    if images is None:
+        _log(state_dir, f"cleanup {host_name}: docker images failed")
+    else:
+        used = in_use(images, [x for x in containers if x["id"] not in gone])
+        refs: list[str] = []
+        for project in scope:
+            foreign = {f"{p}-{s}": st for p, states in all_states.items() if p != project for s, st in states.items()}
+            refs += strand_image_plan(images, used, project, all_states[project], foreign)
+        refs += test_image_plan(images, used)
+        refs = list(dict.fromkeys(refs))
+        if refs:
+            if effects.docker_rmi(refs, wb):
+                n_images = len(refs)
+                if not effects.docker_image_prune(wb):
+                    _log(state_dir, f"cleanup {host_name}: docker image prune failed")
+            else:
+                _log(state_dir, f"cleanup {host_name}: docker rmi failed for {len(refs)} images")
+    cache = effects.docker_builder_prune(wb)
+    if cache is None:
+        _log(state_dir, f"cleanup {host_name}: docker builder prune failed")
+    parts = []
+    if removed:
+        parts.append(f"{removed} containers")
+    if n_images:
+        parts.append(f"{n_images} images")
+    if cache and cache != "0B":
+        parts.append(f"{cache} build cache")
+    if not parts:
         return
-    if not effects.docker_rm(list(chosen), wb):
-        _log(state_dir, f"cleanup {host_name}: docker rm failed for {len(chosen)} containers")
-        return
-    events.append(state_dir, next(iter(chosen.values())), {
-        "kind": "notice", "strand": SYSTEM_STRAND, "level": "info", "title": f"cleaned {len(chosen)} containers on {host_name}",
-        "text": f"Removed {len(chosen)} containers of finished strands or old ryuk on {host_name}."}, now)
+    title = "cleaned " + ", ".join(parts) + f" on {host_name}"
+    events.append(state_dir, owner_project, {
+        "kind": "notice", "strand": SYSTEM_STRAND, "level": "info", "title": title,
+        "text": f"Removed {', '.join(parts)} of finished strands, old test builds or old ryuk on {host_name}."}, now)
 
 
 def run(cfg: ServerConfig, projects: list[Project], state_dir: Path, now: datetime, remote: dict) -> None:
