@@ -89,20 +89,28 @@ def load_reservations(state_dir: Path, now: datetime) -> dict[str, list[str]]:
     return {host: _live(values, now) for host, values in data.items() if isinstance(host, str)}
 
 
-def reserve(state_dir: Path, host: str, now: datetime) -> None:
+def reserve(state_dir: Path, host: str, now: datetime) -> str:
+    """Record a reservation on `host`; returns its entry (the time string), which release() takes back."""
     data = load_reservations(state_dir, now)
-    data.setdefault(host, []).append(now.astimezone(timezone.utc).strftime(TIME_FORMAT))
+    entry = now.astimezone(timezone.utc).strftime(TIME_FORMAT)
+    data.setdefault(host, []).append(entry)
     events.save_json(_path(state_dir), data)
+    return entry
 
 
-def release(state_dir: Path, host: str, now: datetime) -> None:
-    """Drop the newest reservation of `host` (the one the failed start made)."""
-    data = load_reservations(state_dir, now)
-    entries = sorted(data.get(host, []))
-    if entries:
-        entries.pop()
-    data[host] = entries
-    events.save_json(_path(state_dir), data)
+def release(state_dir: Path, host: str, now: datetime, entry: str | None = None) -> None:
+    """Drop the reservation `entry` of `host` (the one a failed start made; the newest if `entry` is None).
+
+    Takes start_lock itself (read-modify-write must not race with a start): never call it inside start_lock."""
+    with start_lock(state_dir):
+        data = load_reservations(state_dir, now)
+        entries = sorted(data.get(host, []))
+        if entry in entries:
+            entries.remove(entry)
+        elif entry is None and entries:
+            entries.pop()
+        data[host] = entries
+        events.save_json(_path(state_dir), data)
 
 
 def evaluate(cfg: ServerConfig, host: str, mem: Mem | None, reservations: dict, now: datetime) -> BrakeResult:

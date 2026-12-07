@@ -2,6 +2,7 @@
 import json
 import os
 import re
+import shlex
 import signal
 import subprocess
 from datetime import datetime, timezone
@@ -135,6 +136,43 @@ def remote_tmux_sessions(target: str) -> list[tuple[str, str]] | None:
     if r is None or r[0] != 0:
         return None
     return parse_panes(r[1])
+
+
+def run_sh(script: str, timeout: int = 120) -> tuple[int, str, str] | None:
+    """Run a POSIX shell script on this server; (exit code, stdout, stderr), None on timeout or if sh cannot start."""
+    r = _run(["sh", "-c", script], timeout=timeout)
+    return None if r is None else (r.returncode, r.stdout, r.stderr)
+
+
+def remote_state_dir(wb: "Workbench") -> str | None:
+    """`state_dir` setting of sf-status on a workbench (first output line, an absolute path); None if unreadable."""
+    r = ssh(wb.ssh, f"{wb.remote} config state_dir")
+    if r is None or r[0] != 0:
+        return None
+    lines = r[1].splitlines()
+    path = lines[0].strip() if lines else ""
+    return path if path.startswith("/") else None
+
+
+def remote_has_pre_push(wb: "Workbench", folder: str) -> bool | None:
+    """Like projects.has_gitleaks_pre_push for a folder on a workbench; None if the host cannot be asked."""
+    q = shlex.quote(folder)
+    script = (f'f={q}; d=$(git -C "$f" config --get core.hooksPath 2>/dev/null); '
+              'case "$d" in "") d="$f/.git/hooks";; "~/"*) d="$HOME/${d#"~/"}";; /*) ;; *) d="$f/$d";; esac; '
+              'h="$d/pre-push"; if [ -f "$h" ] && [ -x "$h" ] && grep -q gitleaks "$h"; then echo yes; else echo no; fi')
+    r = ssh(wb.ssh, "sh -c " + shlex.quote(script))
+    if r is None or r[0] != 0:
+        return None
+    answer = r[1].strip()
+    return True if answer == "yes" else False if answer == "no" else None
+
+
+def remote_dir_exists(wb: "Workbench", path: str) -> bool | None:
+    """True/False whether `path` is a directory on a workbench; None if the host cannot be asked."""
+    r = ssh(wb.ssh, f"test -d {shlex.quote(path)}")
+    if r is None or r[0] not in (0, 1):
+        return None
+    return r[0] == 0
 
 
 def capture_pane(session: str) -> str | None:

@@ -10,7 +10,7 @@ from dataclasses import fields
 from pathlib import Path
 from typing import Callable
 
-from . import approvals, brake, budget, checks, collect, effects, events, export, launch, nudge, page, pickup, planning, projects, render, review, supervisor, train, wake
+from . import approvals, brake, budget, checks, collect, effects, events, export, launch, nudge, page, pickup, planning, prepare, projects, render, review, supervisor, train, wake
 from .config import DEFAULT_STATE_DIR, ServerConfig, load_server_config
 from .page.config import PAGE_MODELS, SLUG_RE, load_page_config
 from .planning import load_releases, load_tickets
@@ -1164,6 +1164,7 @@ def _add_launch(sub) -> None:
     p.add_argument("--model", required=True)
     p.add_argument("--worktree", required=True)
     p.add_argument("--topic", required=True)
+    p.add_argument("--host", help="server to start on (a workbench name); default and this server's name: here")
 
 
 def _run_launch(args) -> int:
@@ -1173,8 +1174,34 @@ def _run_launch(args) -> int:
     project = _project(args.project, Path(cfg.state_dir))
     if project is None:
         return 1
-    return launch.launch(cfg, project, args.short, args.model,
-                         Path(os.path.realpath(os.path.expanduser(args.worktree))), args.topic)
+    if args.host is not None and args.host != cfg.name:
+        worktree = args.worktree  # a path on the workbench: neither expanded nor resolved here
+    else:
+        worktree = Path(os.path.realpath(os.path.expanduser(args.worktree)))
+    return launch.launch(cfg, project, args.short, args.model, worktree, args.topic, host=args.host)
+
+
+def _add_prepare(sub) -> None:
+    p = sub.add_parser("prepare", help="create the git worktree <folder>-<short> of a strand (here or on a workbench) "
+                                       "and print its path")
+    p.add_argument("--host", help="server to prepare on (a workbench name); default and this server's name: here")
+    p.add_argument("--project", required=True)
+    p.add_argument("--short", required=True)
+    p.add_argument("--branch", required=True)
+    p.add_argument("--base", default="", help="branch to start from (default: the main branch of the project)")
+
+
+def _run_prepare(args) -> int:
+    cfg = _config()
+    if cfg is None:
+        return 1
+    project = _project(args.project, Path(cfg.state_dir))
+    if project is None:
+        return 1
+    code, path = prepare.prepare(cfg, project, args.host, args.short, args.branch, args.base)
+    if code == 0:
+        print(path)
+    return code
 
 
 def _add_pick_host(sub) -> None:
@@ -1187,10 +1214,31 @@ def _run_pick_host(args) -> int:
     cfg = _config()
     if cfg is None:
         return 1
+    state_dir = Path(cfg.state_dir)
     now = effects.now()
-    reservations = brake.load_reservations(Path(cfg.state_dir), now)
+    reservations = brake.load_reservations(state_dir, now)
     results = {cfg.name: brake.evaluate(cfg, cfg.name, brake.parse_meminfo(effects.read_meminfo()), reservations, now)}
+    for wb in cfg.workbenches:
+        if wb.project == args.project:
+            results[wb.name] = brake.evaluate(cfg, wb.name, brake.parse_meminfo(effects.read_meminfo(wb)),
+                                              reservations, now)
     host = brake.choose_host(cfg, results)
+    key = f"{args.project}/{args.short}"
+    path = state_dir / "markers" / "brake.json"
+    try:
+        marker = {k: v for k, v in events.load_json(path).items() if v is True}
+        if host is None and key not in marker:  # the first wait of a phase: one notice, the marker follows it
+            events.append(state_dir, args.project, {
+                "kind": "notice", "strand": projects.SYSTEM_STRAND, "level": "info",
+                "title": f"{args.short}: waiting for memory",
+                "text": f"No host has {cfg.min_free_gb} GB of free memory for strand {args.short}; "
+                        "it starts when memory is free."}, now)
+            events.save_json(path, {**marker, key: True})
+        elif host is not None and key in marker:
+            del marker[key]
+            events.save_json(path, marker)
+    except (OSError, ValueError) as e:
+        print(f"sf-status: cannot record the memory wait: {e}", file=sys.stderr)
     if host is None:
         print("sf-status: no host passes the memory brake", file=sys.stderr)
         return brake.EXIT_WAIT
@@ -1397,6 +1445,7 @@ COMMANDS: dict[str, tuple[Callable, Callable[[argparse.Namespace], int]]] = {
     "wake": (_add_wake, _run_wake),
     "supervise": (_add_supervise, _run_supervise),
     "launch": (_add_launch, _run_launch),
+    "prepare": (_add_prepare, _run_prepare),
     "pick-host": (_add_pick_host, _run_pick_host),
     "export": (_add_export, _run_export),
     "deliver": (_add_deliver, _run_deliver),
