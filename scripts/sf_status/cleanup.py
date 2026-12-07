@@ -61,12 +61,16 @@ def plan(containers: list[dict], project: str, strands: dict[str, str], now: dat
 
 
 def strand_states(state_dir: Path, project: str) -> dict[str, str]:
-    """{short: state of the last report, or "running" for a started strand without report} of a project."""
-    evs = events.read(state_dir, project)[0]
-    states = {e["strand"]: "running" for e in evs
-              if e.get("kind") == "start" and isinstance(e.get("strand"), str)}
-    for short, rep in _last_reports(evs).items():
-        states[short] = str(rep.get("state") or "running")
+    """{short: state of the last report, or "running" if the last event of the strand is a start} of a project."""
+    states: dict[str, str] = {}
+    for e in events.read(state_dir, project)[0]:  # file order: the last start or report of a strand counts
+        strand = e.get("strand")
+        if not isinstance(strand, str):
+            continue
+        if e.get("kind") == "start":  # a finished short name may be started again
+            states[strand] = "running"
+        elif e.get("kind") == "report":
+            states[strand] = str(e.get("state") or "running")
     states.pop(SYSTEM_STRAND, None)
     return states
 

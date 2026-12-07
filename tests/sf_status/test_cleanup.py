@@ -206,3 +206,11 @@ def test_effects_docker_remote_uses_quoted_ssh(monkeypatch):
     assert effects.docker_rm(["a;b", "c"], wb) is True
     assert calls[1] == ("user@server-b", "docker rm -f 'a;b' c")
     assert effects.docker_rm([], wb) is True and len(calls) == 2
+
+
+def test_restart_after_done_report_counts_as_running(tmp_path):
+    events.append(tmp_path, "proj-a", {"kind": "report", "strand": "alpha", "state": "done", "text": "x"})
+    events.append(tmp_path, "proj-a", {"kind": "start", "strand": "alpha", "topic": "t", "text": "go"})
+    assert cleanup.strand_states(tmp_path, "proj-a") == {"alpha": "running"}
+    events.append(tmp_path, "proj-a", {"kind": "report", "strand": "alpha", "state": "done", "text": "x"})
+    assert cleanup.strand_states(tmp_path, "proj-a") == {"alpha": "done"}
