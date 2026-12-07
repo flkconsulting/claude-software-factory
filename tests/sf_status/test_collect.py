@@ -833,3 +833,24 @@ def test_single_failure_held_but_not_unreachable(wcfg, state, wprojects, fake):
     twice = {"server-b": Snapshot("server-b", fails=2, down=True)}
     result = collect.collect(wcfg, wprojects, NOW + 4 * LIMIT, remote=twice)
     assert result.strands["proj-a/x"].unreachable is True and rows(result)["server-b"]["brake"] == "unreachable"
+
+
+def test_collect_runs_cleanup_after_events_and_passes_snapshots(wcfg, state, wprojects, fake, monkeypatch):
+    import sf_status.cleanup as cleanup_mod
+    seen = []
+    monkeypatch.setattr(cleanup_mod, "run", lambda cfg, projects, sd, now, remote: seen.append(
+        (len(of_kind(state, "report", "proj-a")), remote)))
+    write_report(state, "a", "A DONE", project="proj-a")
+    sn = {"server-b": snap()}
+    collect.collect(wcfg, wprojects, NOW, remote=sn)
+    assert seen == [(1, sn)]  # the report event was already written when cleanup ran
+
+
+def test_collect_survives_cleanup_failure(wcfg, state, wprojects, fake, monkeypatch):
+    import sf_status.cleanup as cleanup_mod
+
+    def boom(*a, **k):
+        raise RuntimeError("x")
+    monkeypatch.setattr(cleanup_mod, "run", boom)
+    collect.collect(wcfg, wprojects, NOW)
+    assert "cleanup" in (state / "run.log").read_text()

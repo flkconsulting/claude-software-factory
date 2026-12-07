@@ -413,3 +413,55 @@ def spawn_detached(argv: list[str], cwd: str, env: dict) -> bool:
     except OSError:
         return False
     return True
+
+
+_COMPOSE_LABEL = "com.docker.compose.project="
+
+
+def _docker_created(text: str) -> str:
+    """`CreatedAt` of `docker ps` ("2026-12-07 10:00:00 +0000 UTC") as UTC ISO time; "" if unreadable."""
+    try:
+        parsed = datetime.strptime(" ".join(text.split()[:3]), "%Y-%m-%d %H:%M:%S %z")
+    except ValueError:
+        return ""
+    return parsed.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _parse_docker_ps(stdout: str) -> list[dict]:
+    result: list[dict] = []
+    for line in stdout.splitlines():
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(row, dict) or not isinstance(row.get("ID"), str) or not row["ID"]:
+            continue
+        labels = row.get("Labels") if isinstance(row.get("Labels"), str) else ""
+        project = next((x[len(_COMPOSE_LABEL):] for x in labels.split(",") if x.startswith(_COMPOSE_LABEL)), "")
+        result.append({"id": row["ID"], "name": str(row.get("Names") or ""), "project": project,
+                       "image": str(row.get("Image") or ""), "created": _docker_created(str(row.get("CreatedAt") or ""))})
+    return result
+
+
+_DOCKER_PS = ["docker", "ps", "-a", "--no-trunc", "--format", "{{json .}}"]
+
+
+def docker_ps(host: "Workbench | None" = None) -> list[dict] | None:
+    """All containers (running or not) as {"id","name","project","image","created"}; None if docker or ssh fails."""
+    if host is not None:
+        r = ssh(host.ssh, shlex.join(_DOCKER_PS), 30)
+        return _parse_docker_ps(r[1]) if r is not None and r[0] == 0 else None
+    r = _run(_DOCKER_PS, timeout=30)
+    return _parse_docker_ps(r.stdout) if r is not None and r.returncode == 0 else None
+
+
+def docker_rm(ids: list[str], host: "Workbench | None" = None) -> bool:
+    """`docker rm -f <ids>` (never `-v`: volumes stay); True if docker accepted it."""
+    if not ids:
+        return True
+    argv = ["docker", "rm", "-f", *ids]
+    if host is not None:
+        r = ssh(host.ssh, shlex.join(argv), 60)
+        return r is not None and r[0] == 0
+    r = _run(argv, timeout=60)
+    return r is not None and r.returncode == 0

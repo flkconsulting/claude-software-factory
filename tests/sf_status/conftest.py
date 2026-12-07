@@ -128,3 +128,11 @@ def fake_ssh(monkeypatch) -> FakeSsh:
     monkeypatch.setattr(effects, "scp", fake.scp)
     monkeypatch.setattr(effects, "remote_tmux_sessions", fake.remote_tmux_sessions)
     return fake
+
+
+@pytest.fixture(autouse=True)
+def _no_docker(monkeypatch):
+    """By default there is no docker: cleanup finds nothing. Tests of cleanup replace effects.docker_*."""
+    from sf_status import effects
+    monkeypatch.setattr(effects, "docker_ps", lambda host=None: None)
+    monkeypatch.setattr(effects, "docker_rm", lambda ids, host=None: False)
