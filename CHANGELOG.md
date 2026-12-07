@@ -2,7 +2,7 @@
 
 All notable changes to this project are documented in this file.
 
-## [Unreleased]
+## [0.12.1]
 
 ### Fixed
 - `sf-status run`: every run failed with `TypeError: 'tuple' object is not callable` as soon as a project had `planning/RELEASES.md` and at least one strand report (0.12.0 regression: the backport check shadowed the workbench reachability check in `collect`).
