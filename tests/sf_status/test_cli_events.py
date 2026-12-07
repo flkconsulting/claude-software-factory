@@ -233,7 +233,7 @@ def test_local_result_bad_state_exit_2(env):
 
 def test_deliver_text_from_stdin(env, monkeypatch):
     seen = {}
-    monkeypatch.setattr(launch, "deliver", lambda cfg, project, strand, text, wait_s=20: seen.update(text=text) or 0)
+    monkeypatch.setattr(launch, "deliver", lambda cfg, project, strand, text, wait_s=20, host=None: seen.update(text=text) or 0)
     monkeypatch.setattr(sys, "stdin", io.StringIO("Local step x ok: a; $(b) 'c'\n"))
     assert cli.main(["deliver", "--project", "p", "--strand", "a", "-"]) == 0
     assert seen["text"] == "Local step x ok: a; $(b) 'c'"

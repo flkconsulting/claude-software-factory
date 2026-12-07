@@ -6,6 +6,7 @@ import sys
 import time
 from datetime import datetime
 from pathlib import Path
+from typing import Callable
 
 from . import brake, collect, effects, events, pane, train
 from .config import ServerConfig, Workbench, find_workbench
@@ -28,9 +29,11 @@ def _start_file(cfg: ServerConfig, project: Project, short: str) -> Path:
     return Path(cfg.state_dir) / "start" / project.name / f"{short}.md"
 
 
-def followup_pointer(cfg: ServerConfig, project: Project, strand: str, seq: int) -> str:
-    """The line typed into a strand; its full text stays in the start file."""
-    return f"Read follow-up {seq} in {_start_file(cfg, project, strand)}."
+def followup_pointer(cfg: ServerConfig, project: Project, strand: str, seq: int,
+                     start_file: Path | str | None = None) -> str:
+    """The line typed into a strand; its full text stays in the start file (`start_file`: its path on the
+    strand's host, default the path on this server)."""
+    return f"Read follow-up {seq} in {start_file or _start_file(cfg, project, strand)}."
 
 
 def _release(state_dir: Path, host: str, entry: str | None = None) -> None:
@@ -218,30 +221,161 @@ def _launch_remote(cfg: ServerConfig, project: Project, short: str, model: str, 
             _release(state_dir, wb.name, entry)
 
 
-def deliver(cfg: ServerConfig, project: Project, strand: str, text: str, wait_s: float = 20) -> int:
+@dataclasses.dataclass(frozen=True)
+class Ops:
+    """What delivery does to the host a strand runs on; local calls or ssh calls to a workbench.
+
+    `sessions` and the capture operations give None when the host cannot be asked. `read`/`append` raise
+    OSError. `start_file(strand)` is the path of the start file on that host (None if unknown)."""
+    host: str | None
+    sessions: Callable[[], list[tuple[str, str]] | None]
+    send: Callable[[str, str], bool]
+    history: Callable[[str], str | None]
+    escapes: Callable[[str], str | None]
+    enter: Callable[[str], bool]
+    arrived: Callable[[str, str, datetime], bool]
+    read: Callable[[Path], str]
+    append: Callable[[Path, str], None]
+    start_file: Callable[[str], Path | None]
+
+
+def _append_local(path: Path, text: str) -> None:
+    with open(path, "a", encoding="utf-8") as f:
+        f.write(text)
+
+
+def _local_ops(cfg: ServerConfig, project: Project) -> Ops:
+    # every effect is looked up when it is called, so tests can replace it
+    return Ops(
+        host=None,
+        sessions=lambda: effects.tmux_sessions(),
+        send=lambda session, text: effects.tmux_send(session, text),
+        history=lambda session: effects.capture_history(session),
+        escapes=lambda session: effects.capture_pane_escapes(session),
+        enter=lambda session: effects.send_enter(session),
+        arrived=lambda session, text, since: effects.message_arrived(session, text, since),
+        read=lambda path: path.read_text(encoding="utf-8"),
+        append=_append_local,
+        start_file=lambda strand: _start_file(cfg, project, strand),
+    )
+
+
+def _remote_ops(cfg: ServerConfig, project: Project, wb: Workbench) -> Ops:
+    """Operations on a workbench over ssh; every value in a remote command is quoted, text goes by stdin."""
+    cache: dict[str, str | None] = {}
+
+    def run(command: str, stdin: str | None = None) -> tuple[int, str, str] | None:
+        r = effects.ssh(wb.ssh, command, stdin=stdin)
+        return r if r is not None and r[0] == 0 else None
+
+    def tmux(*args: str) -> tuple[int, str, str] | None:
+        return run(shlex.join(["tmux", *args]))
+
+    def send(session: str, text: str) -> bool:
+        return tmux("send-keys", "-t", f"{session}:", "-l", text) is not None and \
+            tmux("send-keys", "-t", f"{session}:", "Enter") is not None
+
+    def capture(session: str, *flags: str) -> str | None:
+        r = tmux("capture-pane", "-p", *flags, "-J", "-t", f"{session}:")
+        return None if r is None else r[1]
+
+    def arrived(session: str, text: str, since: datetime) -> bool:
+        # the transcript stays on the workbench: only the answer comes back
+        r = run(f"{wb.remote} arrived --session {shlex.quote(session)} --text {shlex.quote(text)} "
+                f"--since {shlex.quote(since.isoformat())}")
+        return r is not None and r[1].strip() == "yes"
+
+    def read(path: Path) -> str:
+        r = run("cat " + shlex.quote(str(path)))
+        if r is None:
+            raise OSError(f"cannot read {path} on {wb.name}")
+        return r[1]
+
+    def append(path: Path, text: str) -> None:
+        if run("cat >> " + shlex.quote(str(path)), stdin=text) is None:
+            raise OSError(f"cannot append to {path} on {wb.name}")
+
+    def start_file(strand: str) -> Path | None:
+        if "state" not in cache:
+            cache["state"] = effects.remote_state_dir(wb)
+        state = cache["state"]
+        return None if state is None else Path(state.rstrip("/")) / "start" / project.name / f"{strand}.md"
+
+    return Ops(host=wb.name, sessions=lambda: effects.remote_tmux_sessions(wb.ssh), send=send,
+               history=lambda session: capture(session, "-S", "-400"),
+               escapes=lambda session: capture(session, "-e"),
+               enter=lambda session: tmux("send-keys", "-t", f"{session}:", "Enter") is not None,
+               arrived=arrived, read=read, append=append, start_file=start_file)
+
+
+def ops_for(cfg: ServerConfig, project: Project, host: str | None) -> Ops:
+    """Operations for the host of a strand: this server (host None or its own name) or a workbench of the project."""
+    if host is None or host == cfg.name:
+        return _local_ops(cfg, project)
+    wb = find_workbench(cfg, host)
+    if wb is None or wb.project != project.name:
+        raise ValueError(f"{host!r} is not a workbench of project {project.name!r}")
+    return _remote_ops(cfg, project, wb)
+
+
+def strand_host(cfg: ServerConfig, project: Project, strand: str) -> str | None:
+    """Host named by the last start event of the strand; None for a strand on this server."""
+    try:
+        history, _ = events.read(Path(cfg.state_dir), project.name)
+    except (OSError, ValueError):
+        return None
+    host = None
+    for e in history:
+        if e.get("kind") == "start" and e.get("strand") == strand:
+            host = e.get("host") if isinstance(e.get("host"), str) else None
+    return host
+
+
+def _ops(cfg: ServerConfig, project: Project, strand: str, host: str | None) -> Ops | int:
+    try:
+        return ops_for(cfg, project, host if host is not None else strand_host(cfg, project, strand))
+    except ValueError as e:
+        return _fail(str(e))
+
+
+def _place(ops: Ops) -> str:
+    return f" on {ops.host}" if ops.host else ""
+
+
+def deliver(cfg: ServerConfig, project: Project, strand: str, text: str, wait_s: float = 20,
+            host: str | None = None) -> int:
     if not events.valid_id(strand):
         return _fail(f"invalid strand name {strand!r}")
-    start_file = _start_file(cfg, project, strand)
-    if not start_file.is_file():
-        return _fail(f"start file {start_file} does not exist")
+    ops = _ops(cfg, project, strand, host)
+    if isinstance(ops, int):
+        return ops
     session = f"{project.name}-{strand}"
-    if session not in [name for name, _ in effects.tmux_sessions()]:
-        return _fail(f"tmux session {session} does not exist")
+    if ops.host is None:
+        start_file = ops.start_file(strand)
+        if not start_file.is_file():
+            return _fail(f"start file {start_file} does not exist")
+    live = ops.sessions()
+    if live is None:
+        return _fail(f"cannot reach {ops.host}")
+    if session not in [name for name, _ in live]:
+        return _fail(f"tmux session {session} does not exist{_place(ops)}")
+    start_file = ops.start_file(strand)
+    if start_file is None:
+        return _fail(f"cannot read the state folder of {ops.host}")
     try:
-        body = start_file.read_text(encoding="utf-8")
+        body = ops.read(start_file)
         seq = 1 + sum(1 for line in body.splitlines() if line.startswith(FOLLOWUP_HEADING))
-        with open(start_file, "a", encoding="utf-8") as f:
-            f.write(f"{'' if body.endswith(chr(10)) else chr(10)}\n{FOLLOWUP_HEADING}{seq}\n\n{text.rstrip()}\n")
+        ops.append(start_file, f"{'' if body.endswith(chr(10)) else chr(10)}\n{FOLLOWUP_HEADING}{seq}\n\n{text.rstrip()}\n")
     except OSError as e:
         return _fail(f"cannot append to {start_file}: {e}")
-    pointer = followup_pointer(cfg, project, strand, seq)
+    pointer = followup_pointer(cfg, project, strand, seq, start_file)
     since = effects.now()
-    if not effects.tmux_send(session, pointer):
-        return _fail(f"cannot send to tmux session {session}")
-    return _confirm(cfg, project, strand, session, seq, pointer, start_file, wait_s, since)
+    if not ops.send(session, pointer):
+        return _fail(f"cannot send to tmux session {session}{_place(ops)}")
+    return _confirm(cfg, project, ops, strand, session, seq, pointer, start_file, wait_s, since)
 
 
-def _confirm(cfg: ServerConfig, project: Project, strand: str, session: str, seq: int, pointer: str,
+def _confirm(cfg: ServerConfig, project: Project, ops: Ops, strand: str, session: str, seq: int, pointer: str,
              start_file: Path, wait_s: float, since: datetime, need: int = 1, enter_sent: bool = False) -> int:
     """Wait until the pointer is in the session transcript (sent at `since` or later), or in the pane and no
     longer in the input field.
@@ -253,51 +387,68 @@ def _confirm(cfg: ServerConfig, project: Project, strand: str, session: str, seq
     wanted = "".join(pointer.split())  # the pane may wrap the line
     deadline = time.monotonic() + wait_s
     while True:
-        seen = "".join((effects.capture_history(session) or "").split()).count(wanted) >= need
-        stuck = wanted in "".join(pane.input_field(effects.capture_pane_escapes(session) or "").split())
-        if (seen and not stuck) or effects.message_arrived(session, pointer, since):
+        seen = "".join((ops.history(session) or "").split()).count(wanted) >= need
+        stuck = wanted in "".join(pane.input_field(ops.escapes(session) or "").split())
+        if (seen and not stuck) or ops.arrived(session, pointer, since):
             break
         if stuck and not enter_sent:
             enter_sent = True
-            effects.send_enter(session)
+            ops.enter(session)
         if time.monotonic() >= deadline:
             try:
-                events.append(Path(cfg.state_dir), project.name, {"kind": "undelivered", "strand": strand, "seq": seq})
+                events.append(Path(cfg.state_dir), project.name, _event("undelivered", strand, seq, ops))
             except (OSError, ValueError):
                 pass
-            return _fail(f"follow-up {seq} did not arrive in {session}; it stays in {start_file}")
+            return _fail(f"follow-up {seq} did not arrive in {session}{_place(ops)}; "
+                         f"it stays in {start_file}")
         time.sleep(min(DELIVER_POLL_S, max(deadline - time.monotonic(), 0)))
     try:
-        events.append(Path(cfg.state_dir), project.name, {"kind": "delivered", "strand": strand, "seq": seq})
+        events.append(Path(cfg.state_dir), project.name, _event("delivered", strand, seq, ops))
     except (OSError, ValueError) as e:
         return _fail(f"delivered but the event was not written: {e}")
     return 0
 
 
-def resend(cfg: ServerConfig, project: Project, strand: str, seq: int, wait_s: float = 20) -> int:
+def _event(kind: str, strand: str, seq: int, ops: Ops) -> dict:
+    event = {"kind": kind, "strand": strand, "seq": seq}
+    if ops.host:
+        event["host"] = ops.host
+    return event
+
+
+def resend(cfg: ServerConfig, project: Project, strand: str, seq: int, wait_s: float = 20,
+           host: str | None = None) -> int:
     """Send only the pointer of an existing follow-up again, with the same delivery checks."""
     if not events.valid_id(strand):
         return _fail(f"invalid strand name {strand!r}")
-    start_file = _start_file(cfg, project, strand)
+    ops = _ops(cfg, project, strand, host)
+    if isinstance(ops, int):
+        return ops
+    start_file = ops.start_file(strand)
+    if start_file is None:
+        return _fail(f"cannot read the state folder of {ops.host}")
     try:
-        body = start_file.read_text(encoding="utf-8")
+        body = ops.read(start_file)
     except OSError as e:
         return _fail(f"cannot read {start_file}: {e}")
     if not any(line.strip() == f"{FOLLOWUP_HEADING}{seq}" for line in body.splitlines()):
         return _fail(f"follow-up {seq} does not exist in {start_file}")
+    live = ops.sessions()
+    if live is None:
+        return _fail(f"cannot reach {ops.host}")
     session = f"{project.name}-{strand}"
-    if session not in [name for name, _ in effects.tmux_sessions()]:
-        return _fail(f"tmux session {session} does not exist")
-    pointer = followup_pointer(cfg, project, strand, seq)
+    if session not in [name for name, _ in live]:
+        return _fail(f"tmux session {session} does not exist{_place(ops)}")
+    pointer = followup_pointer(cfg, project, strand, seq, start_file)
     wanted = "".join(pointer.split())
     since = effects.now()
-    before = "".join((effects.capture_history(session) or "").split()).count(wanted)
-    if wanted in "".join(pane.input_field(effects.capture_pane_escapes(session) or "").split()):
+    before = "".join((ops.history(session) or "").split()).count(wanted)
+    if wanted in "".join(pane.input_field(ops.escapes(session) or "").split()):
         # an earlier send is still in the input field: only Enter, never type it again
-        if not effects.send_enter(session):
+        if not ops.enter(session):
             return _fail(f"cannot send to tmux session {session}")
-        return _confirm(cfg, project, strand, session, seq, pointer, start_file, wait_s, since,
+        return _confirm(cfg, project, ops, strand, session, seq, pointer, start_file, wait_s, since,
                         need=max(before, 1), enter_sent=True)
-    if not effects.tmux_send(session, pointer):
+    if not ops.send(session, pointer):
         return _fail(f"cannot send to tmux session {session}")
-    return _confirm(cfg, project, strand, session, seq, pointer, start_file, wait_s, since, need=before + 1)
+    return _confirm(cfg, project, ops, strand, session, seq, pointer, start_file, wait_s, since, need=before + 1)

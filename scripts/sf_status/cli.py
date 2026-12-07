@@ -1268,6 +1268,7 @@ def _add_deliver(sub) -> None:
     p = sub.add_parser("deliver", help="append a follow-up to the start file and point the strand to it")
     _common(p)
     p.add_argument("text", help="follow-up text; '-' reads it from stdin")
+    p.add_argument("--host", help="server the strand runs on; default: the host of its start event")
 
 
 def _run_deliver(args) -> int:
@@ -1278,7 +1279,27 @@ def _run_deliver(args) -> int:
     if project is None:
         return 1
     text = sys.stdin.read().rstrip("\n") if args.text == "-" else args.text
-    return launch.deliver(cfg, project, args.strand, text)
+    return launch.deliver(cfg, project, args.strand, text, host=args.host)
+
+
+def _add_arrived(sub) -> None:
+    # hidden: the delivery of a second server asks the transcript here (not listed in --help)
+    p = sub.add_parser("arrived", help=argparse.SUPPRESS)
+    p.add_argument("--session", required=True)
+    p.add_argument("--text", required=True)
+    p.add_argument("--since", required=True, help="ISO time")
+
+
+def _run_arrived(args) -> int:
+    try:
+        since = datetime.fromisoformat(args.since.replace("Z", "+00:00"))
+    except ValueError:
+        print(f"sf-status: invalid time {args.since!r}", file=sys.stderr)
+        return 1
+    if since.tzinfo is None:
+        since = since.replace(tzinfo=timezone.utc)
+    print("yes" if effects.message_arrived(args.session, args.text, since) else "no")
+    return 0
 
 
 def _add_local(sub) -> None:
@@ -1449,6 +1470,7 @@ COMMANDS: dict[str, tuple[Callable, Callable[[argparse.Namespace], int]]] = {
     "pick-host": (_add_pick_host, _run_pick_host),
     "export": (_add_export, _run_export),
     "deliver": (_add_deliver, _run_deliver),
+    "arrived": (_add_arrived, _run_arrived),
     "local": (_add_local, _run_local),
     "page": (_add_page, _run_page),
 }

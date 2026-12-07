@@ -358,3 +358,174 @@ def test_pick_host_wait_notice_once_per_phase(pick, capsys):
     assert [n["title"] for n in notices(state_dir)].count("alpha: waiting for memory") == 2
     assert json.loads((Path(state_dir) / "markers" / "brake.json").read_text()) == {
         "proj-a/alpha": True, "proj-a/beta": True}
+
+
+# ---- delivery to a strand on server-b ---------------------------------------
+
+REMOTE_START = f"{REMOTE_STATE}/start/proj-a/alpha.md"
+POINTER = f"Read follow-up 1 in {REMOTE_START}."
+
+
+class Strand(Remote):
+    """server-b as seen by deliver: a start file, a pane, an answer to `arrived`."""
+
+    def __init__(self):
+        super().__init__()
+        self.files = {REMOTE_START: "Do the thing.\n"}
+        self.pane = ""
+        self.field = ""
+        self.arrived = "no"
+        self.typed = True  # the pane shows what is sent
+        self.cat_fails = False
+
+    def __call__(self, command, stdin):
+        import shlex
+        argv = shlex.split(command)
+        if command.endswith("config state_dir"):
+            return 0, REMOTE_STATE + "\n", ""
+        if argv[0] == "cat" and argv[1] == ">>":
+            self.files[argv[2]] += stdin
+            return 0, "", ""
+        if argv[0] == "cat":
+            if self.cat_fails or argv[1] not in self.files:
+                return 1, "", "no such file"
+            return 0, self.files[argv[1]], ""
+        if argv[:2] == ["tmux", "send-keys"] and "-l" in argv:
+            if self.typed:
+                self.pane += argv[-1] + "\n"
+            return 0, "", ""
+        if argv[:2] == ["tmux", "send-keys"]:
+            return 0, "", ""
+        if argv[:2] == ["tmux", "capture-pane"]:
+            return 0, self.field if "-e" in argv else self.pane, ""
+        if "arrived" in argv:
+            return 0, self.arrived + "\n", ""
+        return super().__call__(command, stdin)
+
+
+@pytest.fixture
+def strand(env, fake_ssh):
+    s = Strand()
+    fake_ssh.routes[TARGET] = s
+    fake_ssh.sessions[TARGET] = [("proj-a-alpha", WORKTREE)]
+    return s
+
+
+def say(env, text="Please continue.", host="server-b", wait_s=0):
+    return launch.deliver(env.cfg, env.project, "alpha", text, wait_s=wait_s, host=host)
+
+
+def test_deliver_remote_appends_followup_and_sends_keys(env, fake_ssh, strand):
+    assert say(env, "Please continue.") == 0
+    cmds = ssh_commands(fake_ssh)
+    read = next(i for i, c in enumerate(cmds) if c == f"cat {REMOTE_START}")
+    append = next(i for i, c in enumerate(cmds) if c == f"cat >> {REMOTE_START}")
+    send = next(i for i, c in enumerate(cmds) if c.startswith("tmux send-keys") and " -l " in c)
+    enter = next(i for i, c in enumerate(cmds) if c == "tmux send-keys -t proj-a-alpha: Enter")
+    assert read < append < send < enter
+    assert cmds[send] == f"tmux send-keys -t proj-a-alpha: -l {launch.shlex.quote(POINTER)}"
+    assert "Please continue." not in " ".join(cmds)  # the text goes by stdin, not into a command line
+    assert strand.files[REMOTE_START] == "Do the thing.\n\n## Follow-up 1\n\nPlease continue.\n"
+    assert not [c for c in fake_ssh.calls if c[0] == "scp"]
+
+
+def test_deliver_remote_confirms_delivered(env, strand):
+    assert say(env) == 0
+    evs, _ = events.read(Path(env.cfg.state_dir), "proj-a")
+    assert [(e["kind"], e["strand"], e["seq"], e["host"]) for e in evs] == [("delivered", "alpha", 1, "server-b")]
+
+
+def test_deliver_remote_confirmed_by_arrived_on_server_b(env, fake_ssh, strand):
+    strand.typed = False
+    strand.arrived = "yes"
+    assert say(env) == 0
+    asked = [c for c in ssh_commands(fake_ssh) if " arrived " in c]
+    assert asked and asked[0].startswith("sf-status arrived --session proj-a-alpha --text ")
+    assert " --since " in asked[0]
+
+
+def test_deliver_remote_undelivered_writes_event_exit_1(env, strand, capsys):
+    strand.typed = False
+    assert say(env) == 1
+    evs, _ = events.read(Path(env.cfg.state_dir), "proj-a")
+    assert [(e["kind"], e["seq"], e["host"]) for e in evs] == [("undelivered", 1, "server-b")]
+    err = capsys.readouterr().err
+    assert "sf-status: follow-up 1 did not arrive in proj-a-alpha on server-b" in err
+    assert REMOTE_START in err
+
+
+def test_deliver_remote_unreachable_exit_1_nothing_sent(env, fake_ssh, strand, capsys):
+    fake_ssh.sessions[TARGET] = None
+    assert say(env) == 1
+    assert "sf-status: cannot reach server-b" in capsys.readouterr().err
+    assert not [c for c in ssh_commands(fake_ssh) if c.startswith(("tmux send-keys", "cat"))]
+    assert events.read(Path(env.cfg.state_dir), "proj-a")[0] == []
+
+
+def test_deliver_remote_missing_session_or_start_file(env, fake_ssh, strand, capsys):
+    fake_ssh.sessions[TARGET] = []
+    assert say(env) == 1
+    assert "tmux session proj-a-alpha does not exist on server-b" in capsys.readouterr().err
+    fake_ssh.sessions[TARGET] = [("proj-a-alpha", WORKTREE)]
+    strand.cat_fails = True
+    assert say(env) == 1
+    assert f"cannot append to {REMOTE_START}" in capsys.readouterr().err
+    assert not [c for c in ssh_commands(fake_ssh) if c.startswith("tmux send-keys")]
+
+
+def test_deliver_remote_quotes_session_names(env, fake_ssh, strand):
+    # the strand name is validated, but the shell never sees an unquoted value anyway
+    assert say(env, "it's `a` $(test)") == 0
+    assert all("$(test)" not in c for c in ssh_commands(fake_ssh))
+    assert "it's `a` $(test)" in strand.files[REMOTE_START]
+
+
+def test_deliver_host_taken_from_start_event(env, fake_ssh, strand):
+    start_file(env.cfg)
+    fake_ssh.sessions[TARGET] = []
+    assert go(env) == 0
+    fake_ssh.sessions[TARGET] = [("proj-a-alpha", WORKTREE)]
+    fake_ssh.calls.clear()
+    assert launch.deliver(env.cfg, env.project, "alpha", "More.", wait_s=0) == 0
+    assert any(c.startswith("tmux send-keys") for c in ssh_commands(fake_ssh))
+    evs, _ = events.read(Path(env.cfg.state_dir), "proj-a")
+    assert evs[-1]["kind"] == "delivered" and evs[-1]["host"] == "server-b"
+
+
+def test_deliver_cli_host_option_overrides(env, strand, monkeypatch, fake_ssh):
+    monkeypatch.setattr(cli, "_config", lambda: env.cfg)
+    monkeypatch.setattr(cli, "_project", lambda name, state_dir: env.project)
+    assert cli.main(["deliver", "--project", "proj-a", "--strand", "alpha", "--host", "server-b", "Hi."]) == 0
+    assert strand.files[REMOTE_START].endswith("## Follow-up 1\n\nHi.\n")
+
+
+def test_deliver_unknown_host_refused(env, capsys):
+    assert say(env, host="server-z") == 1
+    assert "'server-z' is not a workbench of project 'proj-a'" in capsys.readouterr().err
+
+
+def test_local_strand_without_host_never_uses_ssh(env, fake_ssh):
+    start_file(env.cfg)
+    env.sessions = [("proj-a-alpha", str(env.folder) + "-alpha")]
+    assert launch.deliver(env.cfg, env.project, "alpha", "x", wait_s=0) in (0, 1)
+    assert not [c for c in fake_ssh.calls if c[0] == "ssh"]
+
+
+def test_resend_remote_sends_pointer_only(env, fake_ssh, strand):
+    strand.files[REMOTE_START] += "\n## Follow-up 1\n\ntext\n"
+    assert launch.resend(env.cfg, env.project, "alpha", 1, wait_s=0, host="server-b") == 0
+    sent = [c for c in ssh_commands(fake_ssh) if " -l " in c]
+    assert sent == [f"tmux send-keys -t proj-a-alpha: -l {launch.shlex.quote(POINTER)}"]
+    assert not [c for c in ssh_commands(fake_ssh) if c.startswith("cat >>")]
+
+
+def test_arrived_cli_yes_no(monkeypatch, capsys):
+    seen = []
+    monkeypatch.setattr(effects, "message_arrived", lambda s, t, since: seen.append((s, t, since)) or t == "yes text")
+    args = ["arrived", "--session", "proj-a-alpha", "--since", "2026-12-07T10:00:00+00:00", "--text"]
+    assert cli.main(args + ["yes text"]) == 0
+    assert capsys.readouterr().out.strip() == "yes"
+    assert cli.main(args + ["other"]) == 0
+    assert capsys.readouterr().out.strip() == "no"
+    assert seen[0] == ("proj-a-alpha", "yes text", datetime(2026, 12, 7, 10, 0, tzinfo=timezone.utc))
+    assert cli.main(["arrived", "--session", "s", "--text", "t", "--since", "garbage"]) == 1
