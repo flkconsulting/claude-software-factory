@@ -2,6 +2,11 @@
 
 All notable changes to this project are documented in this file.
 
+## [Unreleased]
+
+### Changed
+- `sf-status`: the wave plan may live in its own planning repository (absolute `wave_plan`, e.g. `--wave-plan /home/user/proj-a-planning/wave-plan.md`); the clean check and the approval commit run in the repository of the wave plan file, so the project repository stays untouched.
+
 ## [0.12.0]
 
 ### Added

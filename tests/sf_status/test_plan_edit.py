@@ -50,3 +50,28 @@ def test_commit_failure_restores(world, monkeypatch):
     monkeypatch.setattr(plan_edit.effects, "git_commit_path", lambda *a: False)
     assert plan_edit.write_and_commit(project, "changed\n", PLAN.encode(), "m") == "commit failed"
     assert plan.read_text() == PLAN
+
+
+def test_plan_in_own_repo(tmp_path):
+    """Absolute wave_plan in a separate planning repo: the commit lands there, the project repo stays untouched."""
+    proj = tmp_path / "proj-a"
+    proj.mkdir()
+    git(proj, "init", "-b", "main")
+    git(proj, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "--allow-empty", "-m", "init")
+    plan_repo = tmp_path / "proj-a-planning"
+    plan_repo.mkdir()
+    plan = plan_repo / "wave-plan.md"
+    plan.write_text(PLAN)
+    git(plan_repo, "init", "-b", "main")
+    git(plan_repo, "add", ".")
+    git(plan_repo, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-m", "init")
+    project = Project(name="proj-a", title="A", folder=str(proj), wave_plan=str(plan))
+    assert plan_edit.check_clean(project) is None
+    plan.write_text(PLAN + "\n")  # dirty in the planning repo
+    assert plan_edit.check_clean(project) == "wave plan has local changes"
+    plan.write_text(PLAN)
+    assert plan_edit.write_and_commit(project, PLAN.replace("no", "yes"), PLAN.encode(), "chore: x") is None
+    assert git(plan_repo, "log", "-1", "--format=%s").strip() == "chore: x"
+    assert git(plan_repo, "status", "--porcelain") == ""
+    assert git(proj, "log", "--format=%s").strip() == "init"
+    assert git(proj, "status", "--porcelain") == ""
