@@ -709,7 +709,7 @@ def test_unreachable_host_no_stall_no_gone_notice_and_flag(wcfg, state, wproject
     collect.collect(wcfg, wprojects, NOW, remote={"server-b": rsnap()})
     before = (state / "events" / "proj-a.jsonl").read_bytes()
     stall_marker = (state / "markers" / "stall.json").read_text()
-    down = {"server-b": Snapshot("server-b")}
+    down = {"server-b": Snapshot("server-b", fails=2, down=True)}
     result = collect.collect(wcfg, wprojects, NOW + 3 * LIMIT, remote=down)
     assert result.strands["proj-a/x"].unreachable is True
     assert (state / "events" / "proj-a.jsonl").read_bytes() == before
@@ -791,7 +791,7 @@ def test_state_hosts_rows(tmp_path, state, wprojects, fake):
     report(state, "x", "proj-a")
     brake.reserve(state, "server-b", collect.datetime.fromtimestamp(NOW, collect.timezone.utc))
     snaps = {"server-b": snap(mem=brake.Mem(16 * GB, 9 * GB)),  # 9 - 5 reserved = 4 < 8
-             "server-c": Snapshot("server-c"),
+             "server-c": Snapshot("server-c", fails=2, down=True),
              "server-d": snap("server-d", mem=brake.Mem(16 * GB, 12 * GB))}
     got = rows(collect.collect(cfg, wprojects, NOW, remote=snaps))
     assert [r["name"] for r in collect.collect(cfg, wprojects, NOW, remote=snaps).hosts] == [
@@ -818,3 +818,18 @@ def test_state_hosts_unreadable_memory_is_unknown(wcfg, state, wprojects, fake, 
 def test_no_workbench_no_hosts(cfg, state, projects, fake):
     result = collect.collect(cfg, projects, NOW)
     assert result.hosts == [] and not (state / "markers" / "hosts.json").exists()
+
+
+def test_single_failure_held_but_not_unreachable(wcfg, state, wprojects, fake):
+    start(state)
+    report(state, "x", "proj-a")
+    collect.collect(wcfg, wprojects, NOW, remote={"server-b": rsnap()})
+    before = (state / "events" / "proj-a.jsonl").read_bytes()
+    once = {"server-b": Snapshot("server-b", fails=1)}
+    result = collect.collect(wcfg, wprojects, NOW + 3 * LIMIT, remote=once)
+    assert result.strands["proj-a/x"].unreachable is False
+    assert (state / "events" / "proj-a.jsonl").read_bytes() == before  # no stall, no "session missing"
+    assert rows(result)["server-b"]["brake"] == "unknown"  # not "unreachable" yet
+    twice = {"server-b": Snapshot("server-b", fails=2, down=True)}
+    result = collect.collect(wcfg, wprojects, NOW + 4 * LIMIT, remote=twice)
+    assert result.strands["proj-a/x"].unreachable is True and rows(result)["server-b"]["brake"] == "unreachable"

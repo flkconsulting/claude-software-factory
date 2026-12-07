@@ -387,7 +387,11 @@ def collect(cfg: ServerConfig, projects: list[Project], now: float,
         return is_local(host) or (host in snaps and snaps[host].ok)
 
     def unreachable(host: str) -> bool:
-        return not is_local(host) and remote is not None and not (host in snaps and snaps[host].reachable)
+        """Only after 2 failures (pickup.FAILS_UNTIL_DOWN; not imported: import cycle) in a row (or no snapshot although one was asked for)."""
+        if is_local(host) or remote is None:
+            return False
+        snap = snaps.get(host)
+        return snap is None or (not snap.reachable and snap.fails >= 2)
 
     held = {f"{p}-{strand}" for p in per_project for strand in last[p] if not measurable(strand_host(p, strand))}
 
@@ -601,7 +605,7 @@ def _host_rows(cfg: ServerConfig, state_dir: Path, when: datetime, snaps: "dict[
         if main:
             mem, up = brake.parse_meminfo(effects.read_meminfo()), True
         else:
-            up = snap is not None and snap.reachable
+            up = snap is not None and (snap.reachable or snap.fails < 2)
             mem = snap.mem if snap is not None and snap.ok else None
         result = brake.evaluate(cfg, name, mem, reservations, when)
         if not main and asked and not up:

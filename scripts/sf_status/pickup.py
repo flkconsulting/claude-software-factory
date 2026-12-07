@@ -29,6 +29,8 @@ class Snapshot:
     reports: dict[str, str] = field(default_factory=dict)  # full text by short name
     mem: brake.Mem | None = None
     version_ok: bool = True
+    fails: int = 0  # consecutive failed pickups; "unreachable" (flag, notice) needs FAILS_UNTIL_DOWN of them
+    down: bool = False
 
 
 def _is_int(value) -> bool:
@@ -112,6 +114,23 @@ def _write_events(state_dir: Path, project: str, host: str, data: dict, recent: 
     return hashes[-RECENT_MAX:]
 
 
+def _failed(wb: Workbench, project: Project, state_dir: Path, now: datetime, marker: dict) -> Snapshot:
+    """Count one failed pickup (bad answer, timeout or an exception); the notice comes with the 2nd in a row."""
+    host = wb.name
+    entry = marker.get(host) if isinstance(marker.get(host), dict) else {}
+    fails = (entry.get("fails") if _is_int(entry.get("fails")) else 0) + 1
+    down = entry.get("down") is True
+    marker[host] = {"offset": 0, "recent": [], "version_noticed": False, **entry, "fails": fails, "down": down}
+    if fails >= FAILS_UNTIL_DOWN and not down:
+        try:
+            _notice(state_dir, project.name, "warning", f"{host}: workbench unreachable",
+                    f"{host}: no valid answer from {wb.ssh} {fails} times in a row. Strands there are not measured.", now)
+            marker[host]["down"] = down = True
+        except Exception as e:  # tried again in the next run
+            _log(state_dir, f"pickup {host}: notice not written: {type(e).__name__}: {' '.join(str(e).split())[:200]}")
+    return Snapshot(host, fails=fails, down=down)
+
+
 def _pickup_one(wb: Workbench, project: Project, state_dir: Path, now: datetime, marker: dict) -> Snapshot:
     host = wb.name
     entry = marker.get(host) if isinstance(marker.get(host), dict) else {}
@@ -122,17 +141,15 @@ def _pickup_one(wb: Workbench, project: Project, state_dir: Path, now: datetime,
     version_noticed = entry.get("version_noticed") is True
     data = _parse(effects.ssh(wb.ssh, f"{wb.remote} export --project {project.name} --since {offset}", TIMEOUT_S))
     if data is None:
-        fails += 1
-        if fails >= FAILS_UNTIL_DOWN and not down:
-            _notice(state_dir, project.name, "warning", f"{host}: workbench unreachable",
-                    f"{host}: no valid answer from {wb.ssh} {fails} times in a row. Strands there are not measured.", now)
-            down = True
-        marker[host] = {"offset": offset, "recent": recent, "fails": fails, "down": down,
-                        "version_noticed": version_noticed}
-        return Snapshot(host)
-    if down:
-        _notice(state_dir, project.name, "info", f"{host}: workbench reachable again",
-                f"{host}: answers again; picking up events from offset {offset}.", now)
+        return _failed(wb, project, state_dir, now, marker)
+
+    def recovered() -> None:
+        """After the marker says "up": the notice comes once the whole pickup worked, the marker right after it."""
+        if down:
+            _notice(state_dir, project.name, "info", f"{host}: workbench reachable again",
+                    f"{host}: answers again; picking up events from offset {offset}.", now)
+            events.save_json(state_dir / "markers" / "pickup.json", marker)
+
     remote_now = _parse_time(data["now"])
     if data["version"] != export.VERSION:
         if not version_noticed:
@@ -140,9 +157,11 @@ def _pickup_one(wb: Workbench, project: Project, state_dir: Path, now: datetime,
                     f"{host} runs {data['version']}, this server {export.VERSION}. Nothing is picked up "
                     "until both clones are on the same version.", now)
         marker[host] = {"offset": offset, "recent": recent, "fails": 0, "down": False, "version_noticed": True}
+        recovered()
         return Snapshot(host, ok=False, reachable=True, version_ok=False)
     recent = _write_events(state_dir, project.name, host, data, recent, now)
     marker[host] = {"offset": data["offset"], "recent": recent, "fails": 0, "down": False, "version_noticed": False}
+    recovered()
     mem = data["mem"]
     return Snapshot(
         host, ok=True, reachable=True,
@@ -167,7 +186,10 @@ def pickup(cfg: ServerConfig, projects: list[Project], state_dir: Path, now: dat
             out[wb.name] = _pickup_one(wb, project, state_dir, now, marker)
         except Exception as e:  # a host problem must never stop the collect run
             _log(state_dir, f"pickup {wb.name}: {type(e).__name__}: {' '.join(str(e).split())[:200]}")
-            out[wb.name] = Snapshot(wb.name)
+            try:
+                out[wb.name] = _failed(wb, project, state_dir, now, marker)
+            except Exception:
+                out[wb.name] = Snapshot(wb.name)
     if json.dumps(marker, sort_keys=True) != old:
         events.save_json(marker_path, marker)
     return out

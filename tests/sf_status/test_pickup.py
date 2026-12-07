@@ -209,3 +209,40 @@ def test_signal_age_uses_remote_clock(fake_ssh, cfg2, items, tmp_path):
                                                  "children": []}}))
     snap = run(cfg2, items, tmp_path)["server-b"]
     assert snap.signals["proj-a-x"]["age_s"] == 1800  # not 2.5 h
+
+
+def test_exception_counts_as_failure_notice_on_second(fake_ssh, cfg2, items, tmp_path, monkeypatch):
+    def boom(*a, **k):
+        raise RuntimeError("disk full")
+    monkeypatch.setattr(pickup, "_write_events", boom)
+    serve(fake_ssh, answer(events=[ev(1)]))
+    first = run(cfg2, items, tmp_path)["server-b"]
+    assert (first.fails, first.down) == (1, False) and stored(tmp_path, "notice") == []
+    second = run(cfg2, items, tmp_path)["server-b"]
+    assert (second.fails, second.down) == (2, True)
+    run(cfg2, items, tmp_path)
+    assert [n["title"] for n in stored(tmp_path, "notice")] == ["server-b: workbench unreachable"]
+    assert marker(tmp_path)["fails"] == 3 and marker(tmp_path)["down"] is True
+
+
+def test_failure_snapshot_carries_fails_and_down(fake_ssh, cfg2, items, tmp_path):
+    snaps = [run(cfg2, items, tmp_path)["server-b"] for _ in range(3)]
+    assert [(s.fails, s.down, s.reachable) for s in snaps] == [(1, False, False), (2, True, False), (3, True, False)]
+
+
+def test_recovery_notice_once_even_if_event_write_fails(fake_ssh, cfg2, items, tmp_path, monkeypatch):
+    run(cfg2, items, tmp_path)
+    run(cfg2, items, tmp_path)  # down
+    serve(fake_ssh, answer(events=[ev(1)], offset=9))
+    real = pickup._write_events
+
+    def boom(*a, **k):
+        raise OSError("disk full")
+    monkeypatch.setattr(pickup, "_write_events", boom)
+    run(cfg2, items, tmp_path)  # answers, but writing fails after the recovery notice
+    monkeypatch.setattr(pickup, "_write_events", real)
+    snap = run(cfg2, items, tmp_path)["server-b"]
+    assert snap.ok
+    titles = [n["title"] for n in stored(tmp_path, "notice")]
+    assert titles.count("server-b: workbench reachable again") == 1
+    assert [e["text"] for e in stored(tmp_path, "report")] == ["t1"]
