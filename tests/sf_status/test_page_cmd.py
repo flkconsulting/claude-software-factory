@@ -71,7 +71,9 @@ def test_run_with_page_off_makes_no_call_and_no_page_folder(env, fake_claude):
     assert fake_claude.calls == [] and not (env.state / "page").exists()
 
 
-def test_run_with_page_off_leaves_same_files_each_run(env, fake_claude):
+def test_run_with_page_off_leaves_same_files_each_run(env, fake_claude, monkeypatch):
+    fixed = effects.now()
+    monkeypatch.setattr(effects, "now", lambda: fixed)
     env.configure(None)
     cli.main(["run"])
     first = tree(env.state)
