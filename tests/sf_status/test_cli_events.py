@@ -549,6 +549,19 @@ def test_task_done_twice_ignored(env):
         "ignored", "task:t1", "already done", "page")
 
 
+def test_supervisor_task_can_be_done_by_human(env, monkeypatch):
+    monkeypatch.setenv("SF_SOURCE", "supervisor")
+    assert cli.main(["task", "--project", "p", "--strand", "supervisor", "--id", "t1", "--why", "w", "Title"]) == 0
+    monkeypatch.delenv("SF_SOURCE")
+    assert cli.main(["task", "--project", "p", "--strand", "supervisor", "--done", "t1", "--source", "page"]) == 0
+    last = _t3_evs(env)[-1]
+    assert (last["kind"], last["strand"], last["id"], last["source"]) == ("task_done", "supervisor", "t1", "page")
+
+
+def test_supervisor_strand_still_reserved_for_unknown_task_done(env):
+    assert cli.main(["task", "--project", "p", "--strand", "supervisor", "--done", "nope"]) == 2
+
+
 def test_task_done_unknown_id_still_accepted(env):
     assert cli.main(["task", "--project", "p", "--strand", "a", "--done", "nope"]) == 0
     assert _t3_evs(env)[-1]["kind"] == "task_done"

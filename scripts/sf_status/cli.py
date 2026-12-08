@@ -245,6 +245,10 @@ def _run_task(args) -> int:
         if _task_done(got[1], args.done):
             return _ignored(args, f"task:{args.done}", args.source, "already done")
         ev = _with_source({"kind": "task_done", "strand": args.strand, "id": args.done}, args)
+        # Closing a recorded task of that strand is the human's step, also for the supervisor's tasks.
+        recorded = any(e.get("kind") == "task" and e.get("id") == args.done and e.get("strand") == args.strand
+                       for e in got[1])
+        return _finish(_emit(args, ev, reserved_check=not recorded))
     else:
         if not (args.id and args.why and args.text):
             print("sf-status: task needs --id, --why and a title (or --done ID)", file=sys.stderr)
