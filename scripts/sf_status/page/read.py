@@ -148,6 +148,8 @@ def parse(entries: list, index: dict) -> tuple[list[Action], int]:
     for entry in entries:
         path = entry.get("path") if isinstance(entry, dict) else None
         fields = entry.get("fields") if isinstance(entry, dict) else None
+        if isinstance(path, str) and isinstance(fields, dict) and not fields.keys() & target_mod.PAGE_FIELDS:
+            continue  # listed only for `open` (see heal)
         if not isinstance(path, str) or path not in index or not isinstance(fields, dict):
             dropped += 1
             continue
@@ -161,6 +163,25 @@ def parse(entries: list, index: dict) -> tuple[list[Action], int]:
         digest = hashlib.sha256(value.encode("utf-8")).hexdigest()[:12]
         actions.append(Action(f"{path}|{extra.get('since', '')}|{digest}", argv, value))
     return actions, dropped
+
+
+def heal(entries: list, st: dict) -> int:
+    """Forget written documents whose `open` on the page differs from what was written, so the next write sends
+    them again. The write tool can alter a value and still report success (08.12.: open false sent as true)."""
+    written = st.get("written") if isinstance(st.get("written"), dict) else {}
+    healed = 0
+    for entry in entries:
+        path = entry.get("path") if isinstance(entry, dict) else None
+        fields = entry.get("fields") if isinstance(entry, dict) else None
+        if not isinstance(fields, dict) or not isinstance(fields.get("open"), bool):
+            continue
+        old = written.get(path) if isinstance(path, str) else None
+        if isinstance(old, dict) and isinstance(old.get("open"), bool) and old["open"] != fields["open"]:
+            del written[path]
+            healed += 1
+    if healed:
+        st.pop("written_hash", None)
+    return healed
 
 
 def due(cfg: PageConfig, state_dir: Path, now: datetime) -> bool:
@@ -230,6 +251,7 @@ def _read(cfg: PageConfig, state_dir: Path, items: list[Project], state, now: da
         return result
     st.pop("read_fail", None)
     st.pop("read_pause_until", None)
+    healed = heal(entries, st)
     index = target_mod.build(state_dir, items, state, now).index
     actions, dropped = parse(entries, index)
     seen = st["seen"] if isinstance(st.get("seen"), dict) else {}
@@ -252,7 +274,8 @@ def _read(cfg: PageConfig, state_dir: Path, items: list[Project], state, now: da
     st.pop("mute", None)
     if recorded:
         st["last_hit"] = now.timestamp()
-    claude.log_call(state_dir, "read", True, f"{len(entries)} entries, {recorded} recorded, {dropped} dropped", 0)
+    claude.log_call(state_dir, "read", True, f"{len(entries)} entries, {recorded} recorded, {dropped} dropped"
+                    + (f", {healed} healed" if healed else ""), 0)
     _save(state_dir, st)
     if only_mark:
         return f"page read: {len(actions)} marked as seen"

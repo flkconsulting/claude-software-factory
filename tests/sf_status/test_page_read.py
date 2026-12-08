@@ -428,3 +428,54 @@ def test_read_error_reason_reaches_the_notice(filled, items, fake_claude):
         t += 11 * MIN
     ns = [e for e in kinds(filled, "notice") if e["title"] == "Antworten von der Seite kommen nicht an"]
     assert len(ns) == 1 and "db_list: not found" in ns[0]["text"]
+
+
+def written_once(env, items, fake_claude):
+    """Write the page once (fake ok), so state.json holds `written` and `written_hash` as after a real run."""
+    from sf_status.page import write
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr(write, "_send", lambda *a: (True, ""))
+        write.run(CFG, env, items, State(), NOW)
+    fake_claude.calls.clear()
+    return stored(env)
+
+
+def test_open_mismatch_on_the_page_drops_the_written_entry(filled, items, fake_claude):
+    before = written_once(filled, items, fake_claude)
+    assert before["written"]["questions/proj-a-s1-1"]["open"] is True
+    fake_claude.queue(read_ok(entry("questions/proj-a-s1-1", open=False), entry("tasks/proj-a-t1", open=True)))
+    step(filled, items)
+    st = stored(filled)
+    assert "questions/proj-a-s1-1" not in st["written"] and "written_hash" not in st
+    assert "tasks/proj-a-t1" in st["written"]
+    reason = [c for c in calls_log(filled) if c["mode"] == "read"][0]["reason"]
+    assert "0 dropped" in reason and "1 healed" in reason
+    assert kinds(filled, "answer") == [] and st["seen"] == {}
+
+
+def test_open_mismatch_is_sent_again_by_the_next_write(filled, items, fake_claude):
+    from sf_status.page import write
+    written_once(filled, items, fake_claude)
+    fake_claude.queue(read_ok(entry("questions/proj-a-s1-1", open=False)))
+    step(filled, items)
+    fake_claude.calls.clear()
+    fake_claude.queue(Result({"result": "ok", "written": 2}, 0))
+    write.run(CFG, filled, items, State(), NOW + MIN)
+    ops = json.loads(fake_claude.calls[0][1].split("<<<DATEN\n", 1)[1].split("\nDATEN>>>", 1)[0])["ops"]
+    q = [o for o in ops if o["path"] == "questions/proj-a-s1-1"]
+    assert len(q) == 1 and q[0]["data"]["open"] is True
+    assert "questions/proj-a-s1-1" in stored(filled)["written"]
+
+
+def test_open_without_a_written_entry_or_as_non_bool_changes_nothing(filled, items, fake_claude):
+    before = written_once(filled, items, fake_claude)
+    fake_claude.queue(read_ok(entry("questions/proj-a-s1-1", open="no"), entry("questions/proj-x-9", open=False)))
+    step(filled, items)
+    st = stored(filled)
+    assert st["written"] == before["written"] and st["written_hash"] == before["written_hash"]
+
+
+def test_read_prompt_asks_for_open():
+    from sf_status.page.claude import PROMPTS
+    text = (PROMPTS / "read.txt").read_text()
+    assert "open" in text.split("2.", 1)[1].split("3.", 1)[0] and "open" in text.split("3.", 1)[1]

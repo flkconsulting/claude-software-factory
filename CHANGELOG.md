@@ -4,6 +4,11 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+## [0.13.4]
+
+### Fixed
+- Phone page: an answered question could stay under "Fragen der Straenge an dich" and in the counter "1 Entscheidung von dir gebraucht" for up to 24 hours. The write tool (Haiku) had sent `open: true` instead of the requested `false` and still reported success; the server trusted the count and never sent the document again. The read run now also returns `open`, and a document whose `open` differs from the written copy is written again on the next run.
+
 ## [0.13.3]
 
 ### Fixed
