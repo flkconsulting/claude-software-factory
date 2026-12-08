@@ -4,7 +4,10 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+## [0.13.3]
+
 ### Fixed
+- Phone page: "Erledigt" on a task of the supervisor was refused (`strand id 'supervisor' is reserved`), and every later click was dropped without a word. `sf-status task --done` now accepts a recorded task of that strand, as answers already do; a `--done` for an unknown task under `supervisor` stays refused. After the update, a click refused before stays marked `rejected` in `page/state.json` and needs clearing once on the server that owns the page.
 - Mod `kontextlast` 0.1.1: after `/clear` or `/resume` the status line kept the load of the old conversation until the next turn, because Claude Code raises no `session.start` there. The mod now resets the line on `session.end` with reason `clear` or `resume`; the next measurement fills it again. (`session.load` would fit better but is unknown to Claude Code 2.1.332 and would keep the mod from loading there.)
 
 ## [0.13.2]
