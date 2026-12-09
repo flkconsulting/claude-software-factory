@@ -75,6 +75,7 @@ def test_stage2_block_mode_blocks_once(tmp_path):
     assert data["decision"] == "block"
     reason = data["reason"].lower()
     assert "handover" in reason and "new session" in reason
+    assert "/compact" in reason and "same topic" in reason
     assert "send" in reason and "again" in reason
     r2 = run(call(t), tmp_path)
     assert r2.returncode == 0 and r2.stdout == ""

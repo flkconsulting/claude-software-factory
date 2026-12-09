@@ -10,6 +10,8 @@ The plugin's context-load hook reports once per session per threshold (a "contex
 
 The suggestion is its own, clearly visible line, e.g. "**Good time for a new session** - history about N tokens, handover is in ...". Do not repeat it if the user wants to continue.
 
+**`/compact` or a new session:** if the same topic simply continues and only the history has grown long (e.g. in the middle of a long debugging run), suggest `/compact` instead, with a note on what to keep (e.g. `/compact keep commit hashes, the user's approvals verbatim and open points`); no handover is needed. On a topic switch, before closing the session, or whenever state must outlive the session (other sessions or strands pick it up), write a handover and suggest a new session. Reason: the `/compact` summary lives only in this session and is written automatically, so details can drop out unnoticed; a handover is durable, readable by others and checked.
+
 **Handover beforehand:** state, open points, reminders/scheduled tasks (which live only in the session), and where the new session picks up - in the project's handover file (if present), otherwise in the project's memory note. The suggestion names the location.
 
 **Start sentence for the new session:** every suggestion ends with a ready-made sentence to paste into the new session, as its own code block. The sentence names where the state is (file and section), what to begin with, and what the new session does not see by itself (e.g. files only in the old session's working folder, open PRs). First verify that everything named really is in the file; transfer content from the session's working folder there beforehand.
