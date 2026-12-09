@@ -4,6 +4,11 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+## [0.13.5]
+
+### Changed
+- Session handover rule and context-load hook: when only the history has grown long and the same topic continues, the hook now suggests `/compact` with a note on what to keep; on a topic switch, before closing, or when the state must outlive the session it still asks for a handover and a new session. Takes effect after the plugin update; a `~/.claude/rules/session-handover.md` installed earlier gets the new section only when `/software-factory:setup-workflow` is run again and the diff is approved.
+
 ## [0.13.4]
 
 ### Fixed
