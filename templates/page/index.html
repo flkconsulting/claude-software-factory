@@ -277,12 +277,15 @@ function zeichnePuls() {
   p.classList.toggle("alt", alt || limit);
   t.textContent = (alt ? "Server meldet sich nicht – letzter Durchgang " : "Server aktiv – letzter Durchgang ") + vor(s.updated) + " (" + zeit(s.updated) + ")" + (limit ? " · ACHTUNG: " + s.quota : "") + (s.note ? " · " + s.note : "");
 }
+// Laufende Hilfsagenten je Strang: steht in board/state (mit jeder Aenderung oder dem Lebenszeichen), nicht im Strang-Dokument
+function helferVon(s) { const m = zustand.state && zustand.state.helpers; const n = m && typeof m === "object" ? Number(m[s.project + "-" + s.strand]) : 0; return n > 0 ? n : 0; }
 function offeneReviews() { return zustand.reviews.filter((r) => r.open === true); }
 function zeichneZaehler() {
   const z = document.getElementById("zaehler"); z.replaceChildren();
   const zahl = (n, txt, warm) => { const d = el("div", "zahl" + (warm && n ? " warm" : "")); d.append(el("b", null, String(n)), el("span", null, txt)); z.append(d); };
   const sicht = zustand.strands.filter(sichtbar);
   zahl(sicht.filter((x) => x.state === "running").length, "arbeiten");
+  zahl(sicht.reduce((n, x) => n + helferVon(x), 0), "Hilfsagenten");
   zahl(zustand.tasks.length + offeneReviews().length + zustand.approvals.length, "Aufgaben · Abnahmen", true);
   zahl(sicht.filter((x) => x.state === "blocked" || x.stalled === true).length, "blockiert/h\u00e4ngt", true);
   zahl(sicht.filter((x) => x.state === "done").length, "fertig");
@@ -368,7 +371,7 @@ function kachel(s) {
   }
   const warten = zustand.strands.filter((x) => x.state !== "done" && Array.isArray(x.waiting_for) && (x.waiting_for.includes(key(s)) || x.waiting_for.includes(s.strand)));
   if (warten.length && s.state !== "done") { const z = el("div", "bezug"); z.append("darauf warten:"); for (const w of warten) z.append(el("span", "chip", key(w))); k.append(z); }
-  const helfer = Number(s.helpers) > 0 ? Number(s.helpers) : 0;
+  const helfer = helferVon(s);
   if (s.model || helfer) {
     const m = el("div", "modell");
     if (s.model) { const a = el("span"); a.append("Modell: ", el("b", null, s.model)); m.append(a); }

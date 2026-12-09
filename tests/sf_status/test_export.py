@@ -110,12 +110,13 @@ def test_export_signals_no_raw_text(state, cfg, proj, tmp_path, monkeypatch):
     monkeypatch.setattr(effects, "capture_pane", lambda s: "SECRET PANE TEXT")
     monkeypatch.setattr(effects, "child_process_names", lambda s: ["node", "git"])
     monkeypatch.setattr(effects, "last_transcript_message", lambda s: "2026-01-02T03:04:05Z")
+    monkeypatch.setattr(effects, "running_helpers", lambda s: 2)
     out = export.build(cfg, proj, 0)
     assert out["sessions"] == [{"name": n, "path": p} for n, p in sessions]
     from sf_status import stall
     assert out["signals"] == {"proj-a-x": {"pane_hash": stall.pane_hash("SECRET PANE TEXT"),
                                            "last_message": "2026-01-02T03:04:05Z",
-                                           "children": ["node", "git"]}}
+                                           "children": ["node", "git"], "helpers": 2}}
     assert "SECRET" not in json.dumps(out)
 
 
@@ -127,10 +128,12 @@ def test_export_signals_follow_clone_path_of_main_server(state, cfg, tmp_path, m
     monkeypatch.setattr(effects, "capture_pane", lambda s: "pane")
     monkeypatch.setattr(effects, "child_process_names", lambda s: [])
     monkeypatch.setattr(effects, "last_transcript_message", lambda s: None)
+    monkeypatch.setattr(effects, "running_helpers", lambda s: 0)
     assert export.build(cfg, real, 0)["signals"] == {}
     from sf_status import stall
     got = export.build(cfg, real, 0, clone=tmp_path / "proj-a")["signals"]
-    assert got == {"proj-a-x": {"pane_hash": stall.pane_hash("pane"), "last_message": None, "children": []}}
+    assert got == {"proj-a-x": {"pane_hash": stall.pane_hash("pane"), "last_message": None, "children": [],
+                                "helpers": 0}}
 
 
 def test_export_cli_passes_clone(state, cfg, proj, monkeypatch, capsys):
@@ -150,8 +153,9 @@ def test_export_signals_source_failures_fill_none(state, cfg, proj, tmp_path, mo
     monkeypatch.setattr(effects, "capture_pane", lambda s: None)
     monkeypatch.setattr(effects, "child_process_names", lambda s: [])
     monkeypatch.setattr(effects, "last_transcript_message", lambda s: None)
+    monkeypatch.setattr(effects, "running_helpers", lambda s: None)
     assert export.build(cfg, proj, 0)["signals"] == {"proj-a-x": {"pane_hash": None, "last_message": None,
-                                                                  "children": []}}
+                                                                  "children": [], "helpers": None}}
 
 
 def test_export_mem_none_when_unreadable(state, cfg, proj, monkeypatch):

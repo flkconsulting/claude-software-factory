@@ -191,6 +191,27 @@ def test_last_transcript_message_returns_only_time(tmp_path, monkeypatch):
     assert effects.last_transcript_message("proj-a-x") is None
 
 
+def test_running_helpers_counts_recent_subagent_transcripts(tmp_path, monkeypatch):
+    import os
+    from datetime import datetime, timezone
+    main = tmp_path / "abc.jsonl"
+    main.write_text("{}\n", encoding="utf-8")
+    folder = tmp_path / "abc" / "subagents"
+    folder.mkdir(parents=True)
+    now = datetime(2030, 1, 1, 12, 0, tzinfo=timezone.utc)
+    for name, age in (("agent-a.jsonl", 10), ("agent-b.jsonl", 299), ("agent-c.jsonl", 301), ("agent-a.meta.json", 1)):
+        f = folder / name
+        f.write_text("{}", encoding="utf-8")
+        os.utime(f, (now.timestamp() - age, now.timestamp() - age))
+    monkeypatch.setattr(effects, "now", lambda: now)
+    monkeypatch.setattr(effects, "_transcripts", lambda session: [main])
+    assert effects.running_helpers("proj-a-x") == 2
+    monkeypatch.setattr(effects, "_transcripts", lambda session: [tmp_path / "none.jsonl"])
+    assert effects.running_helpers("proj-a-x") == 0
+    monkeypatch.setattr(effects, "_transcripts", lambda session: (_ for _ in ()).throw(OSError("x")))
+    assert effects.running_helpers("proj-a-x") is None
+
+
 def test_ssh_and_scp_survive_undecodable_output(monkeypatch, tmp_path):
     def bad_run(argv, **kw):
         raise UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte")

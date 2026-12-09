@@ -51,6 +51,7 @@ class StrandView:
     usd: float | None = None
     host: str = ""  # server the strand was started on (last start event); empty = this server
     unreachable: bool = False  # its workbench did not answer in this run
+    helpers: int = 0  # helper agents running now (transcript changed lately); 0 when unknown
 
 
 @dataclass
@@ -387,6 +388,16 @@ def collect(cfg: ServerConfig, projects: list[Project], now: float,
         """Local, or a workbench whose export was read in this run."""
         return is_local(host) or (host in snaps and snaps[host].ok)
 
+    def helpers_of(name: str) -> int:
+        """Running helper agents of a strand session, local or from the signals of its workbench."""
+        if name in sessions:
+            n = effects.running_helpers(name)
+        elif name in rsessions:
+            n = snaps[rsessions[name][0]].signals.get(name, {}).get("helpers")
+        else:
+            n = None
+        return n if isinstance(n, int) and not isinstance(n, bool) and n > 0 else 0
+
     def unreachable(host: str) -> bool:
         """Only after 2 failures (pickup.FAILS_UNTIL_DOWN; not imported: import cycle) in a row (or no snapshot although one was asked for)."""
         if is_local(host) or remote is None:
@@ -550,6 +561,7 @@ def collect(cfg: ServerConfig, projects: list[Project], now: float,
             m = marker.get(f"{p.name}-{strand}", {})
             view.stalled = bool(m.get("reported")) and not m.get("gone") and view.state in ("running", "waiting")
             view.unreachable = unreachable(view.host)
+            view.helpers = helpers_of(f"{p.name}-{strand}") if view.state in ("running", "waiting") else 0
             result.strands[f"{p.name}/{strand}"] = view
     train_entries = []
     if any(p.train for p in projects):

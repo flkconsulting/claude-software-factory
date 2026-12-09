@@ -15,9 +15,11 @@ def fake(monkeypatch):
         sessions: list = []
         panes: dict = {}
         started: list = []
+        helpers: dict = {}
 
     f = Fake()
-    f.sessions, f.panes, f.started = [], {}, []
+    f.sessions, f.panes, f.started, f.helpers = [], {}, [], {}
+    monkeypatch.setattr(effects, "running_helpers", lambda s: f.helpers.get(s, 0))
     monkeypatch.setattr(effects, "tmux_sessions", lambda: list(f.sessions))
     monkeypatch.setattr(effects, "capture_pane", lambda s: f.panes.get(s))
     monkeypatch.setattr(effects, "tmux_new_session", lambda *a, **k: f.started.append(a) or True)
@@ -848,3 +850,29 @@ def test_releases_file_with_strand_report_collects(cfg, state, projects, fake, m
     report(state, "a")
     s = collect.collect(cfg, projects, NOW)
     assert s.strands["alpha/a"].unreachable is False
+
+
+def test_helpers_counted_for_running_strands_local_and_remote(wcfg, state, wprojects, fake, tmp_path):
+    start(state, "x")
+    report(state, "x", "proj-a")
+    start(state, "y", host="")
+    report(state, "y", "proj-a")
+    start(state, "z", host="")
+    report(state, "z", "proj-a", st="done")
+    fake.sessions = [("proj-a-y", str(tmp_path / "proj-a-y")), ("proj-a-z", str(tmp_path / "proj-a-z"))]
+    fake.helpers = {"proj-a-y": 2, "proj-a-z": 4}
+    snaps = {"server-b": snap(sessions=[("proj-a-x", "/home/user/proj-a-x")],
+                              signals={"proj-a-x": {"pane_hash": "h", "helpers": 3}})}
+    result = collect.collect(wcfg, wprojects, NOW, remote=snaps)
+    assert result.strands["proj-a/x"].helpers == 3
+    assert result.strands["proj-a/y"].helpers == 2
+    assert result.strands["proj-a/z"].helpers == 0  # done: not counted
+
+
+def test_helpers_zero_when_signal_missing_or_bad(wcfg, state, wprojects, fake):
+    start(state)
+    report(state, "x", "proj-a")
+    for bad in (None, True, "3", -1):
+        snaps = {"server-b": snap(sessions=[("proj-a-x", "/home/user/proj-a-x")],
+                                  signals={"proj-a-x": {"pane_hash": "h", "helpers": bad}})}
+        assert collect.collect(wcfg, wprojects, NOW, remote=snaps).strands["proj-a/x"].helpers == 0

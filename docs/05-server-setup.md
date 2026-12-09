@@ -352,7 +352,7 @@ Documents of the page database; fields written by the page are marked **page**, 
 
 | Path | Server fields | Page fields |
 | --- | --- | --- |
-| `board/state` | `updated`, `note`, `quota`, `cost`, `runs`, `events` (info items, at most 30), `hosts` (only with workbenches: `name`, `role`, `free_gb`, `total_gb`, `reserved_gb`, `min_free_gb`, `brake`, `strands`) | none |
+| `board/state` | `updated`, `note`, `quota`, `cost`, `runs`, `events` (info items, at most 30), `hosts` (only with workbenches: `name`, `role`, `free_gb`, `total_gb`, `reserved_gb`, `min_free_gb`, `brake`, `strands`), `helpers` (running helper agents per `<project>-<strand>`, only strands with at least one; a helper agent counts as running while its transcript changed in the last 5 minutes; a changed count alone causes no write, so it goes out with the next change or heartbeat) | none |
 | `board/tomorrow` | `time`, `lines` (at most 6) | none |
 | `strands/<project>-<strand>` | `project`, `strand`, `state` (`running`, `waiting`, `blocked`, `done`), `stalled`, `text`, `topic`, `wave`, `order`, `branch`, `model`, `progress`, `usd`, `waiting_for`, `host`, `unreachable`, `updated` | none |
 | `questions/<project>-<id>` | `project`, `strand`, `id`, `question`, `background`, `recommendation`, `open`, `since` | **page** `answer`, `answered_at` |
@@ -566,7 +566,7 @@ Occasion: one server runs out of memory when several strands and test stacks run
 
 ### Collecting instead of pushing
 
-`server-a` fetches; `server-b` never calls `server-a`. Every cron run (every 3 minutes) `server-a` asks each workbench for new events, reports, stall signals and its memory with `sf-status export --project <name> --since <byte offset> --clone <clone>` (`clone` from its workbench entry) and merges them into its own event file (field `host` names the server). A broken answer or a timeout counts as a failed pickup and never blocks the local part of the run. Raw transcripts never travel over ssh. After 2 failed pickups in a row a notice "workbench unreachable" appears once; when a pickup works again, one recovery notice follows.
+`server-a` fetches; `server-b` never calls `server-a`. Every cron run (every 3 minutes) `server-a` asks each workbench for new events, reports, stall signals (including the number of running helper agents per strand session) and its memory with `sf-status export --project <name> --since <byte offset> --clone <clone>` (`clone` from its workbench entry) and merges them into its own event file (field `host` names the server). A broken answer or a timeout counts as a failed pickup and never blocks the local part of the run. Raw transcripts never travel over ssh. After 2 failed pickups in a row a notice "workbench unreachable" appears once; when a pickup works again, one recovery notice follows.
 
 Do not give `server-b` a key or a login for `server-a`. Check it from the workbench; this command must fail:
 

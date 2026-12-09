@@ -271,6 +271,24 @@ def last_transcript_message(session: str) -> str | None:
     return newest.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if newest else None
 
 
+HELPER_WINDOW_S = 300  # a helper agent counts as running while its transcript changed this recently
+
+
+def running_helpers(session: str, window_s: int = HELPER_WINDOW_S) -> int | None:
+    """Helper agents of the Claude Code sessions in a tmux session whose transcript (<session>/subagents/*.jsonl)
+    changed in the last `window_s` seconds; None on any failure. Only the count leaves this function."""
+    cutoff = now().timestamp() - window_s
+    count = 0
+    try:
+        for path in _transcripts(session):
+            for f in (path.parent / path.stem / "subagents").glob("*.jsonl"):
+                if f.stat().st_mtime >= cutoff:
+                    count += 1
+    except (OSError, RuntimeError):
+        return None
+    return count
+
+
 def _typed_text(record: dict) -> str | None:
     """Text of a transcript record that is a message typed into the session: sent (`user`), waiting in the
     queue while the session works (`enqueue`) or taken from the queue (`queued_command`)."""

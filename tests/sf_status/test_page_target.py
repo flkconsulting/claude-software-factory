@@ -257,3 +257,14 @@ def test_board_state_has_hosts(filled, items):
     s.hosts = [{**row, "free_gb": 6.5}]  # memory alone does not change the hash
     assert build(filled, items, s, NOW).hash == t.hash
     assert build(filled, items, make_state(), NOW).docs["board/state"]["hosts"] == []
+
+
+def test_board_state_carries_helpers_without_changing_hash(filled, items):
+    s = make_state()
+    s.strands["proj-a/s1"] = StrandView("proj-a", "s1", "running", "2026-11-29T10:00:00Z", helpers=2)
+    s.strands["proj-a/s2"] = StrandView("proj-a", "s2", "running", "2026-11-29T10:00:00Z")
+    t = build(filled, items, s, NOW)
+    assert t.volatile["board/state"]["helpers"] == {"proj-a-s1": 2}
+    assert "helpers" not in t.docs["strands/proj-a-s1"]
+    s.strands["proj-a/s1"].helpers = 5  # a changed count alone causes no extra write
+    assert build(filled, items, s, NOW).hash == t.hash

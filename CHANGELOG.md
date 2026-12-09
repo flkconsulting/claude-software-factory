@@ -4,6 +4,9 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+### Added
+- Phone page: a new figure "Hilfsagenten" next to "arbeiten" counts the helper agents running in the strands right now, on this server and on the workbenches; each strand card shows its own count. A helper agent counts as running while its transcript (`<session>/subagents/*.jsonl`) changed in the last 5 minutes. The numbers travel in `board/state` and cause no extra page writes: they go out with any other change or with the heartbeat (`write_minutes`, default 20), so they can be up to that old. Takes effect after the plugin update on every server and `sf-status page update`.
+
 ## [0.13.7]
 
 ### Changed

@@ -79,7 +79,8 @@ def _signals(project: Project, sessions: list[tuple[str, str]], clone: Path | No
         pane = effects.capture_pane(name)
         out[name] = {"pane_hash": stall.pane_hash(pane) if pane is not None else None,
                      "last_message": effects.last_transcript_message(name),
-                     "children": effects.child_process_names(name)}
+                     "children": effects.child_process_names(name),
+                     "helpers": effects.running_helpers(name)}
     return out
 
 
