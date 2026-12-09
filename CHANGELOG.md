@@ -4,6 +4,9 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+### Changed
+- Session handover rule and context-load hook: a handover and a new session are the rule again; `/compact` is suggested only in the middle of one task that cannot be cut cleanly (e.g. a running debugging session). Measured on 09.12.2026: `/compact` went from about 102,000 to 82,000 tokens, a new session after a handover started at 63,000. Takes effect after the plugin update; an installed `~/.claude/rules/session-handover.md` changes only when `/software-factory:setup-workflow` is run again and the diff is approved.
+
 ## [0.13.6]
 
 ### Fixed

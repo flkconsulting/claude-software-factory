@@ -18,10 +18,11 @@ TAIL_BYTES = 3_000_000
 USAGE_KEYS = ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
 
 HANDOVER = (
-    "If the same topic continues, suggest /compact with a note on what to "
-    "keep. On a topic switch or before closing, write a handover (current "
-    "state, open points, where the next session starts), then suggest "
-    "starting a new session."
+    "Write a handover (current state, open points, where the next session "
+    "starts), then suggest starting a new session. Suggest /compact (with a "
+    "note on what to keep) only when you are in the middle of one task that "
+    "cannot be cut cleanly, e.g. a running debugging session: it shrinks the "
+    "history far less than a new session does."
 )
 
 
