@@ -4,6 +4,9 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+- Context-load hook: after `/compact` (same session) it stayed silent for the rest of the session, because each threshold was reported only once. When the load falls below a reported threshold, that threshold is now armed again and reported anew once the history grows past it; the drop is noticed from the first reply after the compaction.
+
 ## [0.13.5]
 
 ### Changed

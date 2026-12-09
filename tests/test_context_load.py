@@ -137,3 +137,22 @@ def test_unwritable_marker_never_blocks(tmp_path):
     data = json.loads(r.stdout)
     assert "decision" not in data
     assert "threshold 2" in data["hookSpecificOutput"]["additionalContext"]
+
+
+def test_reports_again_after_compact(tmp_path):
+    set_config(tmp_path, mode="warn")
+    assert "threshold 2" in run(call(transcript(tmp_path, 310000)), tmp_path).stdout
+    # /compact keeps the session id; the load drops below threshold 1
+    r = run(call(transcript(tmp_path, 40000, "c.jsonl")), tmp_path)
+    assert r.returncode == 0 and r.stdout == ""
+    r = run(call(transcript(tmp_path, 160000, "d.jsonl")), tmp_path)
+    assert "threshold 1" in json.loads(r.stdout)["hookSpecificOutput"]["additionalContext"]
+    assert run(call(transcript(tmp_path, 170000, "e.jsonl")), tmp_path).stdout == ""
+
+
+def test_drop_to_stage1_rearms_stage2(tmp_path):
+    set_config(tmp_path, mode="warn")
+    run(call(transcript(tmp_path, 310000)), tmp_path)
+    assert run(call(transcript(tmp_path, 200000, "c.jsonl")), tmp_path).stdout == ""
+    r = run(call(transcript(tmp_path, 305000, "d.jsonl")), tmp_path)
+    assert "threshold 2" in r.stdout

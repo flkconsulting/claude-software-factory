@@ -2,7 +2,8 @@
 """UserPromptSubmit hook: warns when the session's context load gets large.
 
 Load = input + cache-read + cache-creation tokens of the last transcript line
-that carries usage data. Each threshold is reported once per session. In block
+that carries usage data. Each threshold is reported once per session; when the
+load falls below it again (e.g. after /compact) it is reported anew. In block
 mode the first prompt after threshold 2 is held back once; threshold 1 is
 always a notice only. A hook never ends with a traceback: any failure is
 silent, exit 0.
@@ -58,8 +59,6 @@ def main() -> int:
         cfg = load_config()
         load = last_load(path)
         stage = 2 if load >= cfg.thresholds[1] else 1 if load >= cfg.thresholds[0] else 0
-        if stage == 0:
-            return 0
 
         session = data.get("session_id")
         safe_id = re.sub(r"[^A-Za-z0-9_-]", "_", session) if isinstance(session, str) and session else "unknown"
@@ -68,7 +67,18 @@ def main() -> int:
             reported = int(marker.read_text(encoding="utf-8").strip() or 0)
         except (OSError, ValueError):
             reported = 0
-        if stage <= reported:
+        if stage < reported:
+            # The load fell (e.g. after /compact, same session id): re-arm
+            # the thresholds above the current stage.
+            try:
+                if stage == 0:
+                    marker.unlink()
+                else:
+                    marker.write_text(str(stage), encoding="utf-8")
+            except OSError:
+                pass
+            return 0
+        if stage == reported:
             return 0
 
         try:
