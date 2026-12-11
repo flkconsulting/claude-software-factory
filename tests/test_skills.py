@@ -2,7 +2,7 @@ import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-SKILLS = ["delegate-work", "ship-release", "workflow-retrospective", "pre-check", "error-index", "konzept", "humanize-de"]
+SKILLS = ["delegate-work", "ship-release", "workflow-retrospective", "pre-check", "error-index", "konzept", "humanize-de", "security-check"]
 # Taken over unchanged from another plugin; keeps its own wording and licence file.
 VENDORED = ["frontend-design"]
 UMLAUTS = "\u00e4\u00f6\u00fc\u00c4\u00d6\u00dc\u00df"
@@ -125,3 +125,26 @@ def test_acceptance_against_approved_draft():
     step = method.split("7. **Screenshot acceptance.**", 1)[1].split("\n8.", 1)[0]
     assert "approved draft" in step and "deviation" in step and "clickable" in step
     assert "only when no draft was picked" in step
+
+
+def test_security_check_contract():
+    base = ROOT / "skills/security-check"
+    text = (base / "SKILL.md").read_text(encoding="utf-8")
+    for needle in ("target_check.py", "findings.py", "${CLAUDE_SKILL_DIR}", "quick", "deep",
+                   "not checked:", "SECURITY <date> DONE", "not an independent penetration test",
+                   "markdown-pdf", "git-common-dir"):
+        assert needle in text, needle
+    modules = base / "modules"
+    assert sorted(p.name for p in modules.iterdir()) == ["api.md", "base.md", "uploads.md", "web.md"]
+    for p in modules.iterdir():
+        body = p.read_text(encoding="utf-8")
+        for heading in ("## Quick", "## Deep", "## Read-only review", "## Left to the external auditor"):
+            assert heading in body, (p.name, heading)
+    customer = (base / "templates/report-customer.md").read_text(encoding="utf-8")
+    paragraphs = [b for b in customer.split("\n\n") if b.strip() and not b.lstrip().startswith("#")]
+    assert paragraphs[0].strip() == "Eigene Pruefung des Herstellers; kein unabhaengiger Penetrationstest."
+    for name in ("report-internal.md", "auditor-brief.md"):
+        assert (base / "templates" / name).is_file()
+    profile = (ROOT / "templates/security-profile.md").read_text(encoding="utf-8")
+    assert "## Targets" in profile and "## Known exceptions" in profile
+    assert "{{" not in profile
