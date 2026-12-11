@@ -58,11 +58,13 @@ def parse_targets(text: str, section: str = "Targets") -> "list[Target]":
     for line in text.splitlines():
         s = line.strip()
         if re.match(r"#+\s", s):
-            in_section = re.fullmatch(r"##\s+" + re.escape(section) + r"\s*", s) is not None
+            if "forbidden" in s.lower() and not re.fullmatch(r"##\s+forbidden targets\s*", s, re.I):
+                raise ValueError(f"heading {s!r} looks like a forbidden-targets section: use exactly '## Forbidden targets'")
+            in_section = re.fullmatch(r"##\s+" + re.escape(section) + r"\s*", s, re.I) is not None
             continue
         if s.startswith("#"):
             continue
-        if in_section and section == "Targets" and re.match(r"forbidden", s, re.I):
+        if in_section and section == "Targets" and re.match(r"forbidden", s.lstrip("-*_> \t"), re.I):
             raise ValueError("'Forbidden targets' line inside '## Targets': use its own section '## Forbidden targets'")
         if not in_section or not s.startswith("-"):
             continue

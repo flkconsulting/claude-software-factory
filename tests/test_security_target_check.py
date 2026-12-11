@@ -122,3 +122,37 @@ def test_bare_host_with_path_range_or_list_refused(tmp_path):
         assert r.returncode in (1, 2), t
         assert r.returncode != 0, t
     assert run(tmp_path, ["- 10.0.0.5"], "http://10.0.0.5/login").returncode == 0
+
+
+FORBID = "## Targets\n- 127.0.0.1\n- 10.0.0.9\n\n"
+
+
+def test_forbidden_heading_case_variant_is_the_section(tmp_path):
+    text = FORBID + "## Forbidden Targets\n- 10.0.0.9\n"
+    r = run_text(tmp_path, text, "10.0.0.9")
+    assert r.returncode == 1 and "forbidden" in r.stderr
+
+
+def test_forbidden_heading_other_level_exit_2(tmp_path):
+    for h in ("### Forbidden targets", "# Forbidden targets", "## Forbidden", "#### FORBIDDEN stuff"):
+        r = run_text(tmp_path, FORBID + h + "\n- 10.0.0.9\n", "10.0.0.9")
+        assert r.returncode == 2 and "## Forbidden targets" in r.stderr, h
+
+
+def test_forbidden_bold_line_inside_targets_exit_2(tmp_path):
+    for line in ("**Forbidden targets:**", "- Forbidden: x", "_forbidden_", "> forbidden", "Forbidden targets:"):
+        text = "## Targets\n- 127.0.0.1\n" + line + "\n- 10.0.0.9\n"
+        r = run_text(tmp_path, text, "10.0.0.9")
+        assert r.returncode == 2 and "Forbidden targets" in r.stderr, line
+
+
+def test_lowercase_targets_heading_works(tmp_path):
+    assert run_text(tmp_path, "## targets\n- localhost\n", "localhost").returncode == 0
+    assert run_text(tmp_path, "## TARGETS\n- localhost\n", "localhost").returncode == 0
+
+
+def test_template_text_is_not_rejected(tmp_path):
+    tpl = (Path(__file__).resolve().parent.parent / "templates" / "security-profile.md").read_text(encoding="utf-8")
+    tpl = tpl.replace("<host or host:port>", "10.0.0.9")
+    r = run_text(tmp_path, tpl, "127.0.0.1:8443")
+    assert r.returncode == 0, r.stderr
