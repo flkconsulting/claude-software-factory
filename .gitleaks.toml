@@ -1,4 +1,5 @@
-# gitleaks rules: default rules plus IPv4 addresses (no addresses in this repo).
+# gitleaks rules: default rules plus IPv4 addresses (no addresses in this repo; tests use
+# loopback or the RFC 5737 documentation range 192.0.2.0/24, which is never a real address).
 [extend]
 useDefault = true
 
@@ -10,4 +11,4 @@ keywords = ["."]
 
 [rules.allowlist]
 regexTarget = "match"
-regexes = ['''^127\.0\.0\.1$''', '''^0\.0\.0\.0$''']
+regexes = ['''^127\.0\.0\.1$''', '''^0\.0\.0\.0$''', '''^192\.0\.2\.\d{1,3}$''']

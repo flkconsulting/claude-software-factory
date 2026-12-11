@@ -22,7 +22,7 @@ def test_listed_loopback_allowed(tmp_path):
 
 
 def test_unlisted_refused(tmp_path):
-    r = run(tmp_path, ["- 10.0.0.5"], "10.0.0.6")
+    r = run(tmp_path, ["- 192.0.2.5"], "192.0.2.6")
     assert r.returncode == 1
     assert "refused" in r.stderr
 
@@ -104,45 +104,45 @@ def run_text(tmp_path, text, target):
 
 
 def test_forbidden_section_refuses_even_if_listed(tmp_path):
-    text = "## Targets\n- 10.0.0.9\n- 10.0.0.5\n\n## Forbidden targets\n- 10.0.0.9\n"
-    r = run_text(tmp_path, text, "10.0.0.9")
+    text = "## Targets\n- 192.0.2.9\n- 192.0.2.5\n\n## Forbidden targets\n- 192.0.2.9\n"
+    r = run_text(tmp_path, text, "192.0.2.9")
     assert r.returncode == 1 and "forbidden" in r.stderr
-    assert run_text(tmp_path, text, "10.0.0.5").returncode == 0
+    assert run_text(tmp_path, text, "192.0.2.5").returncode == 0
 
 
 def test_forbidden_line_inside_targets_is_not_an_allowed_target(tmp_path):
-    text = "## Targets\n- 127.0.0.1\n\nForbidden targets:\n- 10.0.0.9\n"
-    r = run_text(tmp_path, text, "10.0.0.9")
+    text = "## Targets\n- 127.0.0.1\n\nForbidden targets:\n- 192.0.2.9\n"
+    r = run_text(tmp_path, text, "192.0.2.9")
     assert r.returncode == 2 and "Forbidden targets" in r.stderr
 
 
 def test_bare_host_with_path_range_or_list_refused(tmp_path):
-    for t in ("10.0.0.5/24", "10.0.0.5,10.0.0.6", "10.0.0.5-9", "10.0.0.5/"):
-        r = run(tmp_path, ["- 10.0.0.5"], t)
+    for t in ("192.0.2.5/24", "192.0.2.5,192.0.2.6", "192.0.2.5-9", "192.0.2.5/"):
+        r = run(tmp_path, ["- 192.0.2.5"], t)
         assert r.returncode in (1, 2), t
         assert r.returncode != 0, t
-    assert run(tmp_path, ["- 10.0.0.5"], "http://10.0.0.5/login").returncode == 0
+    assert run(tmp_path, ["- 192.0.2.5"], "http://192.0.2.5/login").returncode == 0
 
 
-FORBID = "## Targets\n- 127.0.0.1\n- 10.0.0.9\n\n"
+FORBID = "## Targets\n- 127.0.0.1\n- 192.0.2.9\n\n"
 
 
 def test_forbidden_heading_case_variant_is_the_section(tmp_path):
-    text = FORBID + "## Forbidden Targets\n- 10.0.0.9\n"
-    r = run_text(tmp_path, text, "10.0.0.9")
+    text = FORBID + "## Forbidden Targets\n- 192.0.2.9\n"
+    r = run_text(tmp_path, text, "192.0.2.9")
     assert r.returncode == 1 and "forbidden" in r.stderr
 
 
 def test_forbidden_heading_other_level_exit_2(tmp_path):
     for h in ("### Forbidden targets", "# Forbidden targets", "## Forbidden", "#### FORBIDDEN stuff"):
-        r = run_text(tmp_path, FORBID + h + "\n- 10.0.0.9\n", "10.0.0.9")
+        r = run_text(tmp_path, FORBID + h + "\n- 192.0.2.9\n", "192.0.2.9")
         assert r.returncode == 2 and "## Forbidden targets" in r.stderr, h
 
 
 def test_forbidden_bold_line_inside_targets_exit_2(tmp_path):
     for line in ("**Forbidden targets:**", "- Forbidden: x", "_forbidden_", "> forbidden", "Forbidden targets:"):
-        text = "## Targets\n- 127.0.0.1\n" + line + "\n- 10.0.0.9\n"
-        r = run_text(tmp_path, text, "10.0.0.9")
+        text = "## Targets\n- 127.0.0.1\n" + line + "\n- 192.0.2.9\n"
+        r = run_text(tmp_path, text, "192.0.2.9")
         assert r.returncode == 2, line
 
 
@@ -153,82 +153,82 @@ def test_lowercase_targets_heading_works(tmp_path):
 
 def test_template_text_is_not_rejected(tmp_path):
     tpl = (Path(__file__).resolve().parent.parent / "templates" / "security-profile.md").read_text(encoding="utf-8")
-    tpl = tpl.replace("<host or host:port>", "10.0.0.9")
+    tpl = tpl.replace("<host or host:port>", "192.0.2.9")
     r = run_text(tmp_path, tpl, "127.0.0.1:8443")
     assert r.returncode == 0, r.stderr
 
 
-H = "## Targets\n- 10.0.0.1\n"
+H = "## Targets\n- 192.0.2.1\n"
 
 
-def _code(tmp_path, text, target="10.0.0.9"):
+def _code(tmp_path, text, target="192.0.2.9"):
     return run_text(tmp_path, text, target).returncode
 
 
 def test_c1_wrong_list_markers_in_forbidden_section(tmp_path):
-    for m in ("* 10.0.0.9", "+ 10.0.0.9", "1. 10.0.0.9", "2) 10.0.0.9"):
+    for m in ("* 192.0.2.9", "+ 192.0.2.9", "1. 192.0.2.9", "2) 192.0.2.9"):
         assert _code(tmp_path, H + "\n## Forbidden targets\n" + m + "\n") == 2, m
 
 
 def test_c2_heading_without_space(tmp_path):
     for h in ("##Forbidden targets", "#Forbidden", "##Targets"):
-        assert _code(tmp_path, H + "\n" + h + "\n- 10.0.0.9\n") == 2, h
+        assert _code(tmp_path, H + "\n" + h + "\n- 192.0.2.9\n") == 2, h
 
 
 def test_i1_prefixed_forbidden_lines(tmp_path):
     for line in ("+ Forbidden targets:", "1. **Forbidden targets:**", "`Forbidden targets:`",
-                 "<b>Forbidden targets:</b>", "| Forbidden | 10.0.0.9 |"):
-        assert _code(tmp_path, H + line + "\n- 10.0.0.9\n") == 2, line
+                 "<b>Forbidden targets:</b>", "| Forbidden | 192.0.2.9 |"):
+        assert _code(tmp_path, H + line + "\n- 192.0.2.9\n") == 2, line
 
 
 def test_i2_other_wording_and_structures(tmp_path):
     for line in ("**Verboten:**", "Excluded hosts", "Blocked: see below", "Ausgeschlossene Ziele", "Deny list"):
-        assert _code(tmp_path, H + line + "\n- 10.0.0.9\n") == 2, line
-    assert _code(tmp_path, H + "\nExcluded hosts\n---\n- 10.0.0.9\n") == 2
-    assert _code(tmp_path, "## Targets\n- 10.0.0.9 | forbidden\n") == 2
-    assert _code(tmp_path, H + "\n## Forbidden targets\n- 10.0.0.9 | note\n") == 2
-    assert _code(tmp_path, H + "- 10.0.0.2\nsome prose\n") == 2
+        assert _code(tmp_path, H + line + "\n- 192.0.2.9\n") == 2, line
+    assert _code(tmp_path, H + "\nExcluded hosts\n---\n- 192.0.2.9\n") == 2
+    assert _code(tmp_path, "## Targets\n- 192.0.2.9 | forbidden\n") == 2
+    assert _code(tmp_path, H + "\n## Forbidden targets\n- 192.0.2.9 | note\n") == 2
+    assert _code(tmp_path, H + "- 192.0.2.2\nsome prose\n") == 2
 
 
 def test_i3_homoglyph_comment_fence_blockquote(tmp_path):
-    assert _code(tmp_path, H + "\n## Forb\u0456dden targets\n- 10.0.0.9\n") == 2
-    assert _code(tmp_path, H + "\n## For\u200bbidden targets\n- 10.0.0.9\n") == 2
-    assert _code(tmp_path, H + "<!--\n- 10.0.0.9\n-->\n") == 2
-    assert _code(tmp_path, H + "```\n- 10.0.0.9\n```\n") == 2
-    assert _code(tmp_path, H + "~~~\n- 10.0.0.9\n") == 2
-    assert _code(tmp_path, H + "> ## Forbidden targets\n- 10.0.0.9\n") == 2
-    assert _code(tmp_path, "## Targets\n- 10.0.0.\u0455\n") == 2
+    assert _code(tmp_path, H + "\n## Forb\u0456dden targets\n- 192.0.2.9\n") == 2
+    assert _code(tmp_path, H + "\n## For\u200bbidden targets\n- 192.0.2.9\n") == 2
+    assert _code(tmp_path, H + "<!--\n- 192.0.2.9\n-->\n") == 2
+    assert _code(tmp_path, H + "```\n- 192.0.2.9\n```\n") == 2
+    assert _code(tmp_path, H + "~~~\n- 192.0.2.9\n") == 2
+    assert _code(tmp_path, H + "> ## Forbidden targets\n- 192.0.2.9\n") == 2
+    assert _code(tmp_path, "## Targets\n- 192.0.2.\u0455\n") == 2
 
 
 def test_valid_structure_still_works(tmp_path):
-    text = "## Targets\nProse is fine before entries.\n\n- 10.0.0.1\n- 10.0.0.9\n\n## Forbidden targets\nProse.\n- 10.0.0.9\n"
+    text = "## Targets\nProse is fine before entries.\n\n- 192.0.2.1\n- 192.0.2.9\n\n## Forbidden targets\nProse.\n- 192.0.2.9\n"
     assert _code(tmp_path, text) == 1
-    assert _code(tmp_path, text, "10.0.0.1") == 0
+    assert _code(tmp_path, text, "192.0.2.1") == 0
 
 
 def test_r2_malformed_markers_in_forbidden_section(tmp_path):
-    base = "## Targets\n- 10.0.0.9\n## Forbidden targets\n"
-    for x in ("-10.0.0.9", "-\t10.0.0.9", "-localhost", "– 10.0.0.9", "－ 10.0.0.9",
-              "• 10.0.0.9", "localhost", "10.0.0.9", "example.test:8443", "10.0.0.9 is bad", "= 10.0.0.9"):
+    base = "## Targets\n- 192.0.2.9\n## Forbidden targets\n"
+    for x in ("-192.0.2.9", "-\t192.0.2.9", "-localhost", "– 192.0.2.9", "－ 192.0.2.9",
+              "• 192.0.2.9", "localhost", "192.0.2.9", "example.test:8443", "192.0.2.9 is bad", "= 192.0.2.9"):
         assert _code(tmp_path, base + x + "\n") == 2, x
-    assert _code(tmp_path, base + "-10.0.0.9\n- 10.0.0.5\n") == 2
-    assert _code(tmp_path, "## Targets\n-10.0.0.9\n") == 2
-    assert _code(tmp_path, "## Targets\nlocalhost\n- 10.0.0.9\n") == 2
-    ok = base + 'Hosts that must never be scanned (production).\n"Quoted" prose too.\n- 10.0.0.9\n'
+    assert _code(tmp_path, base + "-192.0.2.9\n- 192.0.2.5\n") == 2
+    assert _code(tmp_path, "## Targets\n-192.0.2.9\n") == 2
+    assert _code(tmp_path, "## Targets\nlocalhost\n- 192.0.2.9\n") == 2
+    ok = base + 'Hosts that must never be scanned (production).\n"Quoted" prose too.\n- 192.0.2.9\n'
     assert _code(tmp_path, ok) == 1
 
 
 def test_r3_host_like_tokens_in_forbidden_prose(tmp_path):
-    base = "## Targets\n- 10.0.0.9\n- localhost\n## Forbidden targets\n"
-    for x in ('"10.0.0.9"', "'localhost'", "(10.0.0.9)", "http://10.0.0.9", "localhost, 10.0.0.9",
-              "localhost:", "Host: 10.0.0.9", "See https://example.test/path now", "Do not scan [::1]"):
-        assert run_text(tmp_path, base + x + "\n", "10.0.0.9").returncode == 2, x
-    ok = base + 'Hosts that must never be scanned (production).\n- 10.0.0.9\n'
-    assert run_text(tmp_path, ok, "10.0.0.9").returncode == 1
+    base = "## Targets\n- 192.0.2.9\n- localhost\n## Forbidden targets\n"
+    for x in ('"192.0.2.9"', "'localhost'", "(192.0.2.9)", "http://192.0.2.9", "localhost, 192.0.2.9",
+              "localhost:", "Host: 192.0.2.9", "See https://example.test/path now", "Do not scan [::1]"):
+        assert run_text(tmp_path, base + x + "\n", "192.0.2.9").returncode == 2, x
+    ok = base + 'Hosts that must never be scanned (production).\n- 192.0.2.9\n'
+    assert run_text(tmp_path, ok, "192.0.2.9").returncode == 1
 
 
 def test_r4_keyword_prose_first_line_of_targets(tmp_path):
     for prose in ("Forbidden targets:", "Verbotene Ziele:", "Deny list:",
                   "Not allowed, excluded hosts below:", "Fоbidden:"):
-        text = f"# Profile\n\n## Targets\n{prose}\n- 10.0.0.9\n"
+        text = f"# Profile\n\n## Targets\n{prose}\n- 192.0.2.9\n"
         assert _code(tmp_path, text) == 2, prose
