@@ -65,3 +65,32 @@ def test_missing_targets_section(tmp_path):
     assert r.returncode == 2
     r = subprocess.run([sys.executable, str(SCRIPT), str(tmp_path / "none.md"), "localhost"], capture_output=True, text=True)
     assert r.returncode == 2
+
+
+def test_ambiguous_targets_refused(tmp_path):
+    prof = ["- 127.0.0.1:8443", "- localhost"]
+    for t in ("http://evil.test\\@127.0.0.1:8443/", "http://user@localhost",
+              "local\nhost", "local\thost", "localhost\r", "local host"):
+        assert run(tmp_path, prof, t).returncode != 0, t
+        assert run(tmp_path, prof, t).returncode in (1, 2), t
+
+
+def test_bad_profile_entry_exit_2(tmp_path):
+    for entry in ("- user@localhost", "- local\\host", "- local host"):
+        assert run(tmp_path, [entry], "localhost").returncode == 2, entry
+
+
+def test_approval_only_for_matching_entry(tmp_path):
+    prof = ['- example.test:443 | approved: "x"', "- example.test:8080"]
+    assert run(tmp_path, prof, "https://example.test").returncode == 0
+    assert run(tmp_path, prof, "https://example.test:8080").returncode == 1
+
+
+def test_no_scheme_no_port_refused_when_profile_has_port(tmp_path):
+    # intended: port unknown, refuse
+    assert run(tmp_path, ["- localhost:8443"], "localhost").returncode == 1
+
+
+def test_comment_line_does_not_end_section(tmp_path):
+    prof = ["#comment", "- localhost"]
+    assert run(tmp_path, prof, "localhost").returncode == 0

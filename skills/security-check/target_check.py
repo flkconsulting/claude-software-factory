@@ -25,7 +25,9 @@ def _norm(host: str) -> str:
 
 def _split(target: str):
     """Return (host, port, scheme) from a URL, host:port or bare host."""
-    t = target.strip()
+    if re.search(r"[@\\\s\x00-\x1f\x7f]", target) or not target:
+        raise ValueError(f"ambiguous target {target!r}")
+    t = target
     try:
         ip = ipaddress.ip_address(t.strip("[]"))
         return _norm(str(ip)), None, ""
@@ -49,8 +51,10 @@ def parse_targets(text: str) -> "list[Target]":
     in_section = False
     for line in text.splitlines():
         s = line.strip()
-        if s.startswith("#"):
+        if re.match(r"#+\s", s):
             in_section = re.fullmatch(r"##\s+Targets\s*", s) is not None
+            continue
+        if s.startswith("#"):
             continue
         if not in_section or not s.startswith("-"):
             continue
@@ -78,6 +82,8 @@ def _is_local(host: str) -> bool:
 def check(targets: "list[Target]", target: str) -> "tuple[bool, str]":
     host, port, scheme = _split(target)
     if port is None:
+        # Intended: without scheme and port the port is unknown, so a profile
+        # line with a port does not match (refuse rather than guess).
         port = DEFAULT_PORTS.get(scheme)
     entries = [t for t in targets if t.host == host]
     if not entries:
