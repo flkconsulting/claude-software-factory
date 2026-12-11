@@ -4,6 +4,8 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+## [0.14.1]
+
 ### Added
 - `security-check`: the port scan in module `web` now has a tool: `sf-nmap:7.97-r0`, built locally from `skills/security-check/images/nmap/Dockerfile` (Alpine base pinned by digest, nmap package pinned, runs without root). The image is never pushed to a registry: nmap's licence (NPSL) allows free internal use but not redistributing it inside an image. Build it once per machine with the command in `modules/web.md`.
 
