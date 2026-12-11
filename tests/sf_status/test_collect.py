@@ -456,6 +456,16 @@ def test_no_ticket_files_no_marker_no_event(cfg, state, projects, fake):
     assert of_kind(state, "notice") == []
 
 
+def test_workbench_skips_ticket_release_and_backport_checks(cfg, state, projects, fake, monkeypatch):
+    import dataclasses
+    _tickets_file(projects, BROKEN)
+    _releases_file(projects)
+    monkeypatch.setattr(effects, "git_cherry", lambda *a: ["a" * 40])
+    collect.collect(dataclasses.replace(cfg, role="workbench"), projects, NOW)
+    assert of_kind(state, "notice") == []
+    assert not (state / "markers" / "tickets.json").exists()
+
+
 def test_ticket_checks_without_train(cfg, state, projects, fake):
     _tickets_file(projects, BROKEN)
     collect.collect(cfg, projects, NOW)

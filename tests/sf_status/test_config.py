@@ -188,6 +188,8 @@ def test_role_defaults_to_local(tmp_path):
 def test_role_main_accepted_invalid_falls_back(tmp_path):
     write_cfg(tmp_path, {"server": {"role": "main"}})
     assert load_server_config(tmp_path).role == "main"
+    write_cfg(tmp_path, {"server": {"role": "workbench"}})
+    assert load_server_config(tmp_path).role == "workbench"
     write_cfg(tmp_path, {"server": {"role": "Main"}})
     assert load_server_config(tmp_path).role == "local"
     write_cfg(tmp_path, {"server": {"role": 1}})

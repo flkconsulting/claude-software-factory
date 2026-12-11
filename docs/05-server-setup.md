@@ -166,7 +166,7 @@ The `server` section of `~/.claude/software-factory.json` (defaults and validati
 | `auto_compact_window` | `200000` | Value of `CLAUDE_CODE_AUTO_COMPACT_WINDOW` for strands started by `launch`. `launch` also sets `CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false`: a strand shows no grey input suggestion, which a plain `tmux capture-pane` (without `-e`) would show like typed but unsent text. |
 | `state_dir` | `~/.claude/software-factory/server` | State folder (`<state-dir>` in this guide); an absolute path or one starting with `~/`. |
 | `name` | `local` | This server's name in the `server` column of the wave plan and in the `host` field of events. Letters, digits, `-`, `_`; must differ from every workbench name. |
-| `role` | `local` | `main` for a main server (1–n per setup, each with 0–n workbenches), `local` for a local installation and everything else. Only `main` checks where Docker keeps its data (see "Docker data on a data disk"). |
+| `role` | `local` | `main` for a main server (1–n per setup, each with 0–n workbenches), `workbench` for a workbench (see "Workbench (second server)"), `local` for a local installation and everything else. Only `main` checks where Docker keeps its data (see "Docker data on a data disk"). `workbench` skips the checks of `planning/TICKETS.md` and `planning/RELEASES.md` (ticket, release and backport notices), which the main server already runs on the same project. |
 | `min_free_gb` | `8` | Free memory (`MemAvailable`) in GB a server must have before `launch` starts a strand or `heavy-run.sh` starts a heavy run on it. |
 | `workbenches` | none | List of second servers (see "Workbench (second server)"). Each entry has `name`, `ssh`, `project`, `clone` (absolute path of the project clone on the workbench) and optionally `remote` (the `sf-status` command there, default `sf-status`). Invalid entries are ignored; without the key everything runs locally. |
 
@@ -536,13 +536,13 @@ The board shows `Next train: <date> - <in> in / <working> in progress / <waiting
 
 ## Workbench (second server)
 
-Occasion: one server runs out of memory when several strands and test stacks run at once. A workbench is a second server that runs strands and heavy runs for the same project. Effect: `server-a` (the main server, with the supervisor and the cron job) starts strands on `server-b` over ssh and collects their state; `server-b` has no supervisor and no cron job of its own. Limit: only strands are distributed. The release train, the rollout, the test-server steps and rollback stay on `server-a`.
+Occasion: one server runs out of memory when several strands and test stacks run at once. A workbench is a second server that runs strands and heavy runs for the same project. Effect: `server-a` (the main server, with the supervisor and the cron job) starts strands on `server-b` over ssh and collects their state; `server-b` has no supervisor. It does have its own cron job: only `sf-status run` on `server-b` sees its local tmux sessions, so the nudge of a hung strand and the "idle" notice for strands there come from that run (the notices reach `server-a` with the pickup). Limit: only strands are distributed. The release train, the rollout, the test-server steps and rollback stay on `server-a`.
 
 ### Setting up the workbench
 
 1. On `server-b` do steps 1 to 6 of this guide for the same project: user without root, packages, `claude` login (by hand), plugin, `sf-status` on the PATH, and a clone of the project with the pre-push hook and gitleaks installed in that clone.
-2. Register the project with `sf-status project add ... --supervisor no`. The workbench has no supervisor and no cron job: do not run step 8 there, and do not switch `server.supervisor` on.
-3. Give `server-b` its own `~/.claude/software-factory.json` with at least `heavy_slots` and `min_free_gb` in the `server` section: the limits apply per server.
+2. Register the project with `sf-status project add ... --supervisor no`. The workbench has no supervisor: do not switch `server.supervisor` on. Do run step 8 (the cron job for `sf-status run`) there.
+3. Give `server-b` its own `~/.claude/software-factory.json` with at least `heavy_slots`, `min_free_gb` and `"role": "workbench"` in the `server` section: the limits apply per server, and the role keeps `server-b` from repeating the ticket and release notices of `server-a`.
 4. Check that `sf-status` runs in a non-interactive ssh session (`ssh <ssh-target> sf-status config name`).
 5. On `server-a` add the workbench to the `server` section:
 

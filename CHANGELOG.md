@@ -4,6 +4,12 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+### Changed
+- Workbench: new value `workbench` for `server.role`. With it, `sf-status run` on a workbench skips the checks of `planning/TICKETS.md` and `planning/RELEASES.md` (ticket, release and backport notices); the main server runs them on the same project already, so before every such notice arrived twice. Set `"role": "workbench"` in the `server` section of each workbench after the plugin update.
+
+### Fixed
+- Server setup guide: a workbench does need its own cron job for `sf-status run`; only that run sees the workbench's tmux sessions and nudges hung strands there. The guide said the opposite.
+
 ## [0.13.8]
 
 ### Added

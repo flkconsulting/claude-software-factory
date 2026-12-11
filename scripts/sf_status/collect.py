@@ -508,6 +508,8 @@ def collect(cfg: ServerConfig, projects: list[Project], now: float,
         tickets, releases = load_tickets(p), load_releases(p)
         if tickets is not None:
             overviews.append(overview(p.name, tickets, releases))
+        if cfg.role == "workbench":  # the main server checks the same planning files already
+            continue
         found[p.name] = (
             (checks.ticket_findings(tickets, releases, when, cfg.ticket_critical_hours) if tickets is not None else [])
             + (checks.release_findings(releases) if releases is not None else []))
@@ -517,7 +519,8 @@ def collect(cfg: ServerConfig, projects: list[Project], now: float,
             backports, kept_keys = checks.backport_findings(p, releases)
             found[p.name] += backports
             keep.extend(kept_keys)
-    checks.emit_once(state_dir, found, when, tuple(keep))
+    if cfg.role != "workbench":
+        checks.emit_once(state_dir, found, when, tuple(keep))
 
     from . import approvals as approvals_mod, review as review_mod  # review imports launch, which imports collect
 
