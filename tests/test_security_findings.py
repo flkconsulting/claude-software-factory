@@ -193,3 +193,15 @@ def test_suffix_version_sorts_after_numbers(tmp_path):
 
 def test_bad_version_refused(tmp_path):
     assert run(tmp_path, "run-save", "--version", "../x").returncode == 1
+
+
+def test_unicode_line_separators_roundtrip(tmp_path):
+    title = "a b c\u0085d"
+    assert add(tmp_path, "F1", title=title, evidence="x y\u0085z").returncode == 0
+    r = run(tmp_path, "summary")
+    assert r.returncode == 0
+    rows = [l for l in r.stdout.splitlines() if l.startswith("| F1")]
+    assert len(rows) == 1 and "a b c d" in rows[0]
+    assert add(tmp_path, "F2").returncode == 0
+    assert run(tmp_path, "set", "--id", "F1", "--status", "fixed", "--note", "n m").returncode == 0
+    assert run(tmp_path, "run-save", "--version", "0.1.0").returncode == 0

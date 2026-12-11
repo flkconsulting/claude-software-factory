@@ -56,7 +56,11 @@ def load(directory: Path) -> "list[dict]":
     if not path.exists():
         return []
     findings, seen = [], set()
-    for no, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+    # Split on "\n" only: str.splitlines() also splits on U+2028/2029/0085,
+    # which json.dumps(ensure_ascii=False) leaves unescaped.
+    text = path.read_text(encoding="utf-8")
+    for no, line in enumerate(text.split("\n"), 1):
+        line = line.rstrip("\r")
         if not line.strip():
             continue
         where = f"findings.jsonl:{no}"
