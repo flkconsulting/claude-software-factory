@@ -4,6 +4,8 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+## [0.14.0]
+
 ### Added
 - Skill `security-check`: checks a project for security findings in two stages, `quick` (used by `ship-release` in step 4 when the project has a `security-profile.md`) and `deep` (on request). A findings store compares each run with the previous one (new / gone / open) and a release is blocked by any open critical or high finding, new or old, unless it is listed under `Known exceptions` or deferred with a note, a date and who decided. Before every network step `target_check.py` checks the target against the profile: only hosts listed under `## Targets` are allowed, hosts under `## Forbidden targets` are refused, and a profile that strays from the fixed structure (other headings, list markers or wording for a forbidden list) stops the run. The skill ships no scanning tools; each project approves the tools it uses, and missing tools show up as `not checked:` lines. Start from the profile template `templates/security-profile.md`.
 
