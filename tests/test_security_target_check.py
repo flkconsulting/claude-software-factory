@@ -214,5 +214,14 @@ def test_r2_malformed_markers_in_forbidden_section(tmp_path):
     assert _code(tmp_path, base + "-10.0.0.9\n- 10.0.0.5\n") == 2
     assert _code(tmp_path, "## Targets\n-10.0.0.9\n") == 2
     assert _code(tmp_path, "## Targets\nlocalhost\n- 10.0.0.9\n") == 2
-    ok = base + 'Hosts that must never be scanned (e.g. production).\n"Quoted" prose too.\n- 10.0.0.9\n'
+    ok = base + 'Hosts that must never be scanned (production).\n"Quoted" prose too.\n- 10.0.0.9\n'
     assert _code(tmp_path, ok) == 1
+
+
+def test_r3_host_like_tokens_in_forbidden_prose(tmp_path):
+    base = "## Targets\n- 10.0.0.9\n- localhost\n## Forbidden targets\n"
+    for x in ('"10.0.0.9"', "'localhost'", "(10.0.0.9)", "http://10.0.0.9", "localhost, 10.0.0.9",
+              "localhost:", "Host: 10.0.0.9", "See https://example.test/path now", "Do not scan [::1]"):
+        assert run_text(tmp_path, base + x + "\n", "10.0.0.9").returncode == 2, x
+    ok = base + 'Hosts that must never be scanned (production).\n- 10.0.0.9\n'
+    assert run_text(tmp_path, ok, "10.0.0.9").returncode == 1

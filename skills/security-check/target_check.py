@@ -152,11 +152,12 @@ def parse_targets(text: str, section: str = "Targets") -> "list[Target]":
             _bad(f"prose line must start with an ASCII letter, '(' or a quote: {s!r}")
         if _looks_like_host(s.split()[0]):
             _bad(f"host-like text outside a '- host' entry: {s!r}")
-        if kind == "targets":
-            f = _fold(s)
-            if _suspicious(s) or any(k in f for k in _KEYWORDS):
-                _bad("'Forbidden targets' wording inside '## Targets': use its own section "
-                     f"'{_FORBIDDEN_HEADING}'")
+        if kind == "forbidden":
+            for raw in s.split():
+                for chars in ("\"'()[],:;<>", "\"'()[],;<>"):
+                    tok = re.sub(r"^[^/]*://", "", raw.strip(chars)).split("/")[0].strip(chars)
+                    if tok and _looks_like_host(tok):
+                        _bad(f"host-like token {tok!r} in '## Forbidden targets' prose: list hosts as '- host'")
     return targets
 
 
