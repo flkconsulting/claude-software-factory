@@ -167,6 +167,22 @@ def test_security_check_contract():
     assert "{{" not in profile
 
 
+def test_security_check_tools_pinned_and_private():
+    base = ROOT / "skills/security-check"
+    for p in [base / "SKILL.md", *(base / "modules").iterdir()]:
+        assert "<pin before first use>" not in p.read_text(encoding="utf-8"), p.name
+    docker = (base / "images/nmap/Dockerfile").read_text(encoding="utf-8")
+    assert re.search(r"^FROM \S+:\S+@sha256:[0-9a-f]{64}$", docker, re.M)
+    assert re.search(r"apk add --no-cache nmap=\d[\w.\-]+", docker)
+    assert "USER scan" in docker and "NPSL" in docker
+    tag = re.search(r"nmap=([\w.\-]+)", docker).group(1)
+    web = (base / "modules/web.md").read_text(encoding="utf-8")
+    assert f"sf-nmap:{tag}" in web and "images/nmap/Dockerfile" in web
+    semgrep = (base / "modules/base.md").read_text(encoding="utf-8")
+    for needle in ("--metrics=off", "--disable-version-check", "Never `--config auto`", "`semgrep ci`"):
+        assert needle in semgrep, needle
+
+
 def test_security_check_english_values_and_sentence():
     base = ROOT / "skills/security-check"
     text = (base / "SKILL.md").read_text(encoding="utf-8")

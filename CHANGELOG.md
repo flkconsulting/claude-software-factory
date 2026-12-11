@@ -4,6 +4,12 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+### Added
+- `security-check`: the port scan in module `web` now has a tool: `sf-nmap:7.97-r0`, built locally from `skills/security-check/images/nmap/Dockerfile` (Alpine base pinned by digest, nmap package pinned, runs without root). The image is never pushed to a registry: nmap's licence (NPSL) allows free internal use but not redistributing it inside an image. Build it once per machine with the command in `modules/web.md`.
+
+### Changed
+- `security-check`: semgrep runs with `--metrics=off --disable-version-check` and the registry rule packs `p/<language>` plus the project's own rules in `.semgrep/`; `--config auto`, `semgrep login` and `semgrep ci` are not used, so nothing about the scanned code or project leaves the machine.
+
 ## [0.14.0]
 
 ### Added
