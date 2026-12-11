@@ -7,6 +7,7 @@ Exit 0 = allowed, 1 = refused, 2 = usage or profile error. No DNS lookups.
 import ipaddress
 import re
 import sys
+import unicodedata
 from typing import NamedTuple
 from urllib.parse import urlsplit
 
@@ -52,31 +53,92 @@ def host_of(target: str) -> "tuple[str, int | None]":
     return host, port
 
 
+_ZERO_WIDTH = dict.fromkeys(map(ord, "\u200b\u200c\u200d\u2060\ufeff"))
+_KEYWORDS = ("forbid", "verbot", "exclud", "ausgeschlossen", "deny", "denied", "block")
+_FORBIDDEN_HEADING = "## Forbidden targets"
+
+
+def _fold(text: str) -> str:
+    return unicodedata.normalize("NFKC", text).translate(_ZERO_WIDTH).casefold()
+
+
+def _suspicious(text: str) -> bool:
+    """Zero-width characters or Cyrillic/Greek letters (homoglyph risk)."""
+    for ch in text:
+        if ord(ch) in _ZERO_WIDTH:
+            return True
+        if ord(ch) > 127 and unicodedata.name(ch, "").startswith(("CYRILLIC", "GREEK")):
+            return True
+    return False
+
+
+def _bad(msg: str):
+    raise ValueError(msg + f" (expected structure: '## Targets' and '{_FORBIDDEN_HEADING}', entries as '- host')")
+
+
 def parse_targets(text: str, section: str = "Targets") -> "list[Target]":
+    """Parse one section; the whole profile must follow the fixed structure."""
+    want = section.lower()
     targets = []
-    in_section = False
+    kind = None  # "targets", "forbidden" or None (other section)
+    seen_entry = False
     for line in text.splitlines():
         s = line.strip()
-        if re.match(r"#+\s", s):
-            if "forbidden" in s.lower() and not re.fullmatch(r"##\s+forbidden targets\s*", s, re.I):
-                raise ValueError(f"heading {s!r} looks like a forbidden-targets section: use exactly '## Forbidden targets'")
-            in_section = re.fullmatch(r"##\s+" + re.escape(section) + r"\s*", s, re.I) is not None
-            continue
+        if "<!--" in s or "-->" in s or s.startswith(("```", "~~~")):
+            _bad(f"comment or code fence not allowed: {s!r}")
+        if re.fullmatch(r"(-{3,}|={3,})", s):
+            _bad(f"setext heading or rule line not allowed: {s!r}")
         if s.startswith("#"):
+            m = re.fullmatch(r"#{1,6}[ \t]+(.*)", s)
+            if not m:
+                _bad(f"malformed heading {s!r}")
+            if re.fullmatch(r"##\s+forbidden targets\s*", s, re.I | re.A):
+                kind = "forbidden"
+            elif re.fullmatch(r"##\s+targets\s*", s, re.I | re.A):
+                kind = "targets"
+            else:
+                kind = None
+                if "forbidden" in s.lower() or "forbidden" in _fold(s) or (
+                        not s.isascii() and _suspicious(s)):
+                    _bad(f"heading {s!r} looks like a forbidden-targets section: use exactly '{_FORBIDDEN_HEADING}'")
+            seen_entry = False
             continue
-        if in_section and section == "Targets" and re.match(r"forbidden", s.lstrip("-*_> \t"), re.I):
-            raise ValueError("'Forbidden targets' line inside '## Targets': use its own section '## Forbidden targets'")
-        if not in_section or not s.startswith("-"):
+        if s.startswith(">") and s.lstrip("> \t").startswith("#"):
+            _bad(f"heading inside a block quote: {s!r}")
+        if kind is None or not s:
             continue
-        entry, _, rest = s[1:].partition("|")
-        entry = entry.strip()
-        if not entry:
+        if re.match(r"([*+>|<]|\d+[.)])", s):
+            _bad(f"wrong list or markup form {s!r}; use '- host'")
+        if s.startswith("- "):
+            seen_entry = True
+            entry, pipe, rest = s[2:].partition("|")
+            entry = entry.strip()
+            if not entry:
+                continue
+            if not entry.isascii():
+                _bad(f"non-ASCII host {entry!r}")
+            m = re.fullmatch(r'\s*approved:\s*"(.*)"\s*', rest)
+            if kind == "forbidden" and pipe:
+                _bad(f"unexpected text after '|' in forbidden entry {s!r}")
+            if kind == "targets" and pipe and rest.strip() and not m:
+                _bad(f"unexpected text after '|' in target entry {s!r}")
+            host, port = host_of(entry)
+            approved = m.group(1).strip() if m and m.group(1).strip() else None
+            if kind == want_kind(want):
+                targets.append(Target(host, port, approved))
             continue
-        host, port = host_of(entry)
-        m = re.match(r'\s*approved:\s*"(.*)"\s*$', rest)
-        approved = m.group(1).strip() if m and m.group(1).strip() else None
-        targets.append(Target(host, port, approved))
+        if seen_entry:
+            _bad(f"text between or after entries: {s!r}")
+        if kind == "targets":
+            f = _fold(s)
+            if _suspicious(s) or any(k in f for k in _KEYWORDS):
+                _bad("'Forbidden targets' wording inside '## Targets': use its own section "
+                     f"'{_FORBIDDEN_HEADING}'")
     return targets
+
+
+def want_kind(want: str) -> str:
+    return "forbidden" if want == "forbidden targets" else "targets"
 
 
 def _is_local(host: str) -> bool:

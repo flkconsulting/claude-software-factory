@@ -93,7 +93,7 @@ def test_no_scheme_no_port_refused_when_profile_has_port(tmp_path):
 
 def test_comment_line_does_not_end_section(tmp_path):
     prof = ["#comment", "- localhost"]
-    assert run(tmp_path, prof, "localhost").returncode == 0
+    assert run(tmp_path, prof, "localhost").returncode == 2
 
 
 def run_text(tmp_path, text, target):
@@ -143,7 +143,7 @@ def test_forbidden_bold_line_inside_targets_exit_2(tmp_path):
     for line in ("**Forbidden targets:**", "- Forbidden: x", "_forbidden_", "> forbidden", "Forbidden targets:"):
         text = "## Targets\n- 127.0.0.1\n" + line + "\n- 10.0.0.9\n"
         r = run_text(tmp_path, text, "10.0.0.9")
-        assert r.returncode == 2 and "Forbidden targets" in r.stderr, line
+        assert r.returncode == 2, line
 
 
 def test_lowercase_targets_heading_works(tmp_path):
@@ -156,3 +156,51 @@ def test_template_text_is_not_rejected(tmp_path):
     tpl = tpl.replace("<host or host:port>", "10.0.0.9")
     r = run_text(tmp_path, tpl, "127.0.0.1:8443")
     assert r.returncode == 0, r.stderr
+
+
+H = "## Targets\n- 10.0.0.1\n"
+
+
+def _code(tmp_path, text, target="10.0.0.9"):
+    return run_text(tmp_path, text, target).returncode
+
+
+def test_c1_wrong_list_markers_in_forbidden_section(tmp_path):
+    for m in ("* 10.0.0.9", "+ 10.0.0.9", "1. 10.0.0.9", "2) 10.0.0.9"):
+        assert _code(tmp_path, H + "\n## Forbidden targets\n" + m + "\n") == 2, m
+
+
+def test_c2_heading_without_space(tmp_path):
+    for h in ("##Forbidden targets", "#Forbidden", "##Targets"):
+        assert _code(tmp_path, H + "\n" + h + "\n- 10.0.0.9\n") == 2, h
+
+
+def test_i1_prefixed_forbidden_lines(tmp_path):
+    for line in ("+ Forbidden targets:", "1. **Forbidden targets:**", "`Forbidden targets:`",
+                 "<b>Forbidden targets:</b>", "| Forbidden | 10.0.0.9 |"):
+        assert _code(tmp_path, H + line + "\n- 10.0.0.9\n") == 2, line
+
+
+def test_i2_other_wording_and_structures(tmp_path):
+    for line in ("**Verboten:**", "Excluded hosts", "Blocked: see below", "Ausgeschlossene Ziele", "Deny list"):
+        assert _code(tmp_path, H + line + "\n- 10.0.0.9\n") == 2, line
+    assert _code(tmp_path, H + "\nExcluded hosts\n---\n- 10.0.0.9\n") == 2
+    assert _code(tmp_path, "## Targets\n- 10.0.0.9 | forbidden\n") == 2
+    assert _code(tmp_path, H + "\n## Forbidden targets\n- 10.0.0.9 | note\n") == 2
+    assert _code(tmp_path, H + "- 10.0.0.2\nsome prose\n") == 2
+
+
+def test_i3_homoglyph_comment_fence_blockquote(tmp_path):
+    assert _code(tmp_path, H + "\n## Forb\u0456dden targets\n- 10.0.0.9\n") == 2
+    assert _code(tmp_path, H + "\n## For\u200bbidden targets\n- 10.0.0.9\n") == 2
+    assert _code(tmp_path, H + "<!--\n- 10.0.0.9\n-->\n") == 2
+    assert _code(tmp_path, H + "```\n- 10.0.0.9\n```\n") == 2
+    assert _code(tmp_path, H + "~~~\n- 10.0.0.9\n") == 2
+    assert _code(tmp_path, H + "> ## Forbidden targets\n- 10.0.0.9\n") == 2
+    assert _code(tmp_path, "## Targets\n- 10.0.0.\u0455\n") == 2
+
+
+def test_valid_structure_still_works(tmp_path):
+    text = "## Targets\nProse is fine before entries.\n\n- 10.0.0.1\n- 10.0.0.9\n\n## Forbidden targets\nProse.\n- 10.0.0.9\n"
+    assert _code(tmp_path, text) == 1
+    assert _code(tmp_path, text, "10.0.0.1") == 0
