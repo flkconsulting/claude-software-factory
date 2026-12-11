@@ -8,7 +8,7 @@ Web application with a browser front end, sign-in and sessions. Network steps on
 | header check | none (plain HTTP requests from a script) | security headers against the local stack |
 | ZAP baseline | `docker.io/zaproxy/zap-stable:2.17.1@sha256:d0fa70b1d435b883ed66ab97f8b50a5406dc75e9fbaeef80a8884293c8f9437c` | passive scan without sign-in |
 | testssl | `ghcr.io/testssl/testssl.sh:3.2@sha256:e78aacdff8970a114022511e9f8d6e941551c95e2b8b46e34053076c86a9d13a` | TLS configuration |
-| port scan | `<pin before first use>` | open ports of the local stack |
+| nmap | `sf-nmap:7.97-r0`, local build from `images/nmap/Dockerfile` (never pushed: nmap's licence NPSL forbids redistributing it in an image) | open ports of the local stack, connect scan `-sT` only |
 
 ## Quick
 
@@ -19,7 +19,7 @@ Web application with a browser front end, sign-in and sessions. Network steps on
 
 - ZAP baseline without sign-in against the allowed target.
 - TLS versions and ciphers, redirect from HTTP to HTTPS, HSTS.
-- Open ports: only the web entry is reachable; database, storage, back end and admin interfaces are closed.
+- Open ports (build once: `<plugin-dir>/scripts/heavy-run.sh docker build -t sf-nmap:7.97-r0 ${CLAUDE_SKILL_DIR}/images/nmap`): only the web entry is reachable; database, storage, back end and admin interfaces are closed.
 - Admin interface of the identity service not reachable through the public address.
 - Rate limit per sender works and a spoofed forwarding header does not bypass it (a few requests only, no load).
 - No secrets in responses, error pages, delivered files (config files, front end bundle) or headers.

@@ -76,4 +76,4 @@ From the profile and the findings store with `templates/auditor-brief.md`: targe
 
 ## Modules
 
-`modules/base.md` (always), `web.md`, `uploads.md`, `api.md`. Each has `## Quick`, `## Deep`, `## Read-only review`, `## Left to the external auditor`. Tools appear as name, image `<pin before first use>`, purpose. The report states tool versions actually used.
+`modules/base.md` (always), `web.md`, `uploads.md`, `api.md`. Each has `## Quick`, `## Deep`, `## Read-only review`, `## Left to the external auditor`. Tools appear as name, image (`tag@digest`, or a local build from `images/<tool>/Dockerfile`), purpose. The report states tool versions actually used.
