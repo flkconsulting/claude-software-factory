@@ -11,11 +11,16 @@ Checked in with the project. Read by the `security-check` skill. No secrets here
 
 ## Targets
 
-Allowed scan targets, one per line (loopback and private addresses only unless a line states an approved exception). Anything not listed is forbidden. Production systems never belong here. How the local stack is started: <command from the Commands section of AGENTS.md>.
+Allowed scan targets, one per line (loopback and private addresses only unless a line carries the human's quoted approval, format below). Anything not listed is forbidden. Production systems never belong here. How the local stack is started: <command from the Commands section of AGENTS.md>.
 
 - 127.0.0.1:8443
+- example.test | approved: "<the human's words, quoted>"
 
-Forbidden targets: <list, for example the test and production environments by name>.
+## Forbidden targets
+
+Refused even if also listed above (for example test and production environments by host).
+
+- <host or host:port>
 
 ## Test accounts
 

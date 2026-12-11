@@ -10,7 +10,7 @@ Usage: findings.py <subcommand> --dir <security-dir> ...
 
 Files: <dir>/findings.jsonl (one finding per line), <dir>/runs/<version>.json.
 Exit 0 ok, 1 refused or broken store (reason on stderr, nothing written),
-2 usage error, 3 compare found a new open critical/high finding.
+2 usage error, 3 compare found an open critical/high finding not in --exceptions.
 The summary never contains `evidence`.
 """
 import argparse
@@ -88,7 +88,7 @@ def save(directory: Path, findings: "list[dict]") -> None:
 
 def cell(value) -> str:
     text = " ".join(str(value or "").split())
-    return text.replace("|", "\\|")
+    return text.replace("\\", "\\\\").replace("|", "\\|")
 
 
 def check_version(version: str) -> str:
@@ -173,7 +173,8 @@ def previous_version(directory: Path, version: str) -> "str | None":
     own = version_key(version)
     for p in (directory / "runs").glob("*.json"):
         v = p.stem
-        if v == version or not VERSION_RE.fullmatch(v):
+        # deep runs are side snapshots; only release runs are compared
+        if v == version or not VERSION_RE.fullmatch(v) or "-deep." in v:
             continue
         k = version_key(v)
         if k < own and (best is None or k > best[0]):
@@ -201,7 +202,8 @@ def cmd_compare(a, directory: Path) -> int:
     for i in new:
         print(f"new: {i} ({now_open[i]['severity']})")
     excepted = {x.strip() for x in (a.exceptions or "").split(",") if x.strip()}
-    blocked = [i for i in new if now_open[i]["severity"] in BLOCKING and i not in excepted]
+    blocked = [i for i, f in now_open.items()
+               if f["severity"] in BLOCKING and i not in excepted]
     return 3 if blocked else 0
 
 

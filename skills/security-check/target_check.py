@@ -28,6 +28,10 @@ def _split(target: str):
     if re.search(r"[@\\\s\x00-\x1f\x7f]", target) or not target:
         raise ValueError(f"ambiguous target {target!r}")
     t = target
+    if "," in t:
+        raise ValueError(f"list of targets not allowed: {target!r}")
+    if "://" not in t and "/" in t:
+        raise ValueError(f"path or network range without scheme not allowed: {target!r}")
     try:
         ip = ipaddress.ip_address(t.strip("[]"))
         return _norm(str(ip)), None, ""
@@ -38,6 +42,8 @@ def _split(target: str):
     host = parts.hostname
     if not host:
         raise ValueError(f"no host in {target!r}")
+    if not has_scheme and re.fullmatch(r"[\d.]+-[\d.-]*", host):
+        raise ValueError(f"address range not allowed: {target!r}")
     return _norm(host), parts.port, parts.scheme.lower() if has_scheme else ""
 
 
@@ -46,16 +52,18 @@ def host_of(target: str) -> "tuple[str, int | None]":
     return host, port
 
 
-def parse_targets(text: str) -> "list[Target]":
+def parse_targets(text: str, section: str = "Targets") -> "list[Target]":
     targets = []
     in_section = False
     for line in text.splitlines():
         s = line.strip()
         if re.match(r"#+\s", s):
-            in_section = re.fullmatch(r"##\s+Targets\s*", s) is not None
+            in_section = re.fullmatch(r"##\s+" + re.escape(section) + r"\s*", s) is not None
             continue
         if s.startswith("#"):
             continue
+        if in_section and section == "Targets" and re.match(r"forbidden", s, re.I):
+            raise ValueError("'Forbidden targets' line inside '## Targets': use its own section '## Forbidden targets'")
         if not in_section or not s.startswith("-"):
             continue
         entry, _, rest = s[1:].partition("|")
@@ -79,8 +87,12 @@ def _is_local(host: str) -> bool:
     return ip.is_loopback or ip.is_private
 
 
-def check(targets: "list[Target]", target: str) -> "tuple[bool, str]":
+def check(targets: "list[Target]", target: str,
+          forbidden: "list[Target] | None" = None) -> "tuple[bool, str]":
     host, port, scheme = _split(target)
+    for f in forbidden or []:
+        if f.host == host and (f.port is None or f.port == port or port is None):
+            return False, "listed under '## Forbidden targets'; forbidden"
     if port is None:
         # Intended: without scheme and port the port is unknown, so a profile
         # line with a port does not match (refuse rather than guess).
@@ -105,6 +117,7 @@ def main(argv: "list[str]") -> int:
         with open(argv[0], encoding="utf-8") as f:
             text = f.read()
         targets = parse_targets(text)
+        forbidden = parse_targets(text, "Forbidden targets")
     except (OSError, ValueError) as e:
         print(f"target_check: profile error: {e}", file=sys.stderr)
         return 2
@@ -113,7 +126,7 @@ def main(argv: "list[str]") -> int:
         return 2
     try:
         host, _ = host_of(argv[1])
-        ok, reason = check(targets, argv[1])
+        ok, reason = check(targets, argv[1], forbidden)
     except ValueError as e:
         print(f"target_check: bad target: {e}", file=sys.stderr)
         return 2

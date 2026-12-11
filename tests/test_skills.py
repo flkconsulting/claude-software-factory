@@ -122,6 +122,8 @@ def test_ship_release_uses_security_check():
         assert needle in section, needle
     close = text.split("## 3. Close", 1)[1].split("## 4.", 1)[0]
     assert "`security:`" in close
+    for needle in ("any open `critical` or `high`", "other than 0 or 3", "`Until`", "repo root"):
+        assert needle in section, needle
 
 
 def test_acceptance_against_approved_draft():
@@ -157,6 +159,11 @@ def test_security_check_contract():
         assert (base / "templates" / name).is_file()
     profile = (ROOT / "templates/security-profile.md").read_text(encoding="utf-8")
     assert "## Targets" in profile and "## Known exceptions" in profile
+    assert "## Forbidden targets" in profile and 'approved: "' in profile
+    for needle in ("check-ignore", "/security/", "stop and wait", "other than 0 or 3",
+                   "public-safe", "<tool>-<rule>", "-deep.", "repo root", "`Until`"):
+        assert needle in text, needle
+    assert len(text.splitlines()) <= 150
     assert "{{" not in profile
 
 

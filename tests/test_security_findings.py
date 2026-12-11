@@ -205,3 +205,40 @@ def test_unicode_line_separators_roundtrip(tmp_path):
     assert add(tmp_path, "F2").returncode == 0
     assert run(tmp_path, "set", "--id", "F1", "--status", "fixed", "--note", "n m").returncode == 0
     assert run(tmp_path, "run-save", "--version", "0.1.0").returncode == 0
+
+
+def test_still_open_high_blocks_every_version(tmp_path):
+    add(tmp_path, "F1", severity="high")
+    run(tmp_path, "run-save", "--version", "0.2.0-test.1")
+    assert run(tmp_path, "compare", "--version", "0.2.0-test.1").returncode == 3
+    run(tmp_path, "run-save", "--version", "0.2.0-test.2")
+    r = run(tmp_path, "compare", "--version", "0.2.0-test.2")
+    assert r.returncode == 3
+    assert r.stdout.splitlines()[0].startswith("security: 0 new, 0 gone, 1 open (high)")
+    assert run(tmp_path, "compare", "--version", "0.2.0-test.2", "--exceptions", "F1").returncode == 0
+
+
+def test_deferred_high_does_not_block(tmp_path):
+    add(tmp_path, "F1", severity="high")
+    run(tmp_path, "set", "--id", "F1", "--status", "deferred", "--note", "n",
+        "--until", "2027-01-31", "--decided-by", "owner")
+    run(tmp_path, "run-save", "--version", "0.1.0")
+    assert run(tmp_path, "compare", "--version", "0.1.0").returncode == 0
+
+
+def test_deep_run_is_not_previous_of_next_release(tmp_path):
+    add(tmp_path, "A", severity="low")
+    run(tmp_path, "run-save", "--version", "0.2.0")
+    run(tmp_path, "set", "--id", "A", "--status", "fixed")
+    run(tmp_path, "run-save", "--version", "0.2.0-deep.20261211")
+    add(tmp_path, "B", severity="low")
+    run(tmp_path, "run-save", "--version", "0.2.1")
+    r = run(tmp_path, "compare", "--version", "0.2.1")
+    # previous is the release 0.2.0 (A open), not the deep run
+    assert r.stdout.splitlines()[0] == "security: 1 new, 1 gone, 1 open (low)"
+
+
+def test_cell_escapes_backslash_before_pipe(tmp_path):
+    add(tmp_path, "F1", title="a\\|b")
+    row = [l for l in run(tmp_path, "summary").stdout.splitlines() if l.startswith("| F1")][0]
+    assert "a\\\\\\|b" in row

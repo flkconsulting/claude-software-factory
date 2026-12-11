@@ -94,3 +94,31 @@ def test_no_scheme_no_port_refused_when_profile_has_port(tmp_path):
 def test_comment_line_does_not_end_section(tmp_path):
     prof = ["#comment", "- localhost"]
     assert run(tmp_path, prof, "localhost").returncode == 0
+
+
+def run_text(tmp_path, text, target):
+    profile = tmp_path / "profile.md"
+    profile.write_text(text, encoding="utf-8")
+    return subprocess.run([sys.executable, str(SCRIPT), str(profile), target],
+                          capture_output=True, text=True, cwd=tmp_path)
+
+
+def test_forbidden_section_refuses_even_if_listed(tmp_path):
+    text = "## Targets\n- 10.0.0.9\n- 10.0.0.5\n\n## Forbidden targets\n- 10.0.0.9\n"
+    r = run_text(tmp_path, text, "10.0.0.9")
+    assert r.returncode == 1 and "forbidden" in r.stderr
+    assert run_text(tmp_path, text, "10.0.0.5").returncode == 0
+
+
+def test_forbidden_line_inside_targets_is_not_an_allowed_target(tmp_path):
+    text = "## Targets\n- 127.0.0.1\n\nForbidden targets:\n- 10.0.0.9\n"
+    r = run_text(tmp_path, text, "10.0.0.9")
+    assert r.returncode == 2 and "Forbidden targets" in r.stderr
+
+
+def test_bare_host_with_path_range_or_list_refused(tmp_path):
+    for t in ("10.0.0.5/24", "10.0.0.5,10.0.0.6", "10.0.0.5-9", "10.0.0.5/"):
+        r = run(tmp_path, ["- 10.0.0.5"], t)
+        assert r.returncode in (1, 2), t
+        assert r.returncode != 0, t
+    assert run(tmp_path, ["- 10.0.0.5"], "http://10.0.0.5/login").returncode == 0
