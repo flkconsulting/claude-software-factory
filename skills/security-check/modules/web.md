@@ -4,10 +4,10 @@ Web application with a browser front end, sign-in and sessions. Network steps on
 
 | Tool | Image | Purpose |
 | --- | --- | --- |
-| trivy | `<pin before first use>` | image scan for known vulnerabilities |
+| trivy | `docker.io/aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36` | image scan for known vulnerabilities |
 | header check | none (plain HTTP requests from a script) | security headers against the local stack |
-| ZAP baseline | `<pin before first use>` | passive scan without sign-in |
-| testssl | `<pin before first use>` | TLS configuration |
+| ZAP baseline | `docker.io/zaproxy/zap-stable:2.17.1@sha256:d0fa70b1d435b883ed66ab97f8b50a5406dc75e9fbaeef80a8884293c8f9437c` | passive scan without sign-in |
+| testssl | `ghcr.io/testssl/testssl.sh:3.2@sha256:e78aacdff8970a114022511e9f8d6e941551c95e2b8b46e34053076c86a9d13a` | TLS configuration |
 | port scan | `<pin before first use>` | open ports of the local stack |
 
 ## Quick
