@@ -72,6 +72,23 @@ def _suspicious(text: str) -> bool:
     return False
 
 
+def _looks_like_host(token: str) -> bool:
+    t = token.strip("[]")
+    try:
+        ipaddress.ip_address(t)
+        return True
+    except ValueError:
+        pass
+    m = re.fullmatch(r"(.+?)(:\d+)?", token)
+    h = m.group(1) if m else token
+    try:
+        ipaddress.ip_address(h.strip("[]"))
+        return True
+    except ValueError:
+        pass
+    return h.lower() == "localhost" or re.fullmatch(r"[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)+", h) is not None
+
+
 def _bad(msg: str):
     raise ValueError(msg + f" (expected structure: '## Targets' and '{_FORBIDDEN_HEADING}', entries as '- host')")
 
@@ -127,8 +144,14 @@ def parse_targets(text: str, section: str = "Targets") -> "list[Target]":
             if kind == want_kind(want):
                 targets.append(Target(host, port, approved))
             continue
+        if s.startswith("-"):
+            _bad(f"malformed list marker {s!r}; use '- host'")
         if seen_entry:
             _bad(f"text between or after entries: {s!r}")
+        if not (s[0].isascii() and s[0].isalpha()) and s[0] not in "(\"'":
+            _bad(f"prose line must start with an ASCII letter, '(' or a quote: {s!r}")
+        if _looks_like_host(s.split()[0]):
+            _bad(f"host-like text outside a '- host' entry: {s!r}")
         if kind == "targets":
             f = _fold(s)
             if _suspicious(s) or any(k in f for k in _KEYWORDS):

@@ -204,3 +204,15 @@ def test_valid_structure_still_works(tmp_path):
     text = "## Targets\nProse is fine before entries.\n\n- 10.0.0.1\n- 10.0.0.9\n\n## Forbidden targets\nProse.\n- 10.0.0.9\n"
     assert _code(tmp_path, text) == 1
     assert _code(tmp_path, text, "10.0.0.1") == 0
+
+
+def test_r2_malformed_markers_in_forbidden_section(tmp_path):
+    base = "## Targets\n- 10.0.0.9\n## Forbidden targets\n"
+    for x in ("-10.0.0.9", "-\t10.0.0.9", "-localhost", "– 10.0.0.9", "－ 10.0.0.9",
+              "• 10.0.0.9", "localhost", "10.0.0.9", "example.test:8443", "10.0.0.9 is bad", "= 10.0.0.9"):
+        assert _code(tmp_path, base + x + "\n") == 2, x
+    assert _code(tmp_path, base + "-10.0.0.9\n- 10.0.0.5\n") == 2
+    assert _code(tmp_path, "## Targets\n-10.0.0.9\n") == 2
+    assert _code(tmp_path, "## Targets\nlocalhost\n- 10.0.0.9\n") == 2
+    ok = base + 'Hosts that must never be scanned (e.g. production).\n"Quoted" prose too.\n- 10.0.0.9\n'
+    assert _code(tmp_path, ok) == 1
