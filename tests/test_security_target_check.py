@@ -225,3 +225,10 @@ def test_r3_host_like_tokens_in_forbidden_prose(tmp_path):
         assert run_text(tmp_path, base + x + "\n", "10.0.0.9").returncode == 2, x
     ok = base + 'Hosts that must never be scanned (production).\n- 10.0.0.9\n'
     assert run_text(tmp_path, ok, "10.0.0.9").returncode == 1
+
+
+def test_r4_keyword_prose_first_line_of_targets(tmp_path):
+    for prose in ("Forbidden targets:", "Verbotene Ziele:", "Deny list:",
+                  "Not allowed, excluded hosts below:", "Fоbidden:"):
+        text = f"# Profile\n\n## Targets\n{prose}\n- 10.0.0.9\n"
+        assert _code(tmp_path, text) == 2, prose
