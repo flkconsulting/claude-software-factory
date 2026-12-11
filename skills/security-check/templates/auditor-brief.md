@@ -8,14 +8,14 @@ What the application does: <one paragraph>. Goal of the test: find weaknesses by
 
 - reaches data or functions without signing in,
 - sees or may do more than their role allows (other tenants or areas),
-- bypasses sign-in, second factor, session or emergency access,
+- bypasses sign-in, second factor, session or fallback access,
 - runs code, leaks data or disturbs operation through uploads, inputs or content,
 - injects instructions through processing of content (if the product has AI parts).
 
 Binding frame:
 
 - Only the test environment in section 2 is in scope. It holds invented data only.
-- Never test an installation with real data, and no systems of the manufacturer or its customers outside that environment.
+- Never test an installation with real data, and no systems of the vendor or its customers outside that environment.
 - The own tests (<dates>) are summarized in <summary file>; known, deferred points are handed over separately so they are not reported twice (your own rating is welcome).
 
 ## 2. Test environment
@@ -72,4 +72,4 @@ Overall report: scope, period, method and tools, areas checked and not checked, 
 
 Summary for customers without attack details: scope, period, number of findings per severity, state of fixes, limits of the test.
 
-The manufacturer fixes the findings and asks for a re-check of critical and high ones.
+The vendor fixes the findings and asks for a re-check of critical and high ones.

@@ -148,3 +148,14 @@ def test_security_check_contract():
     profile = (ROOT / "templates/security-profile.md").read_text(encoding="utf-8")
     assert "## Targets" in profile and "## Known exceptions" in profile
     assert "{{" not in profile
+
+
+def test_security_check_english_values_and_sentence():
+    base = ROOT / "skills/security-check"
+    text = (base / "SKILL.md").read_text(encoding="utf-8")
+    assert "Own check by the vendor; not an independent penetration test." in text
+    files = [base / "SKILL.md", base / "templates/report-internal.md"] + sorted((base / "modules").glob("*.md"))
+    for p in files:
+        body = p.read_text(encoding="utf-8").lower()
+        for word in ("kritisch", "hoch", "offen", "behoben", "vertagt"):
+            assert word not in body, (p.name, word)

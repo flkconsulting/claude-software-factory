@@ -11,7 +11,7 @@ Tools run as containers or the package manager's own audit; images are pinned on
 ## Quick
 
 - Secrets scan of the working tree and the commits since the previous release.
-- Dependency audit of every lockfile; report `kritisch` and `hoch` only.
+- Dependency audit of every lockfile; report `critical` and `high` only.
 - Static analysis with the default rules of the language; report new findings only (compare with the previous release).
 - Comparison with the previous release via `findings.py compare`.
 

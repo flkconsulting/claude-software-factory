@@ -21,7 +21,7 @@ One procedure for all projects; each project brings only its profile (`security-
 - **Invented data and test accounts only.** Credentials come from the project's configuration mechanism, never into the profile, reports or logs.
 - **New tools** (images, packages) are new dependencies: each one approved by the human, pinned to a fixed version. Propose the first list once: name, version, image. Until approved, a tool counts as missing.
 - **Missing tool:** continue without it and report `not checked: <tool>` in the release report, never silently. Not a blocker.
-- **Findings:** each is fixed or deferred with reason, date and decider. Deferring `kritisch` or `hoch` only with the human's decision. Fixes go on their own branch with tests and review.
+- **Findings:** each is fixed or deferred with reason, date and decider. Deferring `critical` or `high` only with the human's decision. Fixes go on their own branch with tests and review.
 - **Never commit** the internal report, evidence or findings store.
 
 ## Where things live
@@ -37,14 +37,14 @@ Check that `security/` is in `.gitignore`; if not, add it and report it. Layout:
 ## Findings store
 
 ```bash
-python3 ${CLAUDE_SKILL_DIR}/findings.py add --dir "$SEC_DIR" --id <id> --module <module> --severity <kritisch|hoch|mittel|niedrig|info> --title "<title>" --evidence "<internal evidence>"
-python3 ${CLAUDE_SKILL_DIR}/findings.py set --dir "$SEC_DIR" --id <id> --status <offen|behoben|vertagt> --note "<one sentence>" [--until <date> --decided-by <role>]
+python3 ${CLAUDE_SKILL_DIR}/findings.py add --dir "$SEC_DIR" --id <id> --module <module> --severity <critical|high|medium|low|info> --title "<title>" --evidence "<internal evidence>"
+python3 ${CLAUDE_SKILL_DIR}/findings.py set --dir "$SEC_DIR" --id <id> --status <open|fixed|deferred> --note "<one sentence>" [--until <date> --decided-by <role>]
 python3 ${CLAUDE_SKILL_DIR}/findings.py run-save --dir "$SEC_DIR" --version <version>
 python3 ${CLAUDE_SKILL_DIR}/findings.py compare --dir "$SEC_DIR" --version <version> --exceptions <ID,ID>
 python3 ${CLAUDE_SKILL_DIR}/findings.py summary --dir "$SEC_DIR" [--lang de|en]
 ```
 
-`--exceptions` lists the IDs from the profile's `## Known exceptions`. `compare` prints the release line (same / new / gone / open) and exits 3 when there is a new open `kritisch` or `hoch` finding that is not excepted.
+`--exceptions` lists the IDs from the profile's `## Known exceptions`. `compare` prints the release line (same / new / gone / open) and exits 3 when there is a new open `critical` or `high` finding that is not excepted.
 
 ## Stage quick (called by ship-release step 4)
 
@@ -66,7 +66,7 @@ Keep it short and quiet: do not report `info`, do not block on anything else.
 
 ## Customer version
 
-Only on request and only if the profile's `## Customer report` says yes. Build it from `findings.py summary` (fixed fields: ID, module, severity, title, status, one sentence on fix or deferral) plus `templates/report-customer.md`; never copy evidence or attack paths. The first paragraph is always the sentence from the template ("Eigene Pruefung ..." in German with umlauts written out as ae, oe, ue because tracked files have no umlauts; for `--lang en`: "Own check by the manufacturer; not an independent penetration test."). Say what was not checked. Build the PDF with the `markdown-pdf` skill. The human approves it before it goes anywhere; the factory sends nothing to customers.
+Only on request and only if the profile's `## Customer report` says yes. Build it from `findings.py summary` (fixed fields: ID, module, severity, title, status, one sentence on fix or deferral) plus `templates/report-customer.md`; never copy evidence or attack paths. The first paragraph is always the sentence from the template ("Eigene Pruefung ..." in German with umlauts written out as ae, oe, ue because tracked files have no umlauts (the filled German report uses real umlauts everywhere, including the mandatory first sentence with the umlauts in Pruefung, unabhaengig and Herstellers spelled normally); for `--lang en`: "Own check by the vendor; not an independent penetration test."). Say what was not checked. Build the PDF with the `markdown-pdf` skill. The human approves it before it goes anywhere; the factory sends nothing to customers.
 
 ## Brief for an external auditor
 

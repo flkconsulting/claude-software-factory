@@ -14,7 +14,7 @@ Not part of the quick stage.
 ## Deep
 
 - Create and read routes accept only the token of a registered, active access; a deactivated access gets 403 even with a valid token; a person's token is refused at the partner interface.
-- An access sees only its own records; foreign identifiers answer 404; there is no path from the partner account into the rest of the application.
+- An access sees only its own records; foreign identifiers answer 404; there is no path from the partner credential into the rest of the application.
 - Payload fields: oversize, wrong types, unknown fields, payloads aimed at screens that show the data.
 - Duplicates: repeating a request with the same key creates nothing twice and never overwrites another access's records.
 - Error codes carry no internal details (paths, stack traces, secrets).

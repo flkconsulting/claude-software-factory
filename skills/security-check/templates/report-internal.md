@@ -21,7 +21,7 @@ SECURITY <date> <DONE|BLOCKED|IN PROGRESS>
 
 | ID | Module | Severity | Title | Evidence (internal only) | Fix or deferral | Status | First run | Last run |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| <id> | <module> | <severity> | <title> | <evidence> | <fix / reason, until, decided by> | <offen|behoben|vertagt> | <date> | <date> |
+| <id> | <module> | <severity> | <title> | <evidence> | <fix / reason, until, decided by> | <open|fixed|deferred> | <date> | <date> |
 
 ## Comparison with the previous release
 
@@ -29,7 +29,7 @@ SECURITY <date> <DONE|BLOCKED|IN PROGRESS>
 
 ## Deferred findings
 
-<ID, reason, until, decided by; `kritisch` and `hoch` only with the human's decision>
+<ID, reason, until, decided by; `critical` and `high` only with the human's decision>
 
 ## Not checked
 
