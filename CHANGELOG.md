@@ -4,6 +4,9 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+### Added
+- Skill `security-check`: checks a project for security findings in two stages, `quick` (used by `ship-release` in step 4 when the project has a `security-profile.md`) and `deep` (on request). A findings store compares each run with the previous one (new / gone / open) and a release is blocked by a new open critical or high finding unless it is listed under `Known exceptions`. The skill ships no scanning tools; each project approves the tools it uses, and missing tools show up as `not checked:` lines. Start from the profile template `templates/security-profile.md`.
+
 ## [0.13.9]
 
 ### Changed

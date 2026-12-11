@@ -114,6 +114,16 @@ def test_ship_release_train_section():
         assert needle in section, needle
 
 
+def test_ship_release_uses_security_check():
+    text = (ROOT / "skills" / "ship-release" / "SKILL.md").read_text(encoding="utf-8")
+    section = text.split("## 1. Checklist", 1)[1].split("## 2.", 1)[0]
+    for needle in ("security-check quick", "findings.py compare", "not checked:", "Known exceptions",
+                   "no security profile", "RELEASE <version> BLOCKED"):
+        assert needle in section, needle
+    close = text.split("## 3. Close", 1)[1].split("## 4.", 1)[0]
+    assert "`security:`" in close
+
+
 def test_acceptance_against_approved_draft():
     konzept = (ROOT / "skills/konzept/SKILL.md").read_text(encoding="utf-8")
     assert "Approved draft:" in konzept

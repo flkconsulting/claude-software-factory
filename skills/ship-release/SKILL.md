@@ -17,7 +17,7 @@ Releasing and deploying need the user's explicit approval (quote it in the start
 1. **Tests and checks:** the build, test, lint and format commands from the "Commands" section of the project `AGENTS.md`. Run the full test suite only if the code changed since the last green full run on the same state; otherwise point to that run. Repeat known flaky tests on their own; do not change them inside a release.
 2. **Version:** one version number, identical in every place the project keeps it (manifest, package files, docs). Check with a search for the old number.
 3. **Changelog:** a section for the version with what changed for users and operators; migrations and new settings named explicitly.
-4. **Security checks:** dependency audit and image scan, compared with the previous version (same / new / gone); blocking findings only with a documented exception.
+4. **Security checks:** if the project has a `security-profile.md`, run `security-check quick` (the skill; it ends in `findings.py compare --version <version> --exceptions <ID,ID>`, the IDs taken from the profile's `## Known exceptions`). Put its one-line result into the report as the `security:` line. Exit 3 from `compare` (a new open critical or high finding) means `RELEASE <version> BLOCKED`, unless the ID is listed in `Known exceptions`. Tools that are missing give `not checked: <tool>` lines; carry them into the report, they alone do not block the release. Without a `security-profile.md` the minimum stays: dependency audit and image scan, compared with the previous version (same / new / gone), blocking findings only with a documented exception; the report then says `no security profile`.
 5. **Tag:** create the version tag on the release commit only on explicit instruction; never move or delete tags.
 6. **Build artifacts** (if the project builds any): checksums written next to them.
 
@@ -34,7 +34,7 @@ Releasing and deploying need the user's explicit approval (quote it in the start
 ## 3. Close
 
 - Update the release status line in the project plan, commit and push only the release branch.
-- Report with first line `RELEASE <version> DONE`, `RELEASE <version> BLOCKED` or `RELEASE <version> IN PROGRESS` (while the release runs or the acceptance waits for the user): times in UTC, backup location, state before/after, checks with numbers, comparison of findings, way back, commits.
+- Report with first line `RELEASE <version> DONE`, `RELEASE <version> BLOCKED` or `RELEASE <version> IN PROGRESS` (while the release runs or the acceptance waits for the user): times in UTC, backup location, state before/after, checks with numbers, comparison of findings (the `security:` line, or `no security profile`), any `not checked:` lines, way back, commits.
 - Section "Acceptance for the user": numbered list, each item with the click path or command, what is new, and how to recognise it.
 
 ## 4. Release train (only when the project runs one)
