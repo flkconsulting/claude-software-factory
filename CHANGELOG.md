@@ -4,6 +4,8 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+## [0.13.9]
+
 ### Changed
 - Workbench: new value `workbench` for `server.role`. With it, `sf-status run` on a workbench skips the checks of `planning/TICKETS.md` and `planning/RELEASES.md` (ticket, release and backport notices); the main server runs them on the same project already, so before every such notice arrived twice. Set `"role": "workbench"` in the `server` section of each workbench after the plugin update.
 
