@@ -5,7 +5,7 @@ import json
 import subprocess
 import urllib.parse
 import uuid
-from datetime import date, datetime
+from datetime import date
 from pathlib import Path
 from typing import Callable
 
@@ -30,12 +30,22 @@ def _openssl(cmd: list[str], data: bytes | None = None) -> bytes:
         raise DevopsError(f"sign-in failed: openssl {cmd[1]} did not succeed") from None
 
 
+_MONTHS = {m: i for i, m in enumerate(
+    ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"), 1)}
+
+
+def _parse_enddate(text: str) -> date:
+    """openssl prints 'notAfter=Jan 11 12:00:00 2027 GMT' in English; parse without the locale."""
+    mon, day, _clock, year, _tz = text.removeprefix("notAfter=").split()
+    return date(int(year), _MONTHS[mon], int(day))
+
+
 def cert_expires(path: Path) -> date | None:
     """Expiry date of the certificate in the credential file; None on any failure. Never exposes file content."""
     try:
         out = _openssl(["openssl", "x509", "-enddate", "-noout", "-in", str(path)]).decode("ascii").strip()
-        return datetime.strptime(out.removeprefix("notAfter=").replace("  ", " "), "%b %d %H:%M:%S %Y GMT").date()
-    except (DevopsError, ValueError, UnicodeDecodeError):
+        return _parse_enddate(out)
+    except (DevopsError, ValueError, KeyError, UnicodeDecodeError):
         return None
 
 

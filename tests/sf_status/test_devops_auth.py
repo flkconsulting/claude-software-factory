@@ -151,3 +151,28 @@ def test_cert_expires_none_on_any_failure(tmp_path, monkeypatch):
     assert devops_auth.cert_expires(tmp_path / "c.pem") is None
     monkeypatch.setattr(subprocess, "run", lambda cmd, **kw: SimpleNamespace(returncode=0, stdout=b"junk", stderr=b""))
     assert devops_auth.cert_expires(tmp_path / "c.pem") is None
+
+
+@pytest.mark.parametrize("n,mon", enumerate(["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"], 1))
+def test_cert_expires_all_months_locale_free(tmp_path, monkeypatch, n, mon):
+    import locale
+    from datetime import date
+    for loc in ("de_DE.UTF-8", "de_DE", "German_Germany"):
+        try:
+            monkeypatch.setattr(locale, "setlocale", locale.setlocale)  # restored by monkeypatch teardown
+            locale.setlocale(locale.LC_TIME, loc)
+            break
+        except locale.Error:
+            continue
+    out = f"notAfter={mon}  5 12:00:00 2027 GMT\n".encode()
+    monkeypatch.setattr(subprocess, "run", lambda cmd, **kw: SimpleNamespace(returncode=0, stdout=out, stderr=b""))
+    try:
+        assert devops_auth.cert_expires(tmp_path / "c.pem") == date(2027, n, 5)
+    finally:
+        locale.setlocale(locale.LC_TIME, "C")
+
+
+def test_cert_expires_rejects_unknown_month(tmp_path, monkeypatch):
+    monkeypatch.setattr(subprocess, "run", lambda cmd, **kw: SimpleNamespace(
+        returncode=0, stdout=b"notAfter=Xyz 11 12:00:00 2027 GMT\n", stderr=b""))
+    assert devops_auth.cert_expires(tmp_path / "c.pem") is None

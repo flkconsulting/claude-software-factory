@@ -159,3 +159,11 @@ def test_collect_passes_cert_only_for_service_principal(tmp_path, monkeypatch):
     sett.auth = "pat"
     assert collect._devops_findings(cfg, proj(), tmp_path, NOW) == []
     assert seen == [tmp_path / "c.pem"]
+
+
+def test_waiting_tickets_skip_malformed_numbers(tmp_path, monkeypatch):
+    from sf_status import devops_map, planning
+    p = _write_tickets(tmp_path, [(3, "new")])
+    rows = [SimpleNamespace(nr=n, state="new") for n in ("T-3", "T-4x", "X-9", "T-", "../T-5", "T-7")]
+    monkeypatch.setattr(planning, "parse_tickets", lambda text: SimpleNamespace(rows=rows))
+    assert collect._waiting_tickets(p, devops_map, planning) == ("T-3", "T-7")

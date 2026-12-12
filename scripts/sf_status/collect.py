@@ -4,6 +4,7 @@ Events are written before the markers that remember them. Strands are never rest
 """
 import dataclasses
 import os
+import re
 from collections.abc import Callable, Container
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -97,6 +98,9 @@ def _devops_findings(cfg, project: Project, state_dir: Path, when: datetime) -> 
         return []
 
 
+_TICKET_NR = re.compile(r"T-\d+")
+
+
 def _waiting_tickets(project: Project, devops_map, planning) -> tuple[str, ...]:
     """T-numbers of the mirrored TICKETS.md rows in state new; empty unless the file carries the mirror header."""
     try:
@@ -105,7 +109,7 @@ def _waiting_tickets(project: Project, devops_map, planning) -> tuple[str, ...]:
         return ()
     if devops_map.inspect_file(text)[0] != "ok":
         return ()
-    return tuple(t.nr for t in planning.parse_tickets(text).rows if t.state == "new")
+    return tuple(t.nr for t in planning.parse_tickets(text).rows if t.state == "new" and _TICKET_NR.fullmatch(t.nr))
 
 
 def _iso(ts: float) -> str:
