@@ -6,6 +6,8 @@ from pathlib import Path
 import pytest
 
 SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "local-watch.sh"
+# per-run sleep length, so a parallel suite on the same machine does not see our hung ssh in ps
+HANG = str(100000 + os.getpid())
 LINE = '{"id": "s1-l1", "strand": "s1", "step": "ext-test", "branch": "feature/x", "commit": "abc1234", "time": "t"}'
 
 
@@ -29,7 +31,7 @@ def fake(tmp_path):
             f"  line) echo '{LINE}'; exit 0 ;;\n"
             "  fail) exit 255 ;;\n"
             "  nocmd) echo 'bash: sf-status: command not found' >&2; echo >&2; exit 127 ;;\n"
-            "  hang) exec sleep 987 ;;\n"
+            f"  hang) exec sleep {HANG} ;;\n"
             "esac\n",
             encoding="utf-8",
         )
@@ -98,7 +100,8 @@ def test_max_duration_exits_12(fake):
 
 
 def test_hung_ssh_times_out_exit_11(fake, tmp_path):
-    e, calls = fake(["hang"], SF_LOCAL_WATCH_SSH_TIMEOUT="1")
+    # 3 s, not 1: under load the fake ssh was killed before it had logged its call
+    e, calls = fake(["hang"], SF_LOCAL_WATCH_SSH_TIMEOUT="3")
     start = time.time()
     r = run(["host", "alpha"], e)
     assert r.returncode == 11
@@ -106,7 +109,7 @@ def test_hung_ssh_times_out_exit_11(fake, tmp_path):
     assert time.time() - start < 15
     assert count(calls) == 1
     ps = subprocess.run(["ps", "-axo", "command"], capture_output=True, text=True).stdout
-    assert "sleep 987" not in [l.strip() for l in ps.splitlines()]
+    assert f"sleep {HANG}" not in [l.strip() for l in ps.splitlines()]
 
 
 @pytest.mark.parametrize("name,value", [

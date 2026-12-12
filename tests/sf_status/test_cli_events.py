@@ -614,11 +614,13 @@ def test_note_board_only(env, capsys):
     assert e["kind"] == "note" and e["text"] == "Remember it" and "to" not in e and "id" not in e
 
 
-def test_note_to_supervisor_prints_id_and_wakes(env, capsys):
+def test_note_to_supervisor_prints_id_and_wakes(env, capsys, monkeypatch):
     import re
     from datetime import datetime, timezone
     from sf_status import wake
     from sf_status.config import ServerConfig
+    fixed = effects.now()  # ids are per second; a second boundary between the two notes broke the -2 check
+    monkeypatch.setattr(effects, "now", lambda: fixed)
     repo = env.parents[2] / "repo-q"
     (repo / ".git" / "hooks").mkdir(parents=True)
     hook = repo / ".git" / "hooks" / "pre-push"
