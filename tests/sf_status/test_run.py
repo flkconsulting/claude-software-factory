@@ -214,7 +214,7 @@ def test_run_calls_nudge_between_review_and_wake_but_not_in_dry_run(env, monkeyp
     monkeypatch.setattr(review, "process", lambda *a: calls.append("review"))
     monkeypatch.setattr(nudge, "run", lambda *a: calls.append("nudge"))
     real = wake.collect_triggers
-    monkeypatch.setattr(wake, "collect_triggers", lambda *a: calls.append("wake") or real(*a))
+    monkeypatch.setattr(wake, "collect_triggers", lambda *a, **k: calls.append("wake") or real(*a, **k))
     assert cli.main(["run", "--dry-run"]) == 0
     assert calls == ["wake"]
     calls.clear()
@@ -259,6 +259,6 @@ def test_run_survives_a_failing_cleanup(env, monkeypatch):
     monkeypatch.setattr(cleanup, "run", boom)
     reached = []
     real = wake.collect_triggers
-    monkeypatch.setattr(wake, "collect_triggers", lambda *a: reached.append(1) or real(*a))
+    monkeypatch.setattr(wake, "collect_triggers", lambda *a, **k: reached.append(1) or real(*a, **k))
     assert cli.main(["run"]) == 0
     assert reached and "cleanup failed" in (env.state / "run.log").read_text()

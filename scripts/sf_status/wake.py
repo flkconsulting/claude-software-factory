@@ -7,10 +7,11 @@ so a failed write leaves everything to be found again by the next run.
 import json
 import os
 import re
+from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from . import events, train
+from . import devops_pr, devops_pull, events, train
 from .config import ServerConfig
 from .projects import Project
 from .supervisor import triggers_lock
@@ -30,6 +31,8 @@ class Triggers(list):
     notices: list  # (project, sanitized short cell) of approved rows that cannot become a trigger
     train_marks: dict  # new markers/train.json content
     train_notices: list  # (project, level, title, text) for skipped / missed train dates
+    devops_prs: dict  # project -> new watched-PR store (only projects that were queried successfully)
+    devops_failed: list  # projects whose query failed; commit counts it in the health file
     brake_gone: list  # keys of markers/brake.json whose row left the plan; commit removes them
 
 
@@ -97,7 +100,35 @@ def _memory_triggers(project, brake_marks: dict, hosts_ok: bool, found, add) -> 
             add(f"memory:{short.lower()}", True)
 
 
-def collect_triggers(cfg: ServerConfig, projects: list[Project], state_dir: Path, now: datetime) -> Triggers:
+def _devops_triggers(project: Project, state_dir: Path, client_for, found, add) -> None:
+    """`devops-pr:<project>:<pr id>:<event>` for the watched pull requests; the new store goes to found.devops_prs."""
+    prs = devops_pr.load_prs(state_dir, project.name)
+    if not prs or not events.valid_id(project.name):
+        return
+    try:
+        client = client_for(project)
+        if client is None:
+            return
+        new_store, fired = {}, []
+        for pr_id, prev in sorted(prs.items(), key=lambda kv: int(kv[0])):
+            if client.pr(int(pr_id)).get("status") in ("completed", "abandoned"):
+                continue  # leaves the store
+            st = devops_pr.status(client, int(pr_id))
+            new_store[pr_id] = now_state = devops_pr.snapshot(st, client.s.owner_id)
+            names = devops_pr.new_events(prev, st)
+            if now_state["owner_vote"] != prev.get("owner_vote", 0):
+                names.append("owner-vote")
+            fired += [f"devops-pr:{project.name}:{int(pr_id)}:{n}" for n in names]
+    except Exception:  # network, API or settings problem: counted, the other triggers stay
+        found.devops_failed.append(project.name)
+        return
+    found.devops_prs[project.name] = new_store
+    for trigger in fired:
+        add(trigger, False)
+
+
+def collect_triggers(cfg: ServerConfig, projects: list[Project], state_dir: Path, now: datetime,
+                     devops_client_for: Callable[[Project], object | None] = lambda p: None) -> Triggers:
     state_dir = Path(state_dir)
     stored = _load(state_dir / "markers" / f"{READER}.json")
     offsets = events.load_marker(state_dir, READER)
@@ -108,6 +139,8 @@ def collect_triggers(cfg: ServerConfig, projects: list[Project], state_dir: Path
     found.notices = []
     found.train_notices = []
     found.brake_gone = []
+    found.devops_prs = {}
+    found.devops_failed = []
     train_marks = train.load_marker(state_dir)
     new_offsets = dict(offsets)
     brake_marks = {k: v for k, v in events.load_json(state_dir / "markers" / "brake.json").items() if v is True}
@@ -168,6 +201,8 @@ def collect_triggers(cfg: ServerConfig, projects: list[Project], state_dir: Path
                 found.train_notices.append((project.name, level, f"Train {due.date} {due.kind}",
                                             f"The train cut-off of {due.date} was {due.kind}; no train question was asked."))
         _memory_triggers(project, brake_marks, hosts_ok, found, add)
+        if project.ticket_source == "azure-devops" and getattr(cfg, "role", "") == "main":
+            _devops_triggers(project, state_dir, devops_client_for, found, add)
         approved = _approved_rows(project)
         if approved is None:
             continue
@@ -228,7 +263,15 @@ def commit_triggers(state_dir: Path, triggers: Triggers, now: datetime | None = 
         marker = events.load_json(path)
         if any(marker.pop(k, None) is not None for k in triggers.brake_gone):
             events.save_json(path, marker)
+    _commit_devops(state_dir, triggers)
     _atomic(state_dir / "markers" / f"{READER}.json", triggers.pending)
+
+
+def _commit_devops(state_dir: Path, triggers: Triggers) -> None:
+    for name, store in getattr(triggers, "devops_prs", {}).items():
+        devops_pr.save_prs(state_dir, name, store)
+    for name in getattr(triggers, "devops_failed", []):
+        devops_pull.update_health(state_dir, name, False)
 
 
 def fast_forward(cfg: ServerConfig, projects: list[Project], state_dir: Path, now: datetime) -> None:
@@ -238,4 +281,5 @@ def fast_forward(cfg: ServerConfig, projects: list[Project], state_dir: Path, no
     pending["last_safety"] = _stamp(now)
     if triggers.train_marks:
         train.save_marker(state_dir, triggers.train_marks)
+    _commit_devops(Path(state_dir), triggers)
     _atomic(Path(state_dir) / "markers" / f"{READER}.json", pending)

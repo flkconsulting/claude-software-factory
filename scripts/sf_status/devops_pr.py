@@ -1,4 +1,6 @@
 """Pull requests for the customer: draft first, publish only after the owner's vote. Never completes a PR."""
+import json
+import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -123,3 +125,48 @@ def new_events(prev: dict, now: PrStatus) -> list[str]:
     if now.pipeline == "failed" and prev.get("pipeline") != "failed":
         events.append("pipeline-failed")
     return events
+
+
+# Watched pull requests (ruling R20): <state_dir>/devops/<project>.prs.json =
+# {"<pr_id>": {"open_threads": [...], "pipeline": "...", "owner_vote": n}}; written by `pr create` and the wake commit.
+def _prs_path(state_dir, project: str) -> Path:
+    from .events import valid_id
+    if not valid_id(project):
+        raise ValueError("invalid project name")
+    return Path(state_dir) / "devops" / f"{project}.prs.json"
+
+
+def load_prs(state_dir, project: str) -> dict:
+    try:
+        data = json.loads(_prs_path(state_dir, project).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    return {k: v for k, v in data.items() if str(k).isdigit() and isinstance(v, dict)}
+
+
+def save_prs(state_dir, project: str, prs: dict) -> None:
+    path = _prs_path(state_dir, project)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.tmp")
+    tmp.write_text(json.dumps(prs, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def snapshot(st: PrStatus, owner_id: str) -> dict:
+    return {"open_threads": sorted(st.open_threads), "pipeline": st.pipeline, "owner_vote": st.votes.get(owner_id, 0)}
+
+
+def record(state_dir, project: str, client, pr_id: int) -> None:
+    """Put a new PR under watch with its current state, so that nothing fires at once.
+
+    If the state cannot be read now, a new PR is taken as empty (no threads, no pipeline, no vote).
+    """
+    try:
+        state = snapshot(status(client, pr_id), client.s.owner_id)
+    except Exception:  # the PR exists already; a failed first look must not hide that
+        state = {"open_threads": [], "pipeline": "none", "owner_vote": 0}
+    prs = load_prs(state_dir, project)
+    prs[str(int(pr_id))] = state
+    save_prs(state_dir, project, prs)

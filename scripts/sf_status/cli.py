@@ -1108,7 +1108,7 @@ def _run_run(args) -> int:
             review.process(cfg, items, state_dir, now)  # never raises
             nudge.run(cfg, items, state_dir, now)  # never raises; only with server.nudge
             _page_step(state_dir, "read", lambda c, sd, *a: page.read_step(c, sd, *a), items, state, now)
-        triggers = wake.collect_triggers(cfg, items, state_dir, now)
+        triggers = wake.collect_triggers(cfg, items, state_dir, now, devops_client_for=devops_cli.wake_client_for)
         if args.dry_run:
             _log(state_dir, f"dry run: would raise {len(triggers)} triggers: {', '.join(triggers) or 'none'}")
             return 0

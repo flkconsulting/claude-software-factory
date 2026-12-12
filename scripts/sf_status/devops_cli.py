@@ -97,6 +97,11 @@ def _client_for(settings):
     return DevopsClient(settings, devops_auth.make_token(settings, transport), transport)
 
 
+def wake_client_for(project):
+    """Client for the wake-up check of one project (settings errors raise ValueError, caught by the caller)."""
+    return _client_for(_settings_of(project))
+
+
 def _find_mirror_project(cfg, name: str):
     """Project with ticket source azure-devops, or None (message printed)."""
     from . import projects
@@ -189,6 +194,8 @@ def pr_project(cfg, project, args, client_factory=None) -> int:
         cmd = args.pr_command
         if cmd == "create":
             got = devops_pr.create(project, client, args.source, args.ticket, args.title, Path(args.body_file))
+            if isinstance(got.get("pullRequestId"), int):
+                devops_pr.record(cfg.state_dir, project.name, client, got["pullRequestId"])
             print(f"created draft PR {got.get('pullRequestId')}")
         elif cmd == "status":
             st = devops_pr.status(client, args.pr_id)

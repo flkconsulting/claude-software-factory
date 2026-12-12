@@ -573,6 +573,8 @@ Review flow:
 
 Exit codes of `devops pr`: 0 ok, 1 refused or failed (for example no approval, internals found), 2 usage, settings or unknown target.
 
+**Wake-up:** `pr create` puts the PR under watch (`<state_dir>/devops/<project>.prs.json`, with its state at that moment). Each cron run on the main server compares the watched PRs of `azure-devops` projects with that state and wakes the supervisor with `devops-pr:<project>:<pr-id>:<event>`, where the event is `thread:<id>` (new open thread), `pipeline-failed` or `owner-vote` (the owner's vote is new or was reset; votes of other identities never wake). Triggers carry only these fixed words and numbers, never comment text. A PR leaves the watch when it is completed or abandoned. A failed query counts like a failed pull (`devops-pull-failed`).
+
 ### Hooks in the customer clone
 
 `sf-status devops hook install --folder <customer-clone>` installs `commit-msg` and `pre-push` (templates in `templates/server/devops-hooks/`). They call `sf-status devops hook commit-msg|pre-push`, which check commit messages and branch names against the internals filter. Hooks of other origin are kept and reported (`kept foreign hook`); the check is not active for them. The hooks fail closed: if `sf-status` is missing, the commit or push is aborted. Exit 2: the folder is not a git clone.
