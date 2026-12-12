@@ -215,7 +215,7 @@ FAILED_RUNS = 3
 
 
 def devops_findings(project: Project, settings, mirror_notes: list[str], today: date,
-                    pull_failures: int = 0) -> list[Finding]:
+                    pull_failures: int = 0, wake_failures: int = 0) -> list[Finding]:
     """Notices of an azure-devops project: expiring access, hand-edited mirror, repeated pull failures.
 
     Fixed words and the project name only. The caller runs this on the main server only."""
@@ -240,7 +240,7 @@ def devops_findings(project: Project, settings, mirror_notes: list[str], today: 
         out.append(Finding("devops/hand-edit", "devops-hand-edit", "info", f"{name}: tickets edited by hand",
                            f"{name}: planning/TICKETS.md was edited by hand, so the mirror writes nothing. "
                            "Undo the edit, or pull with --force to overwrite it."))
-    if pull_failures >= FAILED_RUNS:
+    if pull_failures >= FAILED_RUNS or wake_failures >= FAILED_RUNS:
         out.append(Finding("devops/pull-failed", "devops-pull-failed", "warning", f"{name}: devops pull failing",
                            f"{name}: the last {FAILED_RUNS} Azure DevOps pulls failed. "
                            "Check the access and the network; see run.log."))

@@ -87,7 +87,8 @@ def _devops_findings(cfg, project: Project, state_dir: Path, when: datetime) -> 
         except ValueError:
             settings = None
         health = devops_pull.load_health(state_dir, project.name)
-        return checks.devops_findings(project, settings, health["notes"], when.date(), health["pull_failures"])
+        return checks.devops_findings(project, settings, health["notes"], when.date(), health["pull_failures"],
+                                       devops_pull.load_wake_failures(state_dir, project.name))
     except Exception as e:
         _log(state_dir, f"devops notices {project.name} failed: {type(e).__name__}")
         return []

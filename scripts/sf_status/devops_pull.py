@@ -76,11 +76,34 @@ def load_health(state_dir: Path, project: str) -> dict:
     return {"pull_failures": failures, "notes": [n for n in notes if isinstance(n, str)]}
 
 
+def load_wake_failures(state_dir: Path, project: str) -> int:
+    """Failed wake-up queries in a row (own counter: a good pull must not hide a wake-up outage)."""
+    try:
+        n = json.loads(_health(state_dir, project).read_text(encoding="utf-8")).get("wake_failures", 0)
+    except (OSError, ValueError, AttributeError):
+        return 0
+    return n if isinstance(n, int) and not isinstance(n, bool) and n >= 0 else 0
+
+
+def _write_health(state_dir: Path, project: str, failures: int, notes: list[str], wake_failures: int) -> None:
+    data = {"pull_failures": failures, "notes": notes}
+    if wake_failures:
+        data["wake_failures"] = wake_failures
+    _atomic(_health(state_dir, project), json.dumps(data, indent=2) + "\n")
+
+
 def update_health(state_dir: Path, project: str, ok: bool, notes: list[str] | None = None) -> None:
     """After every pull: a failure counts one more, a success resets to 0 and stores the notes."""
-    failures = 0 if ok else load_health(state_dir, project)["pull_failures"] + 1
-    kept = list(notes or []) if ok else load_health(state_dir, project)["notes"]
-    _atomic(_health(state_dir, project), json.dumps({"pull_failures": failures, "notes": kept}, indent=2) + "\n")
+    old = load_health(state_dir, project)
+    _write_health(state_dir, project, 0 if ok else old["pull_failures"] + 1,
+                  list(notes or []) if ok else old["notes"], load_wake_failures(state_dir, project))
+
+
+def update_wake_health(state_dir: Path, project: str, ok: bool) -> None:
+    """After every wake-up query of a project: +1 on failure, reset to 0 on success."""
+    old = load_health(state_dir, project)
+    _write_health(state_dir, project, old["pull_failures"], old["notes"],
+                  0 if ok else load_wake_failures(state_dir, project) + 1)
 
 
 def _read(path: Path) -> str | None:

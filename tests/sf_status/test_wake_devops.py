@@ -105,7 +105,7 @@ def test_query_failure_does_not_break_collect(tmp_path):
     t = wake.collect_triggers(cfg, [proj], tmp_path, T0, devops_client_for=lambda p: FakeClient(error=DevopsError("x")))
     assert "safety" in t
     wake.commit_triggers(tmp_path, t, T0)
-    assert devops_pull.load_health(tmp_path, "proj-a")["pull_failures"] == 1
+    assert devops_pull.load_wake_failures(tmp_path, "proj-a") == 1
     assert devops_pr.load_prs(tmp_path, "proj-a")["7"]["open_threads"] == []
 
 
@@ -117,7 +117,7 @@ def test_client_factory_failure_counts(tmp_path):
 
     t = wake.collect_triggers(cfg, [proj], tmp_path, T0, devops_client_for=boom)
     wake.commit_triggers(tmp_path, t, T0)
-    assert devops_pull.load_health(tmp_path, "proj-a")["pull_failures"] == 1
+    assert devops_pull.load_wake_failures(tmp_path, "proj-a") == 1
 
 
 def test_collect_reads_only(tmp_path):
@@ -169,3 +169,55 @@ def test_cli_create_records_pr(tmp_path, monkeypatch):
                            ticket="T-5", title="Fix", body_file=str(body))
     assert devops_cli.run(args) == 0
     assert "9" in devops_pr.load_prs(state, "proj-a")
+
+
+class PerPrClient(FakeClient):
+    """Fails for chosen PR ids; the rest answers normally."""
+
+    def __init__(self, bad=None, **kw):
+        super().__init__(**kw)
+        self.bad = bad or {}
+
+    def pr(self, pr_id):
+        if pr_id in self.bad:
+            raise self.bad[pr_id]
+        return super().pr(pr_id)
+
+
+def _two_prs(tmp_path):
+    cfg, proj = setup(tmp_path)
+    empty = {"open_threads": [], "pipeline": "none", "owner_vote": 0}
+    devops_pr.save_prs(tmp_path, "proj-a", {"7": dict(empty), "8": dict(empty)})
+    return cfg, proj
+
+
+def test_broken_pr_does_not_stop_the_others(tmp_path):
+    cfg, proj = _two_prs(tmp_path)
+    c = PerPrClient(bad={7: DevopsError("GET pullrequests/7: HTTP 500")}, threads=[3])
+    assert run(cfg, proj, tmp_path, c) == ["devops-pr:proj-a:8:thread:3"]
+    store = devops_pr.load_prs(tmp_path, "proj-a")
+    assert store["7"]["open_threads"] == [] and store["8"]["open_threads"] == [3]
+    assert devops_pull.load_wake_failures(tmp_path, "proj-a") == 1  # one per run, not per PR
+
+
+def test_pr_with_404_leaves_store_without_failure(tmp_path):
+    cfg, proj = _two_prs(tmp_path)
+    c = PerPrClient(bad={7: DevopsError("GET pullrequests/7: HTTP 404")})
+    run(cfg, proj, tmp_path, c)
+    assert list(devops_pr.load_prs(tmp_path, "proj-a")) == ["8"]
+    assert devops_pull.load_wake_failures(tmp_path, "proj-a") == 0
+
+
+def test_wake_failures_survive_successful_pull_and_reset_on_success(tmp_path):
+    cfg, proj = setup(tmp_path)
+    for _ in range(3):
+        wake.commit_triggers(tmp_path, wake.collect_triggers(
+            cfg, [proj], tmp_path, T0, devops_client_for=lambda p: FakeClient(error=DevopsError("x"))), T0)
+        devops_pull.update_health(tmp_path, "proj-a", True)  # the pull that ran before the wake
+    health = devops_pull.load_health(tmp_path, "proj-a")
+    assert health["pull_failures"] == 0 and devops_pull.load_wake_failures(tmp_path, "proj-a") == 3
+    from sf_status import checks
+    f = checks.devops_findings(proj, None, [], T0.date(), 0, devops_pull.load_wake_failures(tmp_path, "proj-a"))
+    assert [x.code for x in f] == ["devops-pull-failed"]
+    run(cfg, proj, tmp_path, FakeClient())
+    assert devops_pull.load_wake_failures(tmp_path, "proj-a") == 0

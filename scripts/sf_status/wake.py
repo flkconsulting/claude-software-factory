@@ -12,6 +12,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from . import devops_pr, devops_pull, events, train
+from .devops_client import DevopsError
 from .config import ServerConfig
 from .projects import Project
 from .supervisor import triggers_lock
@@ -32,7 +33,7 @@ class Triggers(list):
     train_marks: dict  # new markers/train.json content
     train_notices: list  # (project, level, title, text) for skipped / missed train dates
     devops_prs: dict  # project -> new watched-PR store (only projects that were queried successfully)
-    devops_failed: list  # projects whose query failed; commit counts it in the health file
+    devops_wake: list  # (project, ok) of every wake-up query; commit updates the wake_failures counter
     brake_gone: list  # keys of markers/brake.json whose row left the plan; commit removes them
 
 
@@ -107,21 +108,34 @@ def _devops_triggers(project: Project, state_dir: Path, client_for, found, add) 
         return
     try:
         client = client_for(project)
-        if client is None:
-            return
-        new_store, fired = {}, []
-        for pr_id, prev in sorted(prs.items(), key=lambda kv: int(kv[0])):
+    except Exception:  # settings problem: counted
+        found.devops_wake.append((project.name, False))
+        return
+    if client is None:
+        return
+    new_store, fired, failed = {}, [], False
+    for pr_id, prev in sorted(prs.items(), key=lambda kv: int(kv[0])):
+        try:
             if client.pr(int(pr_id)).get("status") in ("completed", "abandoned"):
                 continue  # leaves the store
             st = devops_pr.status(client, int(pr_id))
-            new_store[pr_id] = now_state = devops_pr.snapshot(st, client.s.owner_id)
-            names = devops_pr.new_events(prev, st)
-            if now_state["owner_vote"] != prev.get("owner_vote", 0):
-                names.append("owner-vote")
-            fired += [f"devops-pr:{project.name}:{int(pr_id)}:{n}" for n in names]
-    except Exception:  # network, API or settings problem: counted, the other triggers stay
-        found.devops_failed.append(project.name)
-        return
+            now_state = devops_pr.snapshot(st, client.s.owner_id)
+        except DevopsError as e:
+            if str(e).endswith("HTTP 404"):
+                continue  # the PR is gone: leaves the store
+            failed = True
+            new_store[pr_id] = prev  # keeps its old state
+            continue
+        except Exception:  # unexpected answer: this PR keeps its state, the others go on
+            failed = True
+            new_store[pr_id] = prev
+            continue
+        new_store[pr_id] = now_state
+        names = devops_pr.new_events(prev, st)
+        if now_state["owner_vote"] != prev.get("owner_vote", 0):
+            names.append("owner-vote")
+        fired += [f"devops-pr:{project.name}:{int(pr_id)}:{n}" for n in names]
+    found.devops_wake.append((project.name, not failed))  # one count per project run
     found.devops_prs[project.name] = new_store
     for trigger in fired:
         add(trigger, False)
@@ -140,7 +154,7 @@ def collect_triggers(cfg: ServerConfig, projects: list[Project], state_dir: Path
     found.train_notices = []
     found.brake_gone = []
     found.devops_prs = {}
-    found.devops_failed = []
+    found.devops_wake = []
     train_marks = train.load_marker(state_dir)
     new_offsets = dict(offsets)
     brake_marks = {k: v for k, v in events.load_json(state_dir / "markers" / "brake.json").items() if v is True}
@@ -270,8 +284,8 @@ def commit_triggers(state_dir: Path, triggers: Triggers, now: datetime | None = 
 def _commit_devops(state_dir: Path, triggers: Triggers) -> None:
     for name, store in getattr(triggers, "devops_prs", {}).items():
         devops_pr.save_prs(state_dir, name, store)
-    for name in getattr(triggers, "devops_failed", []):
-        devops_pull.update_health(state_dir, name, False)
+    for name, ok in getattr(triggers, "devops_wake", []):
+        devops_pull.update_wake_health(state_dir, name, ok)
 
 
 def fast_forward(cfg: ServerConfig, projects: list[Project], state_dir: Path, now: datetime) -> None:
