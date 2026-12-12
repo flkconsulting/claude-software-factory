@@ -1,6 +1,6 @@
 # Start file: release train <version>
 
-Strand `zug-<version with dashes>` of project `<project>`. Fill in `<project>`, `<worktree>`, `<state-dir>`, `<plugin-dir>` as for any strand, and `<version>`, `<date>`, `<line>`, `<train-list>`. Keep it short; reference, do not copy.
+Strand `zug-<version with dashes>` of project `<project>`. Fill in `<project>`, `<worktree>`, `<state-dir>`, `<plugin-dir>` as for any strand, and `<version>`, `<date>`, `<line>`, `<train-list>`.
 
 **Model:** sonnet
 
@@ -10,13 +10,13 @@ Strand `zug-<version with dashes>` of project `<project>`. Fill in `<project>`, 
 4. **Working folder and branch:** worktree `<worktree>` on branch `release/<version>`; never work in the main checkout, except for the entries in `planning/` named below.
 5. **Steps** (each with its check from `AGENTS.md`):
    1. Cut off: `release/<version>` from `<line>`, the train list only; leave out everything else.
-   2. Build, then the trial run (full tests); stop on red and report.
+   2. Build, then the trial run (full tests); stop on red.
    3. Backup of the test environment, then roll out `<version>-test.1` only if `AGENTS.md` names a command; otherwise stop and report what is missing.
-   4. Acceptance list for the human; set the train tickets to `in-train` and enter the version in `planning/RELEASES.md` of the main checkout (state `testing`).
-   5. Ask for the acceptance with `sf-status question`. Collect the findings as tickets (source "acceptance <version>"), never as free text.
+   4. Acceptance list; set the train tickets to `in-train` (mirrored `TICKETS.md`: `sf-status devops state T-<id> in-train|shipped --project <project>`, no hand edit) and enter the version in `planning/RELEASES.md` of the main checkout (state `testing`).
+   5. Ask for the acceptance with `sf-status question`. Collect findings as tickets (source "acceptance <version>"), not free text.
    6. Fixes: only on `release/<version>`, built as `-test.N`; a fix round is not a new train. Then the return as a step of its own: bring every fix to `<line>` (cherry-pick or merge as `AGENTS.md` says) and note the evidence. The entry in `planning/RELEASES.md` and any version log kept in the code are never only on `release/`.
    7. Run `sf-status backport --project <project> --version <version>`; it (`git cherry`) must print nothing before the release.
-   8. Release only after an acceptance without findings and an empty `backport`: changelog, tickets `shipped`, `planning/RELEASES.md` `released`. Write the commands for tag and push as text for the human; no tag, no push to `main`.
+   8. Release only after an acceptance without findings and an empty `backport`: changelog, tickets `shipped`, `planning/RELEASES.md` `released`. Commands for tag and push only as text for the human.
 6. **Do not:**
    - Push only `release/<version>`, only with green tests, a reviewed diff and a passed secret check. No merge, no tag, no push to `main` or other shared branches, never force-push.
    - Never read, print or stage secrets.

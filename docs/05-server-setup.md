@@ -531,7 +531,7 @@ The factory mirrors the tickets, posts assessments as comments and opens pull re
 
 ### Mirror: pull
 
-The cron run (`sf-status run`) pulls every `azure-devops` project every `interval_minutes`; by hand: `sf-status devops pull --project proj-a [--force]`. Selected are the work items with the tag `FLK-bewerten` (the owner sets it after the talk with the customer) plus all already mirrored ones. Nothing is pushed to us; Azure DevOps cannot reach our servers.
+The cron run (`sf-status run`) pulls every `azure-devops` project every `interval_minutes`; by hand: `sf-status devops pull --project proj-a [--force]`. Selected are the work items with the tag `FLK-bewerten` (the owner sets it after the talk with the customer) plus all already mirrored ones. Nothing is pushed to us; Azure DevOps cannot reach our servers. Already mirrored items that were deleted or hidden in Boards are skipped (`errorPolicy=omit`). The first pull over an existing manual `TICKETS.md` needs `--force`; the manual T-numbers are then ignored, never read as Boards IDs. Timed-out writes (comment, PR create, publish, reply) are not repeated automatically: the call fails with "check before retrying"; reads and `PUT` are retried twice.
 
 - `planning/TICKETS.md` is written with a first line `<!-- mirrored from Azure DevOps, do not edit; hash:... -->`. `nr` is `T-<Boards ID>`; `kind`: Bug is `bug`, anything else `feature`; `version` is the last part of the iteration path and must read `X.Y.Z`; `effort` is the size (S, M, L, XL) of the latest assessment comment.
 - Priority to rank (default, per project in `rank_map`): bug 1 `critical`, 2 `high`, 3 and 4 `normal`; feature 1 and 2 `high`, 3 `normal`, 4 `low`.
@@ -564,7 +564,7 @@ sf-status devops pr reply <pr-id> <thread-id> <file> --project proj-a
 
 Review flow:
 
-1. An agent creates the PR as a **draft** to `main`; the title gets `AB#<id>` (link to the ticket). The customer is not asked to review.
+1. An agent creates the PR as a **draft** to `main`; the title gets `AB#<id>` as a readable marker, and the create call also sends `workItemRefs` so that Azure Repos links the PR to the ticket (needs a live check in the test org that the narrow account may create that link). The customer is not asked to review.
 2. The owner reviews and votes. `pr publish` only goes ahead with the owner's vote 5 (approved with suggestions) or 10 (approved), recognised by `owner_id`; a vote of another identity does not count.
 3. Then the PR leaves draft and the customer reviewer is entered, who is thereby asked to review.
 4. The agents answer review comments and pipeline failures with new commits in the same PR and with `pr reply`. `pr status` prints the votes, the open threads and the pipeline result.
@@ -573,7 +573,7 @@ Review flow:
 
 Exit codes of `devops pr`: 0 ok, 1 refused or failed (for example no approval, internals found), 2 usage, settings or unknown target.
 
-**Wake-up:** `pr create` puts the PR under watch (`<state_dir>/devops/<project>.prs.json`, with its state at that moment). Each cron run on the main server compares the watched PRs of `azure-devops` projects with that state and wakes the supervisor with `devops-pr:<project>:<pr-id>:<event>`, where the event is `thread:<id>` (new open thread), `pipeline-failed` or `owner-vote` (the owner's vote is new or was reset; votes of other identities never wake). Triggers carry only these fixed words and numbers, never comment text. A PR leaves the watch when it is completed or abandoned. A failed query counts like a failed pull (`devops-pull-failed`).
+**Wake-up:** `pr create` puts the PR under watch (`<state_dir>/devops/<project>.prs.json`, with its state at that moment and the `source_branch`; reads and writes of the file run under a lock, so a PR created during a query is kept). Each cron run on the main server compares the watched PRs of `azure-devops` projects with that state and wakes the supervisor with `devops-pr:<project>:<pr-id>:<event>`, where the event is `thread:<id>` (new open thread), `pipeline-failed` or `owner-vote` (the owner's vote is new or was reset; votes of other identities never wake). Triggers carry only these fixed words and numbers, never comment text. A PR leaves the watch when it is completed or abandoned. The supervisor finds the strand to wake by `source_branch` (`templates/server/supervisor-task.md`); on `owner-vote` that strand runs `pr status` and `pr publish`. A failed query counts like a failed pull (`devops-pull-failed`).
 
 ### Hooks in the customer clone
 

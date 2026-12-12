@@ -296,3 +296,16 @@ def test_supervisor_task_names_the_own_server_not_a_literal():
     text = read("supervisor-task.md")
     assert "--host server-a" not in text and "here `server-a`" not in text
     assert "--host <own>" in text and "sf-status config name" in text
+
+
+def test_supervisor_handles_devops_pr_triggers():
+    text = read("supervisor-task.md")
+    assert "devops-pr:" in text and "source_branch" in text and "pr publish" in text
+    assert "<state-dir>/devops/<project>.prs.json" in text
+    assert len(text.encode("utf-8")) <= 8192
+
+
+def test_train_uses_devops_state_for_mirrored_projects():
+    text = read("train-start.md")
+    assert "devops state" in text and "in-train" in text and "shipped" in text
+    assert len(text.encode("utf-8")) <= 4096
