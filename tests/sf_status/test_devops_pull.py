@@ -67,8 +67,7 @@ def test_first_run_creates_files(tmp_path, proj):
     r = devops_pull.pull(p, settings(tmp_path), c, state, NOW)
     assert r.changed and r.tickets == 2 and r.notes == []
     assert (pdir / "TICKETS.md").exists() and (pdir / "RELEASES.md").exists()
-    devops_pull.set_factory_state(state, "proj-a", "T-1", "in-progress")
-    assert (state / "devops" / "proj-a.json").exists()
+    assert json.loads((state / "devops" / "proj-a.json").read_text()) == {"states": {}}
     assert planning.parse_releases((pdir / "RELEASES.md").read_text()).versions[0].version == "1.4.0"
 
 
@@ -209,3 +208,18 @@ def test_scheduled_pull_interval(tmp_path, monkeypatch, proj):
     assert len(made) == 1 and any("changed" in x for x in logs)
     devops_cli.run_scheduled(_cfg(state, "workbench"), [p], NOW.replace(year=2030), lambda *a: None, factory)
     assert len(made) == 1
+
+
+def test_half_tickets_and_bad_ids_do_not_break_pull(tmp_path, proj):
+    p, state, pdir = proj
+    half = {"id": 5, "fields": {"System.State": "Weird", "System.IterationPath": "Kunde\\Sprint 4"}}
+    c = FakeClient([1, 5], [wi(1), half])
+    orig = c.work_items
+    c.work_items = lambda ids: orig(ids) + [{"fields": {}}, {"id": "abc", "fields": {}}]
+    r = devops_pull.pull(p, settings(tmp_path), c, state, NOW)
+    rows = {t.nr: t for t in planning.parse_tickets((pdir / "TICKETS.md").read_text()).rows}
+    assert set(rows) == {"T-1", "T-5"} and r.tickets == 2
+    t = rows["T-5"]
+    assert (t.summary, t.rank, t.state, t.version, t.kind) == ("", "normal", "new", "", "feature")
+    assert rows["T-1"].summary == "Ticket 1"
+    assert len([n for n in r.notes if "without a numeric id" in n]) == 2

@@ -83,11 +83,22 @@ def pull(project, settings, client, state_dir: Path, now: datetime, force: bool 
     known = {int(m.group(1)) for t in existing if (m := _NR.match(t.nr))}
     ids = sorted(set(client.wiql()) | known)
     items = client.work_items(ids) if ids else []
+    good = []
     for item in items:
-        item["comments"] = client.comments(int(item["id"]))
+        try:
+            item["id"] = int(item["id"])
+        except (KeyError, TypeError, ValueError):
+            notes.append("skipped work item without a numeric id")
+            continue
+        item["comments"] = client.comments(item["id"])
+        good.append(item)
+    items = good
     iterations = client.iterations()
 
     states = load_factory_states(state_dir, project.name)
+    store = _store(state_dir, project.name)
+    if not store.exists():
+        _atomic(store, json.dumps({"states": {}}, indent=2) + "\n")
     rows = [devops_map.to_ticket(i, states.get(f"T-{i['id']}"), settings) for i in items]
     rows.sort(key=lambda t: int(t.nr[2:]))
     table = devops_map.tickets_table(rows)
