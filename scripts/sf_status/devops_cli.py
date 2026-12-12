@@ -51,6 +51,10 @@ def add_parser(sub) -> None:
     st.add_argument("nr", help="ticket number T-<id>")
     st.add_argument("state", help="in-progress | in-train | shipped")
     st.add_argument("--project", required=True)
+    cm = ds.add_parser("comment", help="post an assessment (understanding, approach, risks, effort) as a new comment")
+    cm.add_argument("nr", help="ticket number T-<id>")
+    cm.add_argument("file", help="Markdown file with the four sections")
+    cm.add_argument("--project", required=True)
 
 
 def _settings_of(project):
@@ -106,6 +110,41 @@ def pull_project(cfg, project, now, force: bool = False, client_factory=None) ->
     return 0
 
 
+def comment_project(cfg, project, nr: str, path: str, client_factory=None) -> int:
+    """Post the assessment file as a new comment: 0 sent, 1 rejected or failed, 2 usage/unknown ticket."""
+    import re
+    from . import devops_guard, planning
+    from .devops_client import DevopsError
+    m = re.fullmatch(r"T-(\d+)", nr or "")
+    table = planning.load_tickets(project)
+    if m is None or table is None or nr not in {t.nr for t in table.rows}:
+        print(f"sf-status: {nr!r} is not a ticket of the mirrored TICKETS.md of {project.name!r}", file=sys.stderr)
+        return 2
+    try:
+        text = open(path, encoding="utf-8").read()
+    except (OSError, UnicodeDecodeError) as e:
+        print(f"sf-status: cannot read {path}: {type(e).__name__}", file=sys.stderr)
+        return 2
+    try:
+        settings = _settings_of(project)
+    except ValueError as e:
+        print(f"sf-status: {e}", file=sys.stderr)
+        return 2
+    reasons = devops_guard.check_assessment(text, settings.language) + devops_guard.check_internals(text)
+    if reasons:
+        print("sf-status: comment rejected, nothing sent:", file=sys.stderr)
+        for r in reasons:
+            print(f"  - {r}", file=sys.stderr)
+        return 1
+    try:
+        (client_factory or _client_for)(settings).add_comment(int(m.group(1)), devops_guard.render_comment(text, settings.language))
+    except DevopsError as e:
+        print(f"sf-status: devops comment failed: {e}", file=sys.stderr)
+        return 1
+    print(f"commented on {nr}")
+    return 0
+
+
 def run(args) -> int:
     from . import devops_auth, devops_pull, effects
     from .devops_client import UrllibTransport
@@ -118,6 +157,9 @@ def run(args) -> int:
     if args.devops_command == "pull":
         project = _find_mirror_project(cfg, args.project)
         return 2 if project is None else pull_project(cfg, project, effects.now(), args.force)
+    if args.devops_command == "comment":
+        project = _find_mirror_project(cfg, args.project)
+        return 2 if project is None else comment_project(cfg, project, args.nr, args.file)
     if args.devops_command == "state":
         if _find_mirror_project(cfg, args.project) is None:
             return 2
