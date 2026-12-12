@@ -67,6 +67,7 @@ def test_create_is_draft_to_main_with_ab_link(tmp_path):
     assert sent["isDraft"] is True and sent["targetRefName"] == "refs/heads/main"
     assert sent["title"].startswith("AB#123 ") and "reviewers" not in sent
     assert len(t.writes()) == 1
+    assert sent["workItemRefs"] == [{"id": "123"}]
 
 
 @pytest.mark.parametrize("title,text,branch", [
@@ -157,7 +158,7 @@ class CliClient:
     def __init__(self):
         self.created = []
 
-    def create_pr(self, source, title, body, draft, target="main"):
+    def create_pr(self, source, title, body, draft, target="main", work_item_ids=None):
         self.created.append((source, title, draft))
         return {"pullRequestId": 7}
 

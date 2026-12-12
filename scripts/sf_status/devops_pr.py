@@ -1,4 +1,5 @@
 """Pull requests for the customer: draft first, publish only after the owner's vote. Never completes a PR."""
+import contextlib
 import json
 import os
 import re
@@ -6,6 +7,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import devops_guard
+
+try:  # Windows (the Watcher) has no fcntl; the wake-up and `pr create` run on the POSIX server only
+    import fcntl
+except ImportError:  # pragma: no cover
+    fcntl = None
 
 APPROVING = (5, 10)  # approved with suggestions, approved
 OPEN_THREAD = ("active", "pending")
@@ -47,7 +53,7 @@ def create(project, client, source: str, ticket: str, title: str, body_file: Pat
         raise PrError(f"ticket {ticket!r} must look like T-<id>", 2)
     body = _read(body_file)
     _guard(title, body, source)
-    return client.create_pr(source, f"AB#{m.group(1)} {title}", body, True)
+    return client.create_pr(source, f"AB#{m.group(1)} {title}", body, True, work_item_ids=[int(m.group(1))])
 
 
 def franks_approval(pr: dict, owner_id: str) -> tuple[bool, str]:
@@ -128,7 +134,7 @@ def new_events(prev: dict, now: PrStatus) -> list[str]:
 
 
 # Watched pull requests (ruling R20): <state_dir>/devops/<project>.prs.json =
-# {"<pr_id>": {"open_threads": [...], "pipeline": "...", "owner_vote": n}}; written by `pr create` and the wake commit.
+# {"<pr_id>": {"open_threads": [...], "pipeline": "...", "owner_vote": n, "source_branch": "..."}}; written by `pr create` and the wake commit.
 def _prs_path(state_dir, project: str) -> Path:
     from .events import valid_id
     if not valid_id(project):
@@ -146,6 +152,27 @@ def load_prs(state_dir, project: str) -> dict:
     return {k: v for k, v in data.items() if str(k).isdigit() and isinstance(v, dict)}
 
 
+@contextlib.contextmanager
+def prs_lock(state_dir, project: str):
+    """Exclusive lock around a read-modify-write of the watch store (sidecar file, released on close)."""
+    if fcntl is None:
+        raise RuntimeError("the watch store needs a POSIX server (fcntl)")
+    path = _prs_path(state_dir, project).with_suffix(".lock")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "a") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        yield
+
+
+def merge_prs(state_dir, project: str, queried, new_store: dict) -> None:
+    """Write the result of a wake-up query without losing PRs added meanwhile: only the queried IDs are replaced."""
+    with prs_lock(state_dir, project):
+        current = load_prs(state_dir, project)
+        merged = {k: v for k, v in current.items() if k not in queried}
+        merged.update(new_store)
+        save_prs(state_dir, project, merged)
+
+
 def save_prs(state_dir, project: str, prs: dict) -> None:
     path = _prs_path(state_dir, project)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -158,7 +185,7 @@ def snapshot(st: PrStatus, owner_id: str) -> dict:
     return {"open_threads": sorted(st.open_threads), "pipeline": st.pipeline, "owner_vote": st.votes.get(owner_id, 0)}
 
 
-def record(state_dir, project: str, client, pr_id: int) -> None:
+def record(state_dir, project: str, client, pr_id: int, source: str = "") -> None:
     """Put a new PR under watch with its current state, so that nothing fires at once.
 
     If the state cannot be read now, a new PR is taken as empty (no threads, no pipeline, no vote).
@@ -167,6 +194,9 @@ def record(state_dir, project: str, client, pr_id: int) -> None:
         state = snapshot(status(client, pr_id), client.s.owner_id)
     except Exception:  # the PR exists already; a failed first look must not hide that
         state = {"open_threads": [], "pipeline": "none", "owner_vote": 0}
-    prs = load_prs(state_dir, project)
-    prs[str(int(pr_id))] = state
-    save_prs(state_dir, project, prs)
+    if source:
+        state["source_branch"] = source  # the supervisor wakes the strand that works on this branch
+    with prs_lock(state_dir, project):
+        prs = load_prs(state_dir, project)
+        prs[str(int(pr_id))] = state
+        save_prs(state_dir, project, prs)

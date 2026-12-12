@@ -195,7 +195,7 @@ def pr_project(cfg, project, args, client_factory=None) -> int:
         if cmd == "create":
             got = devops_pr.create(project, client, args.source, args.ticket, args.title, Path(args.body_file))
             if isinstance(got.get("pullRequestId"), int):
-                devops_pr.record(cfg.state_dir, project.name, client, got["pullRequestId"])
+                devops_pr.record(cfg.state_dir, project.name, client, got["pullRequestId"], source=args.source)
             print(f"created draft PR {got.get('pullRequestId')}")
         elif cmd == "status":
             st = devops_pr.status(client, args.pr_id)

@@ -156,7 +156,7 @@ def test_cli_create_records_pr(tmp_path, monkeypatch):
     projects._save(state, [Project(name="proj-a", title="A", folder=str(tmp_path), ticket_source="azure-devops")])
 
     class C(FakeClient):
-        def create_pr(self, source, title, body, draft, target="main"):
+        def create_pr(self, source, title, body, draft, target="main", work_item_ids=None):
             return {"pullRequestId": 9}
 
     c = C()
@@ -221,3 +221,40 @@ def test_wake_failures_survive_successful_pull_and_reset_on_success(tmp_path):
     assert [x.code for x in f] == ["devops-pull-failed"]
     run(cfg, proj, tmp_path, FakeClient())
     assert devops_pull.load_wake_failures(tmp_path, "proj-a") == 0
+
+
+def test_record_stores_source_branch_and_wake_keeps_it(tmp_path):
+    cfg, proj = setup(tmp_path, watched=False)
+    c = FakeClient()
+    devops_pr.record(tmp_path, "proj-a", c, 7, source="feature/x")
+    assert devops_pr.load_prs(tmp_path, "proj-a")["7"]["source_branch"] == "feature/x"
+    run(cfg, proj, tmp_path, FakeClient(threads=[3]))
+    assert devops_pr.load_prs(tmp_path, "proj-a")["7"]["source_branch"] == "feature/x"
+
+
+def test_pr_created_during_wake_query_is_not_lost(tmp_path):
+    cfg, proj = setup(tmp_path)
+
+    class Racing(FakeClient):
+        def pr(self, pr_id):
+            if not self.calls:  # a strand runs `pr create` while the query is in flight
+                devops_pr.record(tmp_path, "proj-a", FakeClient(), 9, source="feature/y")
+            return super().pr(pr_id)
+
+    run(cfg, proj, tmp_path, Racing(threads=[3]))
+    store = devops_pr.load_prs(tmp_path, "proj-a")
+    assert set(store) == {"7", "9"} and store["7"]["open_threads"] == [3]
+
+
+def test_record_waits_for_the_lock(tmp_path):
+    import fcntl, threading, time
+    (tmp_path / "devops").mkdir()
+    lock = open(tmp_path / "devops" / "proj-a.prs.lock", "w")
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    t = threading.Thread(target=devops_pr.record, args=(tmp_path, "proj-a", FakeClient(), 5))
+    t.start()
+    time.sleep(0.3)
+    assert devops_pr.load_prs(tmp_path, "proj-a") == {}
+    fcntl.flock(lock, fcntl.LOCK_UN)
+    t.join(5)
+    assert "5" in devops_pr.load_prs(tmp_path, "proj-a")
