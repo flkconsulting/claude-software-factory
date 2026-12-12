@@ -53,3 +53,5 @@ ee743917839b017887c3241d01ad22fef986aa7e:tests/test_security_target_check.py:ipv
 ee743917839b017887c3241d01ad22fef986aa7e:tests/test_security_target_check.py:ipv4-address:215
 ee743917839b017887c3241d01ad22fef986aa7e:tests/test_security_target_check.py:ipv4-address:216
 ee743917839b017887c3241d01ad22fef986aa7e:tests/test_security_target_check.py:ipv4-address:217
+# Placeholder token in the devops client tests (FakeTransport, no real service), not a secret.
+aaed62e6acb6f56489961501b77800d84b1301e3:tests/sf_status/test_devops_client.py:generic-api-key:9
