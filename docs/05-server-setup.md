@@ -548,13 +548,13 @@ The factory mirrors the tickets, posts assessments as comments and opens pull re
 
    ```bash
    git -C <folder> remote add origin https://dev.azure.com/<org>/<project>/_git/<repo>
-   git -C <folder> -c "credential.https://dev.azure.com.helper=!sf-status devops git-credential --project proj-a" fetch origin
+   git -C <folder> -c credential.helper= -c "credential.https://dev.azure.com.helper=!sf-status devops git-credential --project proj-a" fetch origin
    git -C <folder> checkout main
    ```
 
-   Without a registered project the helper has no settings and the fetch fails.
+   Without a registered project the helper has no settings and the fetch fails. The empty `credential.helper=` clears helpers set globally (for example a keychain): git asks them first, and a stored password would answer instead of the token.
 4. The `project set` of step 3 validates the settings at once. The way back is `--ticket-source manual`; the mirrored file then stays as a normal `TICKETS.md`.
-5. Set the git credential helper in the customer clone so that `git` uses the token instead of a stored password: `git config credential.https://dev.azure.com.helper '!sf-status devops git-credential --project proj-a'`. The helper answers `get` for `dev.azure.com` with the user `flk-agent` and a fresh token; `store` and `erase` do nothing.
+5. Set the git credential helper in the customer clone so that `git` uses the token instead of a stored password: first `git -C <folder> config credential.helper ''` (clears global helpers for this clone), then `git -C <folder> config credential.https://dev.azure.com.helper '!sf-status devops git-credential --project proj-a'`. The helper answers `get` for `dev.azure.com` with the user `flk-agent` and a fresh token; `store` and `erase` do nothing.
 6. Install the hooks: `sf-status devops hook install --folder <customer-clone>` (see "Hooks in the customer clone"). The gitleaks `pre-push` hook from step 3 is moved to `pre-push.gitleaks` and chained: both the internals check and the secret scan run on every push.
 
 ### Mirror: pull
@@ -606,7 +606,7 @@ sf-status devops pr reply <pr-id> <thread-id> <file> --project proj-a
 
 Review flow:
 
-1. An agent creates the PR as a **draft** to `main`; the title gets `AB#<id>` as a readable marker, and the create call also sends `workItemRefs` so that Azure Repos links the PR to the ticket (needs a live check in the test org that the narrow account may create that link). The customer is not asked to review.
+1. An agent creates the PR as a **draft** to `main`; the title gets `AB#<id>` as a readable marker, and the create call also sends `workItemRefs`. With the narrow account (no "Edit work items in this node") Azure Repos creates the PR but drops the link without an error (checked live in the test organisation). So the link is set by hand in the PR (Work items, +) by the owner or the customer, if wanted; `AB#<id>` in the title stays the marker. The customer is not asked to review.
 2. The owner reviews and votes. `pr publish` only goes ahead with the owner's vote 5 (approved with suggestions) or 10 (approved), recognised by `owner_id`; a vote of another identity does not count.
 3. Then the PR leaves draft and the customer reviewer is entered, who is thereby asked to review.
 4. The agents answer review comments and pipeline failures with new commits in the same PR and with `pr reply`. `pr status` prints the votes, the open threads and the pipeline result.
@@ -637,7 +637,8 @@ Exit codes of `devops pr`: 0 ok, 1 refused or failed (for example no approval, i
 
 - The internals filter does not catch numbers written as words ("zwei Stunden"); days and weeks only count in estimate wording ("Aufwand 3 Tage"). The care of the owner and the narrow rights of the account remain the real protection.
 - The credential file is readable by the agents on the server; they use it only through the adapter and the credential helper, never in logs, comments or error messages. There is no hard separation.
-- Not yet verified live: the git credential helper with a service-principal token. The check in the test organisation is open.
+- Checked live in the test organisation: the git credential helper with a service-principal token (clone, push), `errorPolicy=omit`, adding the reviewer, and the reset of votes on a new push. Not checked: a real pipeline status (the test organisation has no pipeline).
+- The PR is not linked to the ticket with the narrow account (see Review flow, step 1).
 - Only the main server; no webhooks (the pull is polled).
 
 ## Release train

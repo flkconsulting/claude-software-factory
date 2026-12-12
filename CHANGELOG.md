@@ -10,6 +10,7 @@ All notable changes to this project are documented in this file.
 - Azure DevOps final-review fixes: forced first pull ignores manual T-numbers; missing Boards items are omitted instead of failing the pull; timed-out POST/PATCH are not retried; PR create sends `workItemRefs`; the PR watch store keeps `source_branch`, is written under a lock and merged on commit; supervisor task handles `devops-pr:` triggers; release train uses `devops state` for mirrored projects.
 - Notices for Azure DevOps projects: `devops-access-expiring` now also warns about the service-principal certificate (14 days before `notAfter` and once expired) and `devops-assess-waiting` (info) lists each mirrored ticket in state `new` that has no assessment yet.
 - Section "Azure DevOps" in `docs/05-server-setup.md`: creating and renewing the certificate (`openssl`), finding the identity IDs `owner_id` and `customer_reviewer`, cloning the customer repo with the credential helper, and a new subsection "What the owner does".
+- Azure DevOps docs after the live checks: the credential helper is set after an empty `credential.helper` so global helpers (keychain) do not answer first; `workItemRefs` does not link with the narrow account, the link is set by hand; list of what was checked live.
 - Effort `XL` in the ticket checks. Template `templates/server/devops-project.json`; section "Azure DevOps" in `docs/05-server-setup.md` with the customer checklist; hint on mirrored tickets in the planning templates.
 
 ## [0.14.1]
