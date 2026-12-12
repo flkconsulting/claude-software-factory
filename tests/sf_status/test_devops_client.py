@@ -167,3 +167,56 @@ def test_iterations_flattens_tree(tmp_path):
     t = FakeTransport(tree)
     got = client(tmp_path, t).iterations()
     assert [i["name"] for i in got] == ["proj-a", "1.2.0"] and "children" not in got[0]
+
+
+def _serve(handler_cls):
+    import http.server, threading
+    srv = http.server.HTTPServer(("127.0.0.1", 0), handler_cls)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv
+
+
+def test_urllib_transport_never_follows_redirects():
+    import http.server
+    seen = []
+
+    class Target(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            seen.append(self.headers.get("Authorization"))
+            self.send_response(200); self.end_headers(); self.wfile.write(b"{}")
+        log_message = lambda *a: None
+
+    target = _serve(Target)
+
+    class Redirect(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(302)
+            self.send_header("Location", f"http://127.0.0.1:{target.server_port}/x")
+            self.end_headers()
+        log_message = lambda *a: None
+
+    src = _serve(Redirect)
+    try:
+        status, _ = devops_client.UrllibTransport().request(
+            "GET", f"http://127.0.0.1:{src.server_port}/a", {"Authorization": f"Bearer {SECRET}"}, None, 5)
+    finally:
+        src.shutdown(); target.shutdown()
+    assert status == 302 and seen == []
+
+
+def test_redirect_status_is_error_without_secret(tmp_path):
+    t = FakeTransport((302, b""))
+    with pytest.raises(DevopsError) as e:
+        client(tmp_path, t).pr(3)
+    assert "302" in str(e.value) and SECRET not in str(e.value)
+
+
+@pytest.mark.parametrize("exc", [ConnectionResetError(SECRET), __import__("ssl").SSLError(SECRET)])
+def test_other_oserrors_become_devops_error(monkeypatch, exc):
+    tr = devops_client.UrllibTransport()
+    def boom(*a, **k):
+        raise exc
+    monkeypatch.setattr(tr._opener, "open", boom)
+    with pytest.raises(DevopsError) as e:
+        tr.request("GET", "https://dev.azure.com/o/p/_apis/x?api-version=7.1", {}, None, 5)
+    assert SECRET not in str(e.value)

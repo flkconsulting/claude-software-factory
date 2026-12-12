@@ -30,11 +30,21 @@ class Transport(Protocol):
         """Return (status, body). For status 429 the body is the Retry-After seconds as text."""
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Never follow a redirect: the Authorization header must not travel to another host."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
 class UrllibTransport:
+    def __init__(self):
+        self._opener = urllib.request.build_opener(_NoRedirect)
+
     def request(self, method, url, headers, body, timeout):
         req = urllib.request.Request(url, method=method, data=body, headers=headers)
         try:
-            with urllib.request.urlopen(req, timeout=timeout) as r:
+            with self._opener.open(req, timeout=timeout) as r:
                 return r.status, r.read()
         except urllib.error.HTTPError as e:
             if e.code == 429:
@@ -43,6 +53,10 @@ class UrllibTransport:
         except urllib.error.URLError as e:
             if isinstance(e.reason, TimeoutError):
                 raise TimeoutError("timed out") from None
+            raise DevopsError(f"{method} {urllib.parse.urlsplit(url).path}: network error") from None
+        except TimeoutError:
+            raise
+        except OSError:  # ssl.SSLError, ConnectionResetError, ...
             raise DevopsError(f"{method} {urllib.parse.urlsplit(url).path}: network error") from None
 
 
@@ -102,7 +116,7 @@ class DevopsClient:
                 attempt += 1
                 continue
             break
-        if status >= 400 or status < 200:
+        if status >= 300 or status < 200:  # 3xx is never followed, so it is an error
             raise DevopsError(f"{what}: HTTP {status}")
         try:
             return json.loads(data) if data else {}
