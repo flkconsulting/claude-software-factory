@@ -160,7 +160,8 @@ def has_gitleaks_pre_push(folder: Path) -> bool:
     hooks = _hooks_dir(Path(folder))
     hook = hooks / "pre-push"
     try:
-        chained = hook.is_file() and "devops hook" in hook.read_text(encoding="utf-8", errors="replace")
+        text = hook.read_text(encoding="utf-8", errors="replace") if hook.is_file() else ""
+        chained = "devops hook" in text and "pre-push.gitleaks" in text
     except OSError:
         return False
     if chained:  # the devops pre-push hands over to pre-push.gitleaks: that one must scan

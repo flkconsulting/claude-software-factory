@@ -179,6 +179,18 @@ def test_chained_hook_either_failure_aborts(tmp_path):
     assert _push(repo, sf_status=_fake_sf(tmp_path, 0)).returncode == 0
 
 
+def test_plain_devops_hook_with_foreign_gitleaks_file_not_recognised(tmp_path):
+    from sf_status import projects
+    repo = make_repo(tmp_path)
+    hooks = repo / ".git" / "hooks"
+    hooks.mkdir(exist_ok=True)
+    (hooks / "pre-push").write_text("#!/bin/sh\n# devops hook\nexit 0\n")
+    (hooks / "pre-push").chmod(0o755)
+    (hooks / "pre-push.gitleaks").write_text("#!/bin/sh\n# gitleaks\nexit 0\n")
+    (hooks / "pre-push.gitleaks").chmod(0o755)
+    assert not projects.has_gitleaks_pre_push(repo)
+
+
 def test_chained_hook_fails_closed(tmp_path):
     repo, hooks = _gitleaks_repo(tmp_path)
     devops_hooks.install(repo)

@@ -526,6 +526,7 @@ The factory mirrors the tickets, posts assessments as comments and opens pull re
 1. Create the credential outside any repository with mode 600, for example `~/.claude/software-factory/devops/proj-a.cert` (a PEM file with the private key and the certificate for the service principal, or the PAT as the only content of the file). Settings are refused if the file lies inside the project folder, is unreadable or has another mode. Do this before the first talk with the customer; for the service principal:
 
    ```bash
+   mkdir -p ~/.claude/software-factory/devops
    openssl req -x509 -newkey rsa:2048 -nodes -keyout <key.pem> -out <cert.pem> -days 365 -subj "/CN=flk-agent-proj-a"
    umask 077
    cat <key.pem> <cert.pem> > ~/.claude/software-factory/devops/proj-a.cert
@@ -552,7 +553,7 @@ The factory mirrors the tickets, posts assessments as comments and opens pull re
    ```
 
    Without a registered project the helper has no settings and the fetch fails.
-4. Register it: `sf-status project set --project proj-a --ticket-source azure-devops --devops-json <file>`. The settings are validated at once. The way back is `--ticket-source manual`; the mirrored file then stays as a normal `TICKETS.md`.
+4. The `project set` of step 3 validates the settings at once. The way back is `--ticket-source manual`; the mirrored file then stays as a normal `TICKETS.md`.
 5. Set the git credential helper in the customer clone so that `git` uses the token instead of a stored password: `git config credential.https://dev.azure.com.helper '!sf-status devops git-credential --project proj-a'`. The helper answers `get` for `dev.azure.com` with the user `flk-agent` and a fresh token; `store` and `erase` do nothing.
 6. Install the hooks: `sf-status devops hook install --folder <customer-clone>` (see "Hooks in the customer clone"). The gitleaks `pre-push` hook from step 3 is moved to `pre-push.gitleaks` and chained: both the internals check and the secret scan run on every push.
 
