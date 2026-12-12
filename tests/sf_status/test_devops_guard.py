@@ -32,13 +32,20 @@ Effort: L
 @pytest.mark.parametrize("text", [
     "siehe D-12", "siehe d 12", "Frage Q-3", "Punkt F-7", "in planning/TICKETS.md", "in planning\\RELEASES.md",
     "dauert 3,5 h", "dauert 3.5 Stunden", "dauert 2 PT", "mit opus erledigt", "kostet 0,40 USD",
-    "siehe \uff24\u30fc12".replace("\u30fc", "-"), "dauert \uff13 h", "kostet $5", "3 hours", "2 Tage",
+    "siehe \uff24-12", "dauert \uff13 h", "kostet $5", "3 hours",
+    "siehe D-12.", "siehe D\u201312", "D\u201412", "D\u201012", "D\u221212", "D\u200b-12", "D\\-12", "(Q-3)",
+    "dauert 1h30", "2h30m", "ca. 2 weeks", "dauert 2 Tage", "Aufwand ca. 3 Tage", "~2d", "takes 3 days", "5 min",
+    "unter planning/", "planning/tickets", "12.000 Tokens", "token usage hoch", "input tokens",
+    "| Aufgabe | Stunden |\n| --- | --- |\n| A | 3 |", "| Task | PT |\n|---|---|\n| A | 2,5 |",
 ])
 def test_internals_blocked(text):
     assert devops_guard.check_internals(text), text
 
 
-@pytest.mark.parametrize("text", ["Ticket T-12", "Ticketnummer 7", "Version 1.4.0", "Aufwand: M", "Die Datei ist gut"])
+@pytest.mark.parametrize("text", ["Ticket T-12", "Ticketnummer 7", "Version 1.4.0", "Aufwand: M", "Die Datei ist gut",
+    "Access token expired", "Q3 Release", "F5 dr\u00fccken", "d3", "3D-Ansicht", "Sprint planning / review",
+    "30 days retention", "Frist 10 Tage", "Sprint planning/review", "| Aufgabe | Status |\n| --- | --- |\n| A | 3 |",
+    "Version 1.4.0."])
 def test_internals_harmless(text):
     assert devops_guard.check_internals(text) == []
 
@@ -69,3 +76,10 @@ def test_render_round_trip_and_escape():
         assert has and effort == size
     html = devops_guard.render_comment(DE.replace("Der Fehler", "Ein <script>x</script> & Fehler"), "de")
     assert "<script>" not in html and "&lt;script&gt;" in html and "&amp;" in html
+
+
+def test_render_normalizes_like_check():
+    full = DE.replace("Aufwand: M", "Aufwand： M")
+    assert devops_guard.check_assessment(full, "de") == []
+    has, effort = devops_map.assessment([{"text": devops_guard.render_comment(full, "de")}])
+    assert has and effort == "M"

@@ -16,22 +16,66 @@ ORIGIN = {
 }
 
 _NUM = r"\d+(?:[.,]\d+)?"
+_HOURS = (r"h|hr|hrs|std|stunden?|hours?|pt|personentage?|person[- ]?days?|min|minutes?|minuten?")
+_DAYS = r"d|days?|tage?|tagen|weeks?|wochen?"
+_ESTIMATE = (r"(?:(?<!\w)(?:aufwand|effort|dauert|dauer|ca|etwa|circa|approx\w*|estimat\w*|takes?|sch\u00e4tz\w*|"
+             r"schaetz\w*)(?!\w)|~)")
 _INTERNAL_RULES = (
-    ("decision/question/finding number (D-, Q-, F-)", re.compile(r"(?<!\w)[dqf][\s_-]?\d+(?![\w.])")),
-    ("path under planning/", re.compile(r"planning\s*[/\\]")),
-    ("time estimate (number with time unit)", re.compile(
-        rf"(?<!\w){_NUM}\s*(?:h|hr|hrs|std|stunden?|hours?|pt|personentage?|person[- ]?days?|days?|tage?|d)(?!\w)")),
+    ("decision/question/finding number (D-, Q-, F-)",
+     re.compile(r"(?<!\w)[dqf](?:[\s_-]+\d+|\d{2,})(?!\w)(?!\.\d)")),
+    ("path under planning/", re.compile(
+        r"(?<!\w)planning[/\\](?:[\w.-]*\.\w{1,5}(?!\w)|(?:tickets|releases|wave)|(?!\w))")),
+    ("time estimate (number with hours or minutes)", re.compile(
+        rf"(?<!\w){_NUM}\s*(?:{_HOURS})(?!\w)|(?<!\w)\d+\s*h\d+")),
+    ("time estimate (days or weeks in estimate wording)", re.compile(
+        rf"{_ESTIMATE}[^\d]{{0,15}}{_NUM}\s*(?:{_DAYS})(?!\w)")),
     ("model name", re.compile(r"(?<!\w)(?:opus|sonnet|haiku|fable|claude|gpt|llm)(?!\w)")),
-    ("token information", re.compile(r"(?<!\w)tokens?(?!\w)")),
+    ("token information", re.compile(
+        r"(?<!\w)\d[\d.,]*\s*[km]?\s*tokens?(?!\w)|(?<!\w)tokens?[\s_-]*(?:usage|cost|kosten|verbrauch|budget|count)"
+        r"|(?<!\w)(?:input|output|context)[\s_-]+tokens?(?!\w)")),
     ("cost information", re.compile(rf"(?:{_NUM}\s*(?:usd|eur|euro|dollars?|\u20ac|\$)|[$\u20ac]\s*{_NUM})")),
 )
+_HOUR_HEADER = re.compile(r"(?<!\w)(?:h|hrs?|std|stunden|hours?|pt|personentage|person[- ]?days?)(?!\w)")
+_SEPARATOR_ROW = re.compile(r"^\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?$")
+_DASHES = dict.fromkeys(list(range(0x2010, 0x2016)) + [0x2212, 0xFE58, 0xFE63], "-")
 _HEADING = re.compile(r"^##(?!#)[ \t]+(.*?)[ \t]*$", re.MULTILINE)
 
 
+def normalize(text: str) -> str:
+    """NFKC, no format characters (zero-width etc.) or Markdown escapes, dash variants as '-'."""
+    t = unicodedata.normalize("NFKC", text or "")
+    t = "".join(c for c in t if unicodedata.category(c) != "Cf")
+    t = re.sub(r"\\(?=[^\w\s])", "", t)  # Markdown escapes such as \-, not path separators
+    return t.translate(_DASHES)
+
+
+def _hour_table_cells(norm: str) -> bool:
+    """True if a bare number stands under a hours/PT column header of a Markdown table."""
+    lines = norm.splitlines()
+    for i, line in enumerate(lines[:-1]):
+        if not line.strip().startswith("|") or not _SEPARATOR_ROW.match(lines[i + 1].strip()):
+            continue
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        cols = [k for k, c in enumerate(cells) if _HOUR_HEADER.search(c)]
+        for row in lines[i + 2:]:
+            if not row.strip().startswith("|"):
+                break
+            vals = [c.strip() for c in row.strip().strip("|").split("|")]
+            if any(k < len(vals) and re.fullmatch(_NUM, vals[k]) for k in cols):
+                return True
+    return False
+
+
 def check_internals(text: str) -> list[str]:
-    """Reasons why a text must not reach the customer; empty = clean."""
-    norm = unicodedata.normalize("NFKC", text or "").casefold()
-    return [f"internal information: {name}" for name, rx in _INTERNAL_RULES if rx.search(norm)]
+    """Reasons why a text must not reach the customer; empty = clean.
+
+    Known limit: numbers written as words ("two hours") are not detected.
+    """
+    norm = normalize(text).casefold()
+    reasons = [f"internal information: {name}" for name, rx in _INTERNAL_RULES if rx.search(norm)]
+    if _hour_table_cells(norm):
+        reasons.append("internal information: hours in a table column")
+    return reasons
 
 
 def _split(text: str):
@@ -48,7 +92,7 @@ def check_assessment(text: str, language: str) -> list[str]:
     expected = SECTIONS.get(language)
     if expected is None:
         return [f"unknown language {language!r}"]
-    pre, parts = _split(unicodedata.normalize("NFKC", text or ""))
+    pre, parts = _split(normalize(text))
     names = [h for h, _ in parts]
     reasons = []
     for other, heads in SECTIONS.items():
@@ -110,6 +154,6 @@ def _block(body: str) -> str:
 
 def render_comment(text: str, language: str) -> str:
     """HTML of a valid assessment, user text escaped, with the origin line. Call after check_assessment."""
-    _, parts = _split(text)
+    _, parts = _split(normalize(text))
     body = "".join(f"<h3>{html.escape(h)}</h3>{_block(b)}" for h, b in parts)
     return f"{body}<p><em>{html.escape(ORIGIN[language])}</em></p>"
