@@ -56,6 +56,13 @@ def add_parser(sub) -> None:
     cm.add_argument("nr", help="ticket number T-<id>")
     cm.add_argument("file", help="Markdown file with the four sections")
     cm.add_argument("--project", required=True)
+    hk = ds.add_parser("hook", help="git hooks of the customer clone (no server config needed)")
+    hs = hk.add_subparsers(dest="hook_command", required=True)
+    hc = hs.add_parser("commit-msg", help="check a commit message file for internals")
+    hc.add_argument("file")
+    hs.add_parser("pre-push", help="check branch names and messages of the commits to push (stdin: git pre-push lines)")
+    hi = hs.add_parser("install", help="install commit-msg and pre-push hooks into a clone")
+    hi.add_argument("--folder", required=True)
     pr = ds.add_parser("pr", help="pull requests: draft first, publish only after the owner's approval")
     ps = pr.add_subparsers(dest="pr_command", required=True)
     c = ps.add_parser("create", help="create a draft PR to main with an AB# link")
@@ -197,9 +204,77 @@ def pr_project(cfg, project, args, client_factory=None) -> int:
     return 0
 
 
+def _print_reasons(what: str, reasons) -> None:
+    print(f"sf-status: {what} blocked, internal information must not reach the customer:", file=sys.stderr)
+    for r in reasons:
+        print(f"  - {r}", file=sys.stderr)
+
+
+def hook_commit_msg(path: str) -> int:
+    """0 clean, 1 blocked or unreadable (fail closed)."""
+    from . import devops_hooks
+    try:
+        text = open(path, encoding="utf-8").read()
+    except (OSError, UnicodeDecodeError) as e:
+        print(f"sf-status: cannot read {path}: {type(e).__name__}", file=sys.stderr)
+        return 1
+    reasons = devops_hooks.check_commit_message(text)
+    if reasons:
+        _print_reasons("commit", reasons)
+        return 1
+    return 0
+
+
+def hook_pre_push(stdin, git=None) -> int:
+    """0 clean, 1 blocked or git failed (fail closed)."""
+    import subprocess
+    from . import devops_hooks
+
+    def run_git(args):
+        return subprocess.run(["git", *args], capture_output=True, text=True, check=True).stdout
+
+    refs = []
+    for line in stdin.read().splitlines():
+        parts = line.split()
+        if len(parts) >= 2:
+            refs.append((parts[0], parts[1]))
+    try:
+        reasons = devops_hooks.check_push(refs, git or run_git)
+    except (OSError, subprocess.CalledProcessError) as e:
+        print(f"sf-status: pre-push check failed: {type(e).__name__}", file=sys.stderr)
+        return 1
+    if reasons:
+        _print_reasons("push", reasons)
+        return 1
+    return 0
+
+
+def hook_install(folder: str) -> int:
+    """0 installed (foreign hooks reported on stderr), 2 not a git clone."""
+    import subprocess
+    from . import devops_hooks
+    try:
+        done = devops_hooks.install(Path(folder))
+        foreign = devops_hooks.skipped(Path(folder))
+    except (OSError, subprocess.CalledProcessError):
+        print(f"sf-status: {folder} is not a git clone", file=sys.stderr)
+        return 2
+    for p in done:
+        print(f"installed {p}")
+    for p in foreign:
+        print(f"sf-status: kept foreign hook {p}; the check is not active for it", file=sys.stderr)
+    return 0
+
+
 def run(args) -> int:
     from . import devops_auth, devops_pull, effects
     from .devops_client import UrllibTransport
+    if args.devops_command == "hook":  # runs in the customer clone, independent of the server config
+        if args.hook_command == "commit-msg":
+            return hook_commit_msg(args.file)
+        if args.hook_command == "pre-push":
+            return hook_pre_push(sys.stdin)
+        return hook_install(args.folder)
     try:
         cfg = _load_server()
     except ValueError as e:

@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# Customer clone: the rules live in `sf-status devops hook`; this script only calls it (fail closed).
+set -euo pipefail
+SF_STATUS="${SF_STATUS:-sf-status}"
+if ! command -v "$SF_STATUS" >/dev/null 2>&1; then
+  echo "commit-msg: sf-status not found. Commit aborted." >&2
+  exit 1
+fi
+exec "$SF_STATUS" devops hook commit-msg "$1"
