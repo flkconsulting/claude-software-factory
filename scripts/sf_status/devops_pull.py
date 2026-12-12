@@ -1,0 +1,105 @@
+"""Mirror of Azure DevOps tickets and iterations into planning/TICKETS.md and RELEASES.md.
+
+Everything is fetched first; files are written (atomically) only when all calls succeeded. The states set by
+the factory itself live in <state_dir>/devops/<project>.json and are mixed in while mirroring.
+"""
+import json
+import os
+import re
+from dataclasses import dataclass, field
+from datetime import datetime
+from pathlib import Path
+
+from . import devops_map, planning
+from .devops_map import FACTORY_STATES
+from .events import valid_id
+
+_NR = re.compile(r"^T-(\d+)$")
+
+
+@dataclass
+class PullResult:
+    changed: bool = False
+    tickets: int = 0
+    notes: list[str] = field(default_factory=list)
+
+
+def _atomic(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.tmp")
+    tmp.write_text(text, encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def _store(state_dir: Path, project: str) -> Path:
+    if not valid_id(project):
+        raise ValueError("invalid project name")
+    return Path(state_dir) / "devops" / f"{project}.json"
+
+
+def load_factory_states(state_dir: Path, project: str) -> dict[str, str]:
+    try:
+        data = json.loads(_store(state_dir, project).read_text(encoding="utf-8"))
+        states = data.get("states", {})
+    except (OSError, ValueError, AttributeError):
+        return {}
+    if not isinstance(states, dict):
+        return {}
+    return {k: v for k, v in states.items() if _NR.match(str(k)) and v in FACTORY_STATES}
+
+
+def set_factory_state(state_dir: Path, project: str, nr: str, state: str) -> None:
+    if not _NR.match(nr):
+        raise ValueError(f"ticket number {nr!r} is not of the form T-<number>")
+    if state not in FACTORY_STATES:
+        raise ValueError(f"state must be one of {', '.join(FACTORY_STATES)}")
+    states = load_factory_states(state_dir, project)
+    states[nr] = state
+    _atomic(_store(state_dir, project), json.dumps({"states": states}, indent=2, sort_keys=True) + "\n")
+
+
+def _read(path: Path) -> str | None:
+    try:
+        return path.read_text(encoding="utf-8")
+    except OSError:
+        return None
+
+
+def pull(project, settings, client, state_dir: Path, now: datetime, force: bool = False) -> PullResult:
+    """Mirror once. Raises DevopsError on a failed call (nothing written then)."""
+    pdir = planning.planning_dir(project)
+    tickets_path, releases_path = pdir / "TICKETS.md", pdir / "RELEASES.md"
+    old_text = _read(tickets_path)
+    notes: list[str] = []
+    old_hash = None
+    if old_text is not None and old_text.strip():
+        status, old_hash = devops_map.inspect_file(old_text)
+        if status != "ok":
+            notes.append("hand-edit")
+            if not force:
+                return PullResult(False, len(planning.parse_tickets(old_text).rows), notes)
+            old_hash = None
+    existing = planning.parse_tickets(old_text).rows if old_text else []
+    known = {int(m.group(1)) for t in existing if (m := _NR.match(t.nr))}
+    ids = sorted(set(client.wiql()) | known)
+    items = client.work_items(ids) if ids else []
+    for item in items:
+        item["comments"] = client.comments(int(item["id"]))
+    iterations = client.iterations()
+
+    states = load_factory_states(state_dir, project.name)
+    rows = [devops_map.to_ticket(i, states.get(f"T-{i['id']}"), settings) for i in items]
+    rows.sort(key=lambda t: int(t.nr[2:]))
+    table = devops_map.tickets_table(rows)
+    changed = False
+    if devops_map.body_hash(table) != old_hash or old_text is None:
+        _atomic(tickets_path, devops_map.render_tickets(rows, now.strftime("%Y-%m-%dT%H:%M:%SZ")))
+        changed = True
+    rel_text = _read(releases_path)
+    section = devops_map.render_versions(iterations, planning.parse_releases(rel_text or ""), settings.iteration_root,
+                                         project.main_branch)
+    new_rel = devops_map.splice_versions(rel_text, section)
+    if new_rel != rel_text:
+        _atomic(releases_path, new_rel)
+        changed = True
+    return PullResult(changed, len(rows), notes)

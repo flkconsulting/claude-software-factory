@@ -44,11 +44,70 @@ def add_parser(sub) -> None:
     g = ds.add_parser("git-credential", help="git credential helper: prints username/password for dev.azure.com")
     g.add_argument("operation", choices=["get", "store", "erase"])
     g.add_argument("--project", required=True)
+    pl = ds.add_parser("pull", help="mirror tickets and versions into planning/TICKETS.md and RELEASES.md")
+    pl.add_argument("--project", required=True)
+    pl.add_argument("--force", action="store_true", help="overwrite a hand-edited TICKETS.md")
+    st = ds.add_parser("state", help="record a factory state of a ticket (local store only, Boards stays untouched)")
+    st.add_argument("nr", help="ticket number T-<id>")
+    st.add_argument("state", help="in-progress | in-train | shipped")
+    st.add_argument("--project", required=True)
+
+
+def _settings_of(project):
+    """DevopsSettings of a project, parsed now. ValueError names the field."""
+    from pathlib import Path
+    from . import devops_settings
+    return devops_settings.parse(project.devops, Path.home(), folder=Path(project.folder))
+
+
+def _client_for(settings):
+    from . import devops_auth
+    from .devops_client import DevopsClient, UrllibTransport
+    transport = UrllibTransport()
+    return DevopsClient(settings, devops_auth.make_token(settings, transport), transport)
+
+
+def _find_mirror_project(cfg, name: str):
+    """Project with ticket source azure-devops, or None (message printed)."""
+    from . import projects
+    project = next((p for p in projects.load(cfg.state_dir) if p.name == name), None)
+    if project is None:
+        print(f"sf-status: project {name!r} is not registered", file=sys.stderr)
+        return None
+    if project.ticket_source != "azure-devops":
+        print(f"sf-status: project {name!r} has ticket source {project.ticket_source!r}; "
+              "devops commands only work with azure-devops", file=sys.stderr)
+        return None
+    return project
+
+
+def pull_project(cfg, project, now, force: bool = False, client_factory=None) -> int:
+    """One mirror run with exit codes: 0 ok, 1 network/API, 2 settings, 3 hand edit."""
+    from . import devops_pull
+    from .devops_client import DevopsError
+    try:
+        settings = _settings_of(project)
+    except ValueError as e:
+        print(f"sf-status: {e}", file=sys.stderr)
+        return 2
+    try:
+        client = (client_factory or _client_for)(settings)
+        result = devops_pull.pull(project, settings, client, cfg.state_dir, now, force=force)
+    except DevopsError as e:
+        print(f"sf-status: devops pull failed: {e}", file=sys.stderr)
+        return 1
+    except OSError as e:
+        print(f"sf-status: devops pull failed: {type(e).__name__}", file=sys.stderr)
+        return 1
+    if "hand-edit" in result.notes and not force:
+        print("sf-status: TICKETS.md was edited by hand; nothing written (use --force to overwrite)", file=sys.stderr)
+        return 3
+    print(f"pulled {result.tickets} tickets, {'changed' if result.changed else 'unchanged'}")
+    return 0
 
 
 def run(args) -> int:
-    from pathlib import Path
-    from . import devops_auth, devops_settings, projects
+    from . import devops_auth, devops_pull, effects
     from .devops_client import UrllibTransport
     try:
         cfg = _load_server()
@@ -56,6 +115,21 @@ def run(args) -> int:
         print(f"sf-status: {e}", file=sys.stderr)
         return 1
     require_main(cfg)
+    if args.devops_command == "pull":
+        project = _find_mirror_project(cfg, args.project)
+        return 2 if project is None else pull_project(cfg, project, effects.now(), args.force)
+    if args.devops_command == "state":
+        if _find_mirror_project(cfg, args.project) is None:
+            return 2
+        try:
+            devops_pull.set_factory_state(cfg.state_dir, args.project, args.nr, args.state)
+        except ValueError as e:
+            print(f"sf-status: {e}", file=sys.stderr)
+            return 2
+        print(f"{args.nr}: {args.state}")
+        return 0
+    from pathlib import Path
+    from . import devops_settings, projects
     project = next((p for p in projects.load(cfg.state_dir) if p.name == args.project), None)
     if project is None or project.ticket_source != "azure-devops":
         print(f"sf-status: project {args.project!r} is not registered with ticket source azure-devops",
@@ -68,3 +142,33 @@ def run(args) -> int:
         return 1
     token = devops_auth.make_token(settings, UrllibTransport())
     return git_credential(settings, token, args.operation, sys.stdin, sys.stdout, sys.stderr)
+
+
+def run_scheduled(cfg, items, now, log, client_factory=None) -> None:
+    """Pull of every azure-devops project that is due (interval_minutes); main server only; never raises."""
+    if getattr(cfg, "role", "") != "main":
+        return
+    from . import devops_pull
+    from .devops_client import DevopsError
+    for project in items:
+        if project.ticket_source != "azure-devops":
+            continue
+        try:
+            settings = _settings_of(project)
+            marker = devops_pull._store(cfg.state_dir, project.name).with_suffix(".pulled")
+            try:
+                if now.timestamp() - marker.stat().st_mtime < settings.interval_minutes * 60:
+                    continue
+            except OSError:
+                pass
+            result = devops_pull.pull(project, settings, (client_factory or _client_for)(settings), cfg.state_dir, now)
+            marker.parent.mkdir(parents=True, exist_ok=True)
+            marker.write_text(now.strftime("%Y-%m-%dT%H:%M:%SZ") + "\n", encoding="utf-8")
+            if "hand-edit" in result.notes:
+                log(cfg.state_dir, f"devops pull {project.name}: TICKETS.md edited by hand, nothing written")
+            elif result.changed:
+                log(cfg.state_dir, f"devops pull {project.name}: {result.tickets} tickets, changed")
+        except DevopsError as e:
+            log(cfg.state_dir, f"devops pull {project.name} failed: {e}")
+        except Exception as e:  # a failing mirror must not stop the run
+            log(cfg.state_dir, f"devops pull {project.name} failed: {type(e).__name__}")

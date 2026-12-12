@@ -1,0 +1,211 @@
+import json
+from datetime import datetime, timezone
+from types import SimpleNamespace
+
+import pytest
+
+from sf_status import checks, devops_cli, devops_map, devops_pull, planning, projects
+from sf_status.devops_client import DevopsError
+from sf_status.devops_settings import DevopsSettings
+
+NOW = datetime(2026, 12, 12, 10, 0, tzinfo=timezone.utc)
+
+
+def settings(tmp_path, **kw):
+    base = dict(org="kunde-a", project="proj-a", repo="repo-a", auth="pat", credential=tmp_path / "k",
+                tenant="", client_id="", owner_id="u-1", customer_reviewer="", language="de",
+                tag="FLK-bewerten", interval_minutes=10, pat_expires=None)
+    base.update(kw)
+    return DevopsSettings(**base)
+
+
+def wi(i, **fields):
+    f = {"System.WorkItemType": "Bug" if i % 2 else "Task", "System.State": "Active", "System.Title": f"Ticket {i}",
+         "System.CreatedDate": "2026-12-01T09:00:00Z", "Microsoft.VSTS.Common.Priority": 2,
+         "System.IterationPath": "proj-a\\1.4.0"}
+    f.update(fields)
+    return {"id": i, "fields": f}
+
+
+class FakeClient:
+    def __init__(self, tagged, items, comments=None, iterations=None, fail_on=None):
+        self.tagged, self.items, self._comments = tagged, {w["id"]: w for w in items}, comments or {}
+        self._iterations = iterations or []
+        self.fail_on = fail_on
+        self.calls = []
+
+    def wiql(self, query=None):
+        self.calls.append("wiql")
+        return list(self.tagged)
+
+    def work_items(self, ids):
+        self.calls.append(("work_items", list(ids)))
+        if self.fail_on == "work_items":
+            raise DevopsError("GET wit/workitems: HTTP 500")
+        return [dict(self.items[i]) for i in ids if i in self.items]
+
+    def comments(self, wid):
+        return self._comments.get(wid, [])
+
+    def iterations(self):
+        return self._iterations
+
+
+@pytest.fixture
+def proj(tmp_path):
+    folder = tmp_path / "repo"
+    (folder / "planning").mkdir(parents=True)
+    state = tmp_path / "state"
+    state.mkdir()
+    p = projects.Project(name="proj-a", title="A", folder=str(folder), ticket_source="azure-devops")
+    return p, state, folder / "planning"
+
+
+def test_first_run_creates_files(tmp_path, proj):
+    p, state, pdir = proj
+    c = FakeClient([1, 2], [wi(1), wi(2)], iterations=[{"name": "1.4.0", "path": "\\proj-a\\Iteration\\1.4.0"}])
+    r = devops_pull.pull(p, settings(tmp_path), c, state, NOW)
+    assert r.changed and r.tickets == 2 and r.notes == []
+    assert (pdir / "TICKETS.md").exists() and (pdir / "RELEASES.md").exists()
+    devops_pull.set_factory_state(state, "proj-a", "T-1", "in-progress")
+    assert (state / "devops" / "proj-a.json").exists()
+    assert planning.parse_releases((pdir / "RELEASES.md").read_text()).versions[0].version == "1.4.0"
+
+
+def test_pull_writes_same_table_checks_accept(tmp_path, proj):
+    p, state, pdir = proj
+    c = FakeClient([1, 2], [wi(1), wi(2)],
+                   comments={1: [{"text": "Aufwand: M Agenten der FLK", "createdDate": "1"}]})
+    devops_pull.pull(p, settings(tmp_path), c, state, NOW)
+    table = planning.parse_tickets((pdir / "TICKETS.md").read_text())
+    assert table.missing == [] and [t.nr for t in table.rows] == ["T-1", "T-2"]
+    assert table.rows[0].effort == "M" and table.rows[0].state == "planned"
+    found = checks.ticket_findings(table, planning.parse_releases(""), NOW, 24)
+    assert not [f for f in found if f.code == "number-invalid"]
+
+def test_second_pull_unchanged_and_selection_union(tmp_path, proj):
+    p, state, pdir = proj
+    s = settings(tmp_path)
+    devops_pull.pull(p, s, FakeClient([1], [wi(1), wi(3)]), state, NOW)
+    before = (pdir / "TICKETS.md").read_bytes()
+    c = FakeClient([], [wi(1), wi(3)])  # T-1 no longer tagged: stays because it is mirrored
+    r = devops_pull.pull(p, s, c, state, NOW.replace(hour=11))
+    assert not r.changed and (pdir / "TICKETS.md").read_bytes() == before
+    assert ("work_items", [1]) in c.calls
+
+
+def test_pull_failure_keeps_old_file(tmp_path, proj):
+    p, state, pdir = proj
+    s = settings(tmp_path)
+    devops_pull.pull(p, s, FakeClient([1], [wi(1)]), state, NOW)
+    before = (pdir / "TICKETS.md").read_bytes()
+    rel = (pdir / "RELEASES.md").read_bytes()
+    with pytest.raises(DevopsError):
+        devops_pull.pull(p, s, FakeClient([1, 2], [wi(1), wi(2)], fail_on="work_items"), state, NOW)
+    assert (pdir / "TICKETS.md").read_bytes() == before and (pdir / "RELEASES.md").read_bytes() == rel
+
+
+def test_releases_mirrored_deliveries_kept(tmp_path, proj):
+    p, state, pdir = proj
+    (pdir / "RELEASES.md").write_text(
+        "# Releases\n\n## Versions\n\n| version | line | state | train | notes |\n| --- | --- | --- | --- | --- |\n"
+        "| 1.3.0 | main | released | 2026-11-01 |  |\n\n## Deliveries\n\n| customer | version | planned | done | notes |\n"
+        "| --- | --- | --- | --- | --- |\n| customer A | 1.3.0 | 2026-11-02 | 2026-11-03 | ok |\n")
+    its = [{"name": "1.3.0", "path": "\\proj-a\\Iteration\\1.3.0", "attributes": {"finishDate": "2026-12-31T00:00:00Z"}},
+           {"name": "1.4.0", "path": "\\proj-a\\Iteration\\1.4.0"}]
+    devops_pull.pull(p, settings(tmp_path), FakeClient([], [], iterations=its), state, NOW)
+    text = (pdir / "RELEASES.md").read_text()
+    rel = planning.parse_releases(text)
+    assert [(v.version, v.state, v.train) for v in rel.versions] == [
+        ("1.3.0", "released", "2026-11-01"), ("1.4.0", "planned", "")]
+    assert rel.deliveries[0].customer == "customer A" and rel.deliveries[0].done == "2026-11-03"
+    assert text.endswith("| customer A | 1.3.0 | 2026-11-02 | 2026-11-03 | ok |\n")
+
+
+def test_hand_edit_detected(tmp_path, proj):
+    p, state, pdir = proj
+    s = settings(tmp_path)
+    devops_pull.pull(p, s, FakeClient([1], [wi(1)]), state, NOW)
+    path = pdir / "TICKETS.md"
+    edited = path.read_text().replace("Ticket 1", "Changed by hand")
+    path.write_text(edited)
+    c = FakeClient([1], [wi(1)])
+    r = devops_pull.pull(p, s, c, state, NOW)
+    assert "hand-edit" in r.notes and path.read_text() == edited and c.calls == []
+    r = devops_pull.pull(p, s, c, state, NOW, force=True)
+    assert "hand-edit" in r.notes and "Ticket 1" in path.read_text() and r.changed
+    path.write_text("| nr | since |\n| --- | --- |\n| T-9 | x |\n")  # foreign file without header
+    assert "hand-edit" in devops_pull.pull(p, s, c, state, NOW).notes
+
+
+def _cfg(state, role="main"):
+    return SimpleNamespace(role=role, state_dir=state)
+
+
+def _setup(tmp_path, monkeypatch, proj, source="azure-devops", role="main"):
+    p, state, pdir = proj
+    p.ticket_source = source
+    projects._save(state, [p])
+    monkeypatch.setattr(devops_cli, "_load_server", lambda: _cfg(state, role))
+    monkeypatch.setattr(devops_cli, "_settings_of", lambda project: settings(tmp_path))
+    return state, pdir
+
+
+def args(**kw):
+    return SimpleNamespace(**kw)
+
+
+def test_manual_project_untouched(tmp_path, monkeypatch, proj, capsys):
+    state, pdir = _setup(tmp_path, monkeypatch, proj, source="manual")
+    (pdir / "TICKETS.md").write_text("| nr |\n")
+    monkeypatch.setattr(devops_cli, "_client_for", lambda s: pytest.fail("no client"))
+    assert devops_cli.run(args(devops_command="pull", project="proj-a", force=False)) == 2
+    assert (pdir / "TICKETS.md").read_text() == "| nr |\n"
+
+
+def test_cli_exit_codes(tmp_path, monkeypatch, proj, capsys):
+    state, pdir = _setup(tmp_path, monkeypatch, proj)
+    good = FakeClient([1], [wi(1)])
+    monkeypatch.setattr(devops_cli, "_client_for", lambda s: good)
+    assert devops_cli.run(args(devops_command="pull", project="proj-a", force=False)) == 0
+    assert "pulled 1 tickets" in capsys.readouterr().out
+    monkeypatch.setattr(devops_cli, "_client_for", lambda s: FakeClient([1], [wi(1)], fail_on="work_items"))
+    assert devops_cli.run(args(devops_command="pull", project="proj-a", force=False)) == 1
+    t = pdir / "TICKETS.md"
+    t.write_text(t.read_text() + "| T-7 | x |\n")
+    assert devops_cli.run(args(devops_command="pull", project="proj-a", force=False)) == 3
+    monkeypatch.setattr(devops_cli, "_settings_of", lambda p: (_ for _ in ()).throw(ValueError("devops.org is required")))
+    assert devops_cli.run(args(devops_command="pull", project="proj-a", force=True)) == 2
+    assert "devops.org" in capsys.readouterr().err
+
+
+def test_pull_refused_on_non_main(tmp_path, monkeypatch, proj):
+    _setup(tmp_path, monkeypatch, proj, role="workbench")
+    with pytest.raises(SystemExit) as e:
+        devops_cli.run(args(devops_command="pull", project="proj-a", force=False))
+    assert e.value.code == 2
+
+
+def test_factory_state_set_only_allowed(tmp_path, monkeypatch, proj, capsys):
+    state, pdir = _setup(tmp_path, monkeypatch, proj)
+    monkeypatch.setattr(devops_cli, "_client_for", lambda s: pytest.fail("no client"))
+    assert devops_cli.run(args(devops_command="state", nr="T-1", state="shipped", project="proj-a")) == 0
+    assert json.loads((state / "devops" / "proj-a.json").read_text()) == {"states": {"T-1": "shipped"}}
+    assert devops_cli.run(args(devops_command="state", nr="T-1", state="planned", project="proj-a")) == 2
+    assert devops_cli.run(args(devops_command="state", nr="X", state="shipped", project="proj-a")) == 2
+    assert devops_pull.load_factory_states(state, "proj-a") == {"T-1": "shipped"}
+    # the state wins when mirroring
+    devops_pull.pull(proj[0], settings(tmp_path), FakeClient([1], [wi(1)]), state, NOW)
+    assert planning.parse_tickets((pdir / "TICKETS.md").read_text()).rows[0].state == "shipped"
+
+
+def test_scheduled_pull_interval(tmp_path, monkeypatch, proj):
+    state, pdir = _setup(tmp_path, monkeypatch, proj)
+    p = proj[0]
+    logs, made = [], []
+    factory = lambda s: made.append(1) or FakeClient([1], [wi(1)])  # noqa: E731
+    devops_cli.run_scheduled(_cfg(state), [p], NOW, lambda sd, line: logs.append(line), factory)
+    devops_cli.run_scheduled(_cfg(state), [p], NOW, lambda sd, line: logs.append(line), factory)
+    assert len(made) == 1 and any("changed" in x for x in logs)
+    devops_cli.run_scheduled(_cfg(state, "workbench"), [p], NOW.replace(year=2030), lambda *a: None, factory)
+    assert len(made) == 1

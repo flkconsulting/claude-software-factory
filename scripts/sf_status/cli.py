@@ -1096,6 +1096,8 @@ def _run_run(args) -> int:
                 dockerroot.check(cfg, items, state_dir, now)  # never raises itself; this guards the rest
             except Exception as e:
                 _log(state_dir, f"docker root check failed: {type(e).__name__}: {_one_line(str(e))}")
+        if not args.dry_run:
+            devops_cli.run_scheduled(cfg, items, now, _log)  # never raises; main server, azure-devops projects only
         budget.check(state_dir, items, state.usage, now)
         render.write(state_dir, state, now, items)
         if not args.dry_run:
