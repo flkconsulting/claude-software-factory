@@ -473,7 +473,7 @@ def _devops_file(tmp_path, mode=0o600):
 
 def _devops(tmp_path, **kw):
     return {"org": "kunde-a", "project": "proj-a", "repo": "proj-a", "owner_id": "u-1",
-            "credential": str(_devops_file(tmp_path)), **kw}
+            "credential": str(_devops_file(tmp_path)), "tenant": "t-1", "client_id": "c-1", **kw}
 
 
 def test_default_source_is_manual(env):

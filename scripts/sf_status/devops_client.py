@@ -1,0 +1,170 @@
+"""Azure DevOps REST adapter (urllib only). Writes only: new comment, PR create/publish, thread reply.
+
+Errors name method, path and HTTP status only; no header, token or body ever lands in a message.
+"""
+import base64
+import json
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from typing import Callable, Protocol
+
+from .devops_settings import DevopsSettings
+
+API_VERSION = "7.1"
+COMMENTS_API_VERSION = "7.1-preview.4"  # probed: the comments endpoint only answers with the preview version
+TIMEOUT_SECONDS = 30
+MAX_RETRIES = 2
+BATCH = 200
+DEFAULT_TARGET = "main"
+
+
+class DevopsError(Exception):
+    """Failed call; text holds only the call and the HTTP status."""
+
+
+class Transport(Protocol):
+    def request(self, method: str, url: str, headers: dict[str, str], body: bytes | None,
+                timeout: float) -> tuple[int, bytes]:
+        """Return (status, body). For status 429 the body is the Retry-After seconds as text."""
+
+
+class UrllibTransport:
+    def request(self, method, url, headers, body, timeout):
+        req = urllib.request.Request(url, method=method, data=body, headers=headers)
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                return r.status, r.read()
+        except urllib.error.HTTPError as e:
+            if e.code == 429:
+                return 429, (e.headers.get("Retry-After") or "").encode()
+            return e.code, b""
+        except urllib.error.URLError as e:
+            if isinstance(e.reason, TimeoutError):
+                raise TimeoutError("timed out") from None
+            raise DevopsError(f"{method} {urllib.parse.urlsplit(url).path}: network error") from None
+
+
+def _quote(value: str) -> str:
+    return urllib.parse.quote(value, safe="")
+
+
+def _wiql_text(value: str) -> str:
+    return value.replace("'", "''")
+
+
+class DevopsClient:
+    def __init__(self, settings: DevopsSettings, token: Callable[[], str], transport: Transport,
+                 sleep: Callable[[float], None] = time.sleep):
+        self.s = settings
+        self._token = token
+        self._transport = transport
+        self._sleep = sleep
+
+    # --- plumbing ---
+    def _url(self, path: str, api: str = API_VERSION, query: dict | None = None) -> str:
+        """Central URL builder: https://dev.azure.com/<org>/<project>/_apis/<path>?api-version=..."""
+        q = "&".join([f"{k}={v}" for k, v in (query or {}).items()] + [f"api-version={api}"])
+        return f"https://dev.azure.com/{_quote(self.s.org)}/{_quote(self.s.project)}/_apis/{path}?{q}"
+
+    def _auth(self) -> str:
+        secret = self._token()
+        if self.s.auth == "pat":
+            return "Basic " + base64.b64encode(f":{secret}".encode()).decode()
+        return f"Bearer {secret}"
+
+    def _call(self, method: str, url: str, payload=None):
+        path = urllib.parse.urlsplit(url).path.split("/_apis/", 1)[-1]
+        what = f"{method} {path}"
+        body = None if payload is None else json.dumps(payload).encode()
+        headers = {"Authorization": self._auth(), "Accept": "application/json"}
+        if body is not None:
+            headers["Content-Type"] = "application/json"
+        attempt = 0
+        while True:
+            try:
+                status, data = self._transport.request(method, url, headers, body, TIMEOUT_SECONDS)
+            except TimeoutError:
+                if attempt >= MAX_RETRIES:
+                    raise DevopsError(f"{what}: timed out") from None
+                self._sleep(2 ** attempt)
+                attempt += 1
+                continue
+            if status == 429:
+                if attempt >= MAX_RETRIES:
+                    raise DevopsError(f"{what}: HTTP 429")
+                try:
+                    wait = min(max(float(data.decode().strip()), 0), 120)
+                except ValueError:
+                    wait = 2 ** (attempt + 1)
+                self._sleep(wait if wait != int(wait) else int(wait))
+                attempt += 1
+                continue
+            break
+        if status >= 400 or status < 200:
+            raise DevopsError(f"{what}: HTTP {status}")
+        try:
+            return json.loads(data) if data else {}
+        except ValueError:
+            raise DevopsError(f"{what}: answer is not valid JSON") from None
+
+    def _repo(self, tail: str) -> str:
+        return f"git/repositories/{_quote(self.s.repo)}/{tail}"
+
+    # --- work items (read) and comments (new only) ---
+    def tag_query(self) -> str:
+        return ("SELECT [System.Id] FROM WorkItems WHERE "
+                f"[System.TeamProject] = '{_wiql_text(self.s.project)}' "
+                f"AND [System.Tags] CONTAINS '{_wiql_text(self.s.tag)}' ORDER BY [System.Id]")
+
+    def wiql(self, query: str | None = None) -> list[int]:
+        got = self._call("POST", self._url("wit/wiql"), {"query": query or self.tag_query()})
+        return [int(w["id"]) for w in got.get("workItems", [])]
+
+    def work_items(self, ids: list[int]) -> list[dict]:
+        out: list[dict] = []
+        for i in range(0, len(ids), BATCH):
+            chunk = ",".join(str(int(x)) for x in ids[i:i + BATCH])
+            out += self._call("GET", self._url("wit/workitems", query={"ids": chunk, "$expand": "all"})).get("value", [])
+        return out
+
+    def iterations(self) -> list[dict]:
+        root = self._call("GET", self._url("wit/classificationnodes/iterations", query={"$depth": 5}))
+        flat: list[dict] = []
+
+        def walk(node: dict) -> None:
+            flat.append({k: v for k, v in node.items() if k != "children"})
+            for child in node.get("children", []):
+                walk(child)
+        if root:
+            walk(root)
+        return flat
+
+    def add_comment(self, wid: int, html: str) -> int:
+        got = self._call("POST", self._url(f"wit/workItems/{int(wid)}/comments", COMMENTS_API_VERSION), {"text": html})
+        return int(got["id"])
+
+    def comments(self, wid: int) -> list[dict]:
+        return self._call("GET", self._url(f"wit/workItems/{int(wid)}/comments", COMMENTS_API_VERSION)).get("comments", [])
+
+    # --- pull requests ---
+    def create_pr(self, source: str, title: str, body: str, draft: bool, target: str = DEFAULT_TARGET) -> dict:
+        ref = lambda b: b if b.startswith("refs/") else f"refs/heads/{b}"
+        return self._call("POST", self._url(self._repo("pullrequests")),
+                          {"sourceRefName": ref(source), "targetRefName": ref(target), "title": title,
+                           "description": body, "isDraft": bool(draft)})
+
+    def pr(self, pr_id: int) -> dict:
+        return self._call("GET", self._url(self._repo(f"pullrequests/{int(pr_id)}")))
+
+    def publish_pr(self, pr_id: int, reviewer_id: str = "") -> dict:
+        """Take the PR out of draft. reviewer_id is reserved: adding a reviewer is not probed (task 6)."""
+        return self._call("PATCH", self._url(self._repo(f"pullrequests/{int(pr_id)}")), {"isDraft": False})
+
+    def threads(self, pr_id: int) -> list[dict]:
+        return self._call("GET", self._url(self._repo(f"pullrequests/{int(pr_id)}/threads"))).get("value", [])
+
+    def reply(self, pr_id: int, thread_id: int, text: str) -> dict:
+        return self._call("POST", self._url(self._repo(f"pullrequests/{int(pr_id)}/threads/{int(thread_id)}/comments")),
+                          {"parentCommentId": 1, "content": text, "commentType": 1})

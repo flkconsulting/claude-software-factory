@@ -84,3 +84,31 @@ def test_require_main(capsys):
             devops_cli.require_main(SimpleNamespace(role=role))
         assert e.value.code == 2
     assert "main server" in capsys.readouterr().err
+
+
+def test_parse_copies_default_maps(cred, tmp_path):
+    s = devops_settings.parse(good(cred), tmp_path / "home")
+    assert s.rank_map is not devops_settings.DEFAULT_RANK_MAP
+    assert s.rank_map["bug"] is not devops_settings.DEFAULT_RANK_MAP["bug"]
+    assert s.state_map is not devops_settings.DEFAULT_STATE_MAP
+    s.rank_map["bug"]["1"] = "x"
+    s.state_map["New"] = "x"
+    assert devops_settings.DEFAULT_RANK_MAP["bug"]["1"] == "critical"
+    assert devops_settings.DEFAULT_STATE_MAP["New"] == "new"
+
+
+@pytest.mark.parametrize("missing", ["tenant", "client_id"])
+def test_service_principal_needs_tenant_and_client_id(cred, tmp_path, missing):
+    d = good(cred)
+    d[missing] = ""
+    with pytest.raises(ValueError, match=missing):
+        devops_settings.parse(d, tmp_path / "home")
+    del d[missing]
+    with pytest.raises(ValueError, match=missing):
+        devops_settings.parse(d, tmp_path / "home")
+
+
+def test_pat_needs_no_tenant(cred, tmp_path):
+    d = good(cred, auth="pat", pat_expires="2026-12-20")
+    del d["tenant"], d["client_id"]
+    assert devops_settings.parse(d, tmp_path / "home", today=date(2026, 12, 12)).tenant == ""

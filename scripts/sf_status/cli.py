@@ -10,7 +10,7 @@ from dataclasses import fields
 from pathlib import Path
 from typing import Callable
 
-from . import approvals, brake, budget, checks, cleanup, collect, dockerroot, effects, events, export, launch, nudge, page, pickup, planning, prepare, projects, render, review, slots, supervisor, train, wake
+from . import approvals, brake, budget, checks, cleanup, collect, devops_cli, dockerroot, effects, events, export, launch, nudge, page, pickup, planning, prepare, projects, render, review, slots, supervisor, train, wake
 from .config import DEFAULT_STATE_DIR, ServerConfig, Workbench, load_server_config
 from .page.config import PAGE_MODELS, SLUG_RE, load_page_config
 from .planning import load_releases, load_tickets
@@ -1539,6 +1539,7 @@ COMMANDS: dict[str, tuple[Callable, Callable[[argparse.Namespace], int]]] = {
     "arrived": (_add_arrived, _run_arrived),
     "local": (_add_local, _run_local),
     "page": (_add_page, _run_page),
+    "devops": (devops_cli.add_parser, devops_cli.run),
 }
 
 

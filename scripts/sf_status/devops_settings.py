@@ -96,15 +96,21 @@ def parse(d: dict, home: Path, folder: Path | None = None, today: date | None = 
             raise ValueError(f"devops.pat_expires must be at most {PAT_MAX_DAYS} days ahead")
     elif pat_expires is not None and not isinstance(pat_expires, str):
         raise ValueError("devops.pat_expires must be a string")
-    rank_map = d.get("rank_map", DEFAULT_RANK_MAP)
-    state_map = d.get("state_map", DEFAULT_STATE_MAP)
+    rank_map = d["rank_map"] if "rank_map" in d else {k: dict(v) for k, v in DEFAULT_RANK_MAP.items()}
+    state_map = d["state_map"] if "state_map" in d else dict(DEFAULT_STATE_MAP)
     if not isinstance(rank_map, dict):
         raise ValueError("devops.rank_map must be an object")
     if not isinstance(state_map, dict):
         raise ValueError("devops.state_map must be an object")
+    tenant = _text(d, "tenant", "")
+    client_id = _text(d, "client_id", "")
+    if auth == "service-principal":
+        for name, value in (("tenant", tenant), ("client_id", client_id)):
+            if not value.strip():
+                raise ValueError(f"devops.{name} is required with auth service-principal")
     return DevopsSettings(
         org=_text(d, "org"), project=_text(d, "project"), repo=_text(d, "repo"), auth=auth,
-        credential=cred, tenant=_text(d, "tenant", ""), client_id=_text(d, "client_id", ""),
+        credential=cred, tenant=tenant, client_id=client_id,
         owner_id=_text(d, "owner_id"), customer_reviewer=_text(d, "customer_reviewer", ""),
         language=_text(d, "language", "de"), tag=_text(d, "tag", "FLK-bewerten"),
         interval_minutes=interval, pat_expires=pat_expires, rank_map=rank_map, state_map=state_map,

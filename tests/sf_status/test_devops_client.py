@@ -1,0 +1,169 @@
+import json
+
+import pytest
+
+from sf_status import devops_client
+from sf_status.devops_client import DevopsClient, DevopsError
+from sf_status.devops_settings import DevopsSettings
+
+SECRET = "tok-SECRET-123"
+
+
+class FakeTransport:
+    """Records calls; answers from a queue of (status, body) or exceptions, else 200 {}."""
+
+    def __init__(self, *answers):
+        self.answers = list(answers)
+        self.calls = []
+
+    def request(self, method, url, headers, body, timeout):
+        self.calls.append({"method": method, "url": url, "headers": headers, "body": body, "timeout": timeout})
+        if self.answers:
+            a = self.answers.pop(0)
+        else:
+            a = (200, b"{}")
+        if isinstance(a, Exception):
+            raise a
+        if isinstance(a, dict):
+            return 200, json.dumps(a).encode()
+        return a
+
+
+def settings(tmp_path, **kw):
+    base = dict(org="kunde-a", project="proj-a", repo="repo-a", auth="service-principal",
+                credential=tmp_path / "k.pem", tenant="t-1", client_id="c-1", owner_id="u-1",
+                customer_reviewer="", language="de", tag="FLK-bewerten", interval_minutes=10, pat_expires=None)
+    base.update(kw)
+    return DevopsSettings(**base)
+
+
+def client(tmp_path, transport, sleeps=None, **kw):
+    return DevopsClient(settings(tmp_path, **kw), lambda: SECRET, transport,
+                        sleep=(sleeps.append if sleeps is not None else (lambda s: None)))
+
+
+def test_wiql_builds_tag_query(tmp_path):
+    t = FakeTransport({"workItems": [{"id": 5}, {"id": 7}]})
+    assert client(tmp_path, t).wiql() == [5, 7]
+    c = t.calls[0]
+    assert c["method"] == "POST" and "api-version=7.1" in c["url"]
+    assert "/kunde-a/proj-a/_apis/wit/wiql" in c["url"]
+    q = json.loads(c["body"])["query"]
+    assert "FLK-bewerten" in q and "proj-a" in q
+    assert c["headers"]["Authorization"] == f"Bearer {SECRET}"
+    assert c["timeout"] == 30
+
+
+def test_wiql_quotes_in_values_are_escaped(tmp_path):
+    t = FakeTransport({"workItems": []})
+    client(tmp_path, t, tag="a'b").wiql()
+    assert "a''b" in json.loads(t.calls[0]["body"])["query"]
+
+
+def test_work_items_batches_of_200(tmp_path):
+    t = FakeTransport({"value": [{"id": 1}]}, {"value": [{"id": 2}]}, {"value": [{"id": 3}]})
+    got = client(tmp_path, t).work_items(list(range(450)))
+    assert len(t.calls) == 3 and got == [{"id": 1}, {"id": 2}, {"id": 3}]
+    assert all(c["method"] == "GET" for c in t.calls)
+    assert t.calls[0]["url"].count(",") == 199 and t.calls[2]["url"].count(",") == 49
+
+
+def test_work_items_empty_makes_no_call(tmp_path):
+    t = FakeTransport()
+    assert client(tmp_path, t).work_items([]) == []
+    assert t.calls == []
+
+
+def test_add_comment_is_post_new_never_patch(tmp_path):
+    t = FakeTransport({"id": 42})
+    assert client(tmp_path, t).add_comment(9, "<p>hi</p>") == 42
+    c = t.calls[0]
+    assert c["method"] == "POST" and "/wit/workItems/9/comments" in c["url"]
+    assert "api-version=7.1-preview.4" in c["url"]
+    assert json.loads(c["body"]) == {"text": "<p>hi</p>"}
+
+
+def test_no_field_write_anywhere(tmp_path):
+    t = FakeTransport({"id": 1}, {"value": []}, {"value": []}, {"pullRequestId": 3}, {"pullRequestId": 3},
+                      {"pullRequestId": 3}, {"value": []}, {"id": 4}, {"workItems": []}, {"value": []})
+    c = client(tmp_path, t)
+    c.add_comment(1, "x"); c.comments(1); c.iterations()
+    c.create_pr("feat/x", "t AB#1", "b", True); c.pr(3); c.publish_pr(3, "r-1"); c.threads(3); c.reply(3, 1, "x")
+    c.wiql(); c.work_items([1])
+    for call in t.calls:
+        assert call["method"] in ("GET", "POST") or (call["method"] == "PATCH" and "/pullrequests/" in call["url"])
+        if "/wit/workitems" in call["url"].lower():
+            assert call["method"] == "GET" or (call["method"] == "POST" and "/comments?" in call["url"])
+    assert not [m for m in dir(DevopsClient) if not m.startswith("_") and ("field" in m or "set_" in m or "update" in m)]
+
+
+def test_publish_pr_patches_pr_only_draft_false(tmp_path):
+    t = FakeTransport({"pullRequestId": 3})
+    client(tmp_path, t).publish_pr(3, "r-1")
+    c = t.calls[0]
+    assert c["method"] == "PATCH" and "/git/repositories/repo-a/pullrequests/3" in c["url"]
+    assert json.loads(c["body"]) == {"isDraft": False}
+
+
+def test_create_pr_and_reply(tmp_path):
+    t = FakeTransport({"pullRequestId": 3}, {"id": 8})
+    c = client(tmp_path, t)
+    c.create_pr("feat/x", "Fix AB#1", "body", True)
+    body = json.loads(t.calls[0]["body"])
+    assert body["sourceRefName"] == "refs/heads/feat/x" and body["isDraft"] is True
+    assert body["targetRefName"] == "refs/heads/main" and body["title"] == "Fix AB#1"
+    c.reply(3, 7, "ok")
+    assert "/pullrequests/3/threads/7/comments" in t.calls[1]["url"]
+    assert json.loads(t.calls[1]["body"])["parentCommentId"] == 1
+
+
+def test_error_has_no_secret(tmp_path):
+    t = FakeTransport((401, f"denied {SECRET} Authorization".encode()))
+    with pytest.raises(DevopsError) as e:
+        client(tmp_path, t).pr(3)
+    text = str(e.value)
+    assert "401" in text and "GET" in text
+    assert SECRET not in text and "Authorization" not in text and "Bearer" not in text
+
+
+def test_timeout_retries_twice_then_fails(tmp_path):
+    t = FakeTransport(TimeoutError(SECRET), TimeoutError(SECRET), TimeoutError(SECRET), (200, b"{}"))
+    with pytest.raises(DevopsError) as e:
+        client(tmp_path, t).pr(3)
+    assert len(t.calls) == 3 and SECRET not in str(e.value) and "timed out" in str(e.value)
+
+
+def test_bad_json_is_error_without_retry(tmp_path):
+    t = FakeTransport((200, b"<html>"))
+    with pytest.raises(DevopsError, match="not valid JSON"):
+        client(tmp_path, t).pr(3)
+    assert len(t.calls) == 1
+
+
+def test_429_waits_retry_after_and_retries(tmp_path):
+    t = FakeTransport((429, b"5"), (429, b"7"), (200, b'{"a": 1}'))
+    sleeps = []
+    assert client(tmp_path, t, sleeps).pr(3) == {"a": 1}
+    assert sleeps == [5, 7] and len(t.calls) == 3
+
+
+def test_429_gives_up_after_two_retries(tmp_path):
+    t = FakeTransport((429, b"1"), (429, b"1"), (429, b"1"), (200, b"{}"))
+    with pytest.raises(DevopsError, match="429"):
+        client(tmp_path, t, []).pr(3)
+    assert len(t.calls) == 3
+
+
+def test_pat_uses_basic_header(tmp_path):
+    t = FakeTransport({"id": 1})
+    client(tmp_path, t, auth="pat").pr(1)
+    import base64
+    assert t.calls[0]["headers"]["Authorization"] == "Basic " + base64.b64encode(f":{SECRET}".encode()).decode()
+
+
+def test_iterations_flattens_tree(tmp_path):
+    tree = {"name": "proj-a", "path": "\\proj-a\\Iteration", "children": [
+        {"name": "1.2.0", "path": "\\proj-a\\Iteration\\1.2.0", "attributes": {"startDate": "2026-01-01"}}]}
+    t = FakeTransport(tree)
+    got = client(tmp_path, t).iterations()
+    assert [i["name"] for i in got] == ["proj-a", "1.2.0"] and "children" not in got[0]
