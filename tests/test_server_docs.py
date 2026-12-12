@@ -150,7 +150,7 @@ def test_devops_doc_mentions_commands():
     text = (ROOT / "docs" / "05-server-setup.md").read_text(encoding="utf-8")
     for needle in ("ticket_source", "devops pull", "devops comment", "devops pr publish", "git-credential",
                    "FLK-bewerten", "AVV", "devops hook install", "devops-access-expiring", "devops-hand-edit",
-                   "devops-pull-failed", "--force", "Customer checklist", "Limits"):
+                   "devops-pull-failed", "--force", "`Aufwand: <size>`", "`Effort: <size>`", "Customer checklist", "Limits"):
         assert needle in text, needle
     assert re.search(r"^## Azure DevOps$", text, re.M)
     assert text.index("## Tickets") < text.index("## Azure DevOps") < text.index("## Release train")
@@ -172,3 +172,8 @@ def test_planning_templates_mention_mirror_and_xl():
     assert "XL" in tickets and "mirrored" in tickets
     assert "mirrored" in readme and "devops pull" in readme
     assert "[Unreleased]" in (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+
+
+def test_devops_doc_project_add_has_no_source_flags():
+    text = (ROOT / "docs" / "05-server-setup.md").read_text(encoding="utf-8")
+    assert "possible with `project add`" not in text
