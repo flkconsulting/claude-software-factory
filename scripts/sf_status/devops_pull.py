@@ -58,6 +58,31 @@ def set_factory_state(state_dir: Path, project: str, nr: str, state: str) -> Non
     _atomic(_store(state_dir, project), json.dumps({"states": states}, indent=2, sort_keys=True) + "\n")
 
 
+def _health(state_dir: Path, project: str) -> Path:
+    return _store(state_dir, project).with_suffix(".health.json")
+
+
+def load_health(state_dir: Path, project: str) -> dict:
+    """{"pull_failures": n, "notes": [...]} of the last pulls; defaults when missing or broken."""
+    try:
+        data = json.loads(_health(state_dir, project).read_text(encoding="utf-8"))
+        failures, notes = data.get("pull_failures", 0), data.get("notes", [])
+    except (OSError, ValueError, AttributeError):
+        return {"pull_failures": 0, "notes": []}
+    if not isinstance(failures, int) or isinstance(failures, bool) or failures < 0:
+        failures = 0
+    if not isinstance(notes, list):
+        notes = []
+    return {"pull_failures": failures, "notes": [n for n in notes if isinstance(n, str)]}
+
+
+def update_health(state_dir: Path, project: str, ok: bool, notes: list[str] | None = None) -> None:
+    """After every pull: a failure counts one more, a success resets to 0 and stores the notes."""
+    failures = 0 if ok else load_health(state_dir, project)["pull_failures"] + 1
+    kept = list(notes or []) if ok else load_health(state_dir, project)["notes"]
+    _atomic(_health(state_dir, project), json.dumps({"pull_failures": failures, "notes": kept}, indent=2) + "\n")
+
+
 def _read(path: Path) -> str | None:
     try:
         return path.read_text(encoding="utf-8")

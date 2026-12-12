@@ -119,16 +119,20 @@ def pull_project(cfg, project, now, force: bool = False, client_factory=None) ->
         settings = _settings_of(project)
     except ValueError as e:
         print(f"sf-status: {e}", file=sys.stderr)
+        devops_pull.update_health(cfg.state_dir, project.name, False)
         return 2
     try:
         client = (client_factory or _client_for)(settings)
         result = devops_pull.pull(project, settings, client, cfg.state_dir, now, force=force)
     except DevopsError as e:
         print(f"sf-status: devops pull failed: {e}", file=sys.stderr)
+        devops_pull.update_health(cfg.state_dir, project.name, False)
         return 1
     except OSError as e:
         print(f"sf-status: devops pull failed: {type(e).__name__}", file=sys.stderr)
+        devops_pull.update_health(cfg.state_dir, project.name, False)
         return 1
+    devops_pull.update_health(cfg.state_dir, project.name, True, result.notes)
     if "hand-edit" in result.notes and not force:
         print("sf-status: TICKETS.md was edited by hand; nothing written (use --force to overwrite)", file=sys.stderr)
         return 3
@@ -318,6 +322,14 @@ def run(args) -> int:
     return git_credential(settings, token, args.operation, sys.stdin, sys.stdout, sys.stderr)
 
 
+def _fail(cfg, project) -> None:
+    from . import devops_pull
+    try:
+        devops_pull.update_health(cfg.state_dir, project.name, False)
+    except Exception:  # the health file must not hide the real failure
+        pass
+
+
 def run_scheduled(cfg, items, now, log, client_factory=None) -> None:
     """Pull of every azure-devops project that is due (interval_minutes); main server only; never raises."""
     if getattr(cfg, "role", "") != "main":
@@ -338,11 +350,14 @@ def run_scheduled(cfg, items, now, log, client_factory=None) -> None:
             result = devops_pull.pull(project, settings, (client_factory or _client_for)(settings), cfg.state_dir, now)
             marker.parent.mkdir(parents=True, exist_ok=True)
             marker.write_text(now.strftime("%Y-%m-%dT%H:%M:%SZ") + "\n", encoding="utf-8")
+            devops_pull.update_health(cfg.state_dir, project.name, True, result.notes)
             if "hand-edit" in result.notes:
                 log(cfg.state_dir, f"devops pull {project.name}: TICKETS.md edited by hand, nothing written")
             elif result.changed:
                 log(cfg.state_dir, f"devops pull {project.name}: {result.tickets} tickets, changed")
         except DevopsError as e:
+            _fail(cfg, project)
             log(cfg.state_dir, f"devops pull {project.name} failed: {e}")
         except Exception as e:  # a failing mirror must not stop the run
+            _fail(cfg, project)
             log(cfg.state_dir, f"devops pull {project.name} failed: {type(e).__name__}")

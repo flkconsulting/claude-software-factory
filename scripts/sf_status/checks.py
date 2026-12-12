@@ -210,6 +210,43 @@ def backport_findings(project: Project, releases: Releases) -> tuple[list[Findin
     return _unique(out), tuple(keep)
 
 
+EXPIRY_DAYS = 14
+FAILED_RUNS = 3
+
+
+def devops_findings(project: Project, settings, mirror_notes: list[str], today: date,
+                    pull_failures: int = 0) -> list[Finding]:
+    """Notices of an azure-devops project: expiring access, hand-edited mirror, repeated pull failures.
+
+    Fixed words and the project name only. The caller runs this on the main server only."""
+    if project.ticket_source != "azure-devops":
+        return []
+    out: list[Finding] = []
+    name = project.name
+    expires = getattr(settings, "pat_expires", None) if settings is not None else None
+    if expires:
+        try:
+            days = (date.fromisoformat(expires) - today).days
+        except ValueError:
+            days = None
+        if days is not None and days <= EXPIRY_DAYS:
+            expired = days < 0
+            out.append(Finding(
+                "devops/access-expired" if expired else "devops/access-expiring", "devops-access-expiring",
+                "warning" if expired else "info", f"{name}: devops access " + ("expired" if expired else "expires soon"),
+                f"{name}: the Azure DevOps access token " + ("has expired" if expired else "expires within 14 days")
+                + ". Renew it and update the project's devops settings."))
+    if "hand-edit" in mirror_notes:
+        out.append(Finding("devops/hand-edit", "devops-hand-edit", "info", f"{name}: tickets edited by hand",
+                           f"{name}: planning/TICKETS.md was edited by hand, so the mirror writes nothing. "
+                           "Undo the edit, or pull with --force to overwrite it."))
+    if pull_failures >= FAILED_RUNS:
+        out.append(Finding("devops/pull-failed", "devops-pull-failed", "warning", f"{name}: devops pull failing",
+                           f"{name}: the last {FAILED_RUNS} Azure DevOps pulls failed. "
+                           "Check the access and the network; see run.log."))
+    return out
+
+
 def _load(path: Path) -> set[str]:
     noticed = events.load_json(path).get("noticed")
     return {x for x in noticed if isinstance(x, str)} if isinstance(noticed, list) else set()

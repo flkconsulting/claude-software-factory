@@ -78,6 +78,21 @@ _load_json = events.load_json
 _save_json = events.save_json
 
 
+def _devops_findings(cfg, project: Project, state_dir: Path, when: datetime) -> list[checks.Finding]:
+    """Board notices of an azure-devops project; never raises (a broken setting only drops the notices)."""
+    try:
+        from . import devops_cli, devops_pull
+        try:
+            settings = devops_cli._settings_of(project)
+        except ValueError:
+            settings = None
+        health = devops_pull.load_health(state_dir, project.name)
+        return checks.devops_findings(project, settings, health["notes"], when.date(), health["pull_failures"])
+    except Exception as e:
+        _log(state_dir, f"devops notices {project.name} failed: {type(e).__name__}")
+        return []
+
+
 def _iso(ts: float) -> str:
     return datetime.fromtimestamp(ts, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -513,6 +528,8 @@ def collect(cfg: ServerConfig, projects: list[Project], now: float,
         found[p.name] = (
             (checks.ticket_findings(tickets, releases, when, cfg.ticket_critical_hours) if tickets is not None else [])
             + (checks.release_findings(releases) if releases is not None else []))
+        if cfg.role == "main" and p.ticket_source == "azure-devops":
+            found[p.name] += _devops_findings(cfg, p, state_dir, when)
         if releases is None:
             keep.append(f"{p.name}/backport-")
         else:
