@@ -150,7 +150,9 @@ def test_devops_doc_mentions_commands():
     text = (ROOT / "docs" / "05-server-setup.md").read_text(encoding="utf-8")
     for needle in ("ticket_source", "devops pull", "devops comment", "devops pr publish", "git-credential",
                    "FLK-bewerten", "AVV", "devops hook install", "devops-access-expiring", "devops-hand-edit",
-                   "devops-pull-failed", "--force", "`Aufwand: <size>`", "`Effort: <size>`", "Customer checklist", "Limits"):
+                   "devops-pull-failed", "--force", "`Aufwand: <size>`", "`Effort: <size>`", "Customer checklist", "Limits",
+                   "openssl req -x509", "_apis/connectionData", "authenticatedUser.id", "value[0].id",
+                   "devops-assess-waiting", "devops/cert-expiring", "What the owner does"):
         assert needle in text, needle
     assert re.search(r"^## Azure DevOps$", text, re.M)
     assert text.index("## Tickets") < text.index("## Azure DevOps") < text.index("## Release train")
