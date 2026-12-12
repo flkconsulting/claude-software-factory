@@ -527,6 +527,7 @@ The factory mirrors the tickets, posts assessments as comments and opens pull re
 
    ```bash
    openssl req -x509 -newkey rsa:2048 -nodes -keyout <key.pem> -out <cert.pem> -days 365 -subj "/CN=flk-agent-proj-a"
+   umask 077
    cat <key.pem> <cert.pem> > ~/.claude/software-factory/devops/proj-a.cert
    chmod 600 ~/.claude/software-factory/devops/proj-a.cert
    rm <key.pem>
@@ -535,10 +536,25 @@ The factory mirrors the tickets, posts assessments as comments and opens pull re
    Only `<cert.pem>` (the public part) goes to the customer, who uploads it to the app registration (Certificates & secrets). Renewal: repeat these steps before the notice deadline; the customer adds the new certificate, then you replace the credential file.
 2. Copy `templates/server/devops-project.json` to a private place outside the repo and fill it in. Fields: `org`, `project`, `repo`, `auth`, `credential`, `tenant` and `client_id` (with `service-principal`), `owner_id` (identity ID of the owner; his vote is the approval for publishing), `customer_reviewer` (identity ID, set when a PR is published; how to find both: below), `language` (`de` or `en`, default `de`; the language of the assessment headings), `tag` (default `FLK-bewerten`), `interval_minutes` (default 10), optional `rank_map`, `state_map`, `iteration_root`, `source_label`, and `pat_expires` with `pat`.
    Identity IDs: for `owner_id`, sign in to Azure DevOps as the owner and open `https://dev.azure.com/<org>/_apis/connectionData` in the browser; the ID is `authenticatedUser.id`. For `customer_reviewer` open `https://vssps.dev.azure.com/<org>/_apis/identities?searchFilter=General&filterValue=<email>&queryMembership=None&api-version=7.1` (Identities - Read Identities, 7.1); the ID is `value[0].id`.
-3. Get the customer repo into the project folder. The credential helper reads the project settings, and `project add` needs an existing git folder, so the order is fixed: `git init <folder>`, install the secret-scan pre-push hook, `sf-status project add ...` (step 4 below, then `project set`), and only then fetch with the helper passed for this one call: `git -C <folder> remote add origin https://dev.azure.com/<org>/<project>/_git/<repo>`, then `git -C <folder> -c "credential.https://dev.azure.com.helper=!sf-status devops git-credential --project proj-a" fetch origin`, then `git -C <folder> checkout main`. Without a registered project the helper has no settings and the clone fails.
+3. Get the customer repo into the project folder. The credential helper reads the project settings, and `project add` needs an existing git folder with a secret-scan pre-push hook, so the order is fixed. First `git init <folder>`, then the gitleaks `pre-push` hook in `<folder>/.git/hooks` (section 6, step 1). Then register the project and attach the JSON file of step 2 (step 4 below):
+
+   ```bash
+   sf-status project add proj-a --title "<title>" --folder <abs-folder>
+   sf-status project set --project proj-a --ticket-source azure-devops --devops-json <file>
+   ```
+
+   Only then fetch, with the helper passed for this one call:
+
+   ```bash
+   git -C <folder> remote add origin https://dev.azure.com/<org>/<project>/_git/<repo>
+   git -C <folder> -c "credential.https://dev.azure.com.helper=!sf-status devops git-credential --project proj-a" fetch origin
+   git -C <folder> checkout main
+   ```
+
+   Without a registered project the helper has no settings and the fetch fails.
 4. Register it: `sf-status project set --project proj-a --ticket-source azure-devops --devops-json <file>`. The settings are validated at once. The way back is `--ticket-source manual`; the mirrored file then stays as a normal `TICKETS.md`.
 5. Set the git credential helper in the customer clone so that `git` uses the token instead of a stored password: `git config credential.https://dev.azure.com.helper '!sf-status devops git-credential --project proj-a'`. The helper answers `get` for `dev.azure.com` with the user `flk-agent` and a fresh token; `store` and `erase` do nothing.
-6. Install the hooks: `sf-status devops hook install --folder <customer-clone>` (see "Hooks in the customer clone").
+6. Install the hooks: `sf-status devops hook install --folder <customer-clone>` (see "Hooks in the customer clone"). The gitleaks `pre-push` hook from step 3 is moved to `pre-push.gitleaks` and chained: both the internals check and the secret scan run on every push.
 
 ### Mirror: pull
 
@@ -602,7 +618,7 @@ Exit codes of `devops pr`: 0 ok, 1 refused or failed (for example no approval, i
 
 ### Hooks in the customer clone
 
-`sf-status devops hook install --folder <customer-clone>` installs `commit-msg` and `pre-push` (templates in `templates/server/devops-hooks/`). They call `sf-status devops hook commit-msg|pre-push`, which check commit messages and branch names against the internals filter. Hooks of other origin are kept and reported (`kept foreign hook`); the check is not active for them. The hooks fail closed: if `sf-status` is missing, the commit or push is aborted. Exit 2: the folder is not a git clone.
+`sf-status devops hook install --folder <customer-clone>` installs `commit-msg` and `pre-push` (templates in `templates/server/devops-hooks/`). They call `sf-status devops hook commit-msg|pre-push`, which check commit messages and branch names against the internals filter. If the clone already has the gitleaks `pre-push` hook (section 6), install moves it to `pre-push.gitleaks` and writes a `pre-push` that runs the devops check first and then `pre-push.gitleaks` with the same input; if either fails the push is aborted, and a missing `sf-status` or `pre-push.gitleaks` aborts it too. Running install again changes nothing. `sf-status project add` accepts such a chained hook only while `pre-push.gitleaks` is executable and runs gitleaks. Other hooks of foreign origin are kept and reported (`kept foreign hook`); the check is not active for them. The hooks fail closed: if `sf-status` is missing, the commit or push is aborted. Exit 2: the folder is not a git clone.
 
 ### Customer checklist (first talk, before the start)
 

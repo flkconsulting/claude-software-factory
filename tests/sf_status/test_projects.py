@@ -63,6 +63,21 @@ def test_hook_via_hookspath_and_executable(tmp_path):
     assert projects.has_gitleaks_pre_push(repo)
 
 
+def test_chained_hook_needs_executable_gitleaks_part(tmp_path):
+    repo = make_repo(tmp_path / "r", hook=False)
+    hooks = repo / ".git" / "hooks"
+    hooks.mkdir(exist_ok=True)
+    (hooks / "pre-push").write_text("#!/bin/sh\n# sf-status devops hook; runs pre-push.gitleaks\n")
+    (hooks / "pre-push").chmod(0o755)
+    assert not projects.has_gitleaks_pre_push(repo)  # chain target missing
+    (hooks / "pre-push.gitleaks").write_text("#!/bin/sh\ngitleaks git\n")
+    assert not projects.has_gitleaks_pre_push(repo)  # not executable
+    (hooks / "pre-push.gitleaks").chmod(0o755)
+    assert projects.has_gitleaks_pre_push(repo)
+    (hooks / "pre-push.gitleaks").write_text("#!/bin/sh\necho nothing\n")
+    assert not projects.has_gitleaks_pre_push(repo)  # no scan inside
+
+
 def test_add_rejects_duplicate_and_bad_name(env, tmp_path):
     repo = make_repo(tmp_path / "r")
     assert cli.main(add_args(repo)) == 0

@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# Customer clone: the devops check first, then the secret scan moved to pre-push.gitleaks (same stdin). Fail closed.
+# The rules live in `sf-status devops hook`; this script only calls it and the chained hook.
+set -euo pipefail
+SF_STATUS="${SF_STATUS:-sf-status}"
+chained="$(dirname "$0")/pre-push.gitleaks"
+if ! command -v "$SF_STATUS" >/dev/null 2>&1; then
+  echo "pre-push: sf-status not found. Push aborted." >&2
+  exit 1
+fi
+if [ ! -x "$chained" ]; then
+  echo "pre-push: chained hook $chained is missing or not executable. Push aborted." >&2
+  exit 1
+fi
+input=$(mktemp)
+trap 'rm -f "$input"' EXIT
+cat >"$input"
+"$SF_STATUS" devops hook pre-push <"$input" || exit 1
+"$chained" "$@" <"$input" || exit 1

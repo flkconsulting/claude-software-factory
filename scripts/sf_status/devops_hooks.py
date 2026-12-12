@@ -59,10 +59,23 @@ def _is_ours(path: Path) -> bool:
         return False
 
 
+def _runs_gitleaks(path: Path) -> bool:
+    try:
+        return "gitleaks" in path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return False
+
+
+def _chainable(d: Path) -> bool:
+    """The existing pre-push is a secret-scan hook that can move to pre-push.gitleaks."""
+    p, g = d / "pre-push", d / "pre-push.gitleaks"
+    return p.is_file() and not _is_ours(p) and _runs_gitleaks(p) and not g.exists()
+
+
 def skipped(folder: Path) -> list[Path]:
     """Hooks in the clone that are not ours and therefore stay untouched."""
     d = _hooks_dir(folder)
-    return [d / n for n in HOOK_NAMES if (d / n).exists() and not _is_ours(d / n)]
+    return [d / n for n in HOOK_NAMES if (d / n).exists() and not _is_ours(d / n) and not (n == "pre-push" and _chainable(d))]
 
 
 def install(folder: Path) -> list[Path]:
@@ -70,11 +83,14 @@ def install(folder: Path) -> list[Path]:
     d = _hooks_dir(folder)
     d.mkdir(parents=True, exist_ok=True)
     done = []
+    if _chainable(d):  # the factory's secret scan keeps running: devops check first, then pre-push.gitleaks
+        (d / "pre-push").replace(d / "pre-push.gitleaks")
     for name in HOOK_NAMES:
         target = d / name
         if target.exists() and not _is_ours(target):
             continue
-        target.write_text((TEMPLATE_DIR / name).read_text(encoding="utf-8"), encoding="utf-8")
+        template = "pre-push-chained" if name == "pre-push" and (d / "pre-push.gitleaks").exists() else name
+        target.write_text((TEMPLATE_DIR / template).read_text(encoding="utf-8"), encoding="utf-8")
         target.chmod(target.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
         done.append(target)
     return done

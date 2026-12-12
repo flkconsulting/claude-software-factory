@@ -107,6 +107,87 @@ def test_install_keeps_foreign_hook(tmp_path):
     assert devops_hooks.skipped(repo) == [foreign]
 
 
+GITLEAKS_HOOK = "#!/bin/sh\n# gitleaks scan\ncat >/dev/null\nexit 0\n"
+
+
+def _gitleaks_repo(tmp_path, body=GITLEAKS_HOOK):
+    repo = make_repo(tmp_path)
+    hooks = repo / ".git" / "hooks"
+    hooks.mkdir(exist_ok=True)
+    (hooks / "pre-push").write_text(body)
+    (hooks / "pre-push").chmod(0o755)
+    return repo, hooks
+
+
+def test_install_chains_gitleaks_hook(tmp_path):
+    repo, hooks = _gitleaks_repo(tmp_path)
+    first = devops_hooks.install(repo)
+    assert (hooks / "pre-push.gitleaks").read_text() == GITLEAKS_HOOK
+    assert os.access(hooks / "pre-push.gitleaks", os.X_OK)
+    assert (hooks / "pre-push").read_text() == (TEMPLATES / "pre-push-chained").read_text()
+    assert os.access(hooks / "pre-push", os.X_OK)
+    assert hooks / "pre-push" in first
+    assert devops_hooks.skipped(repo) == []
+    assert devops_hooks.install(repo) == first  # idempotent
+    assert (hooks / "pre-push.gitleaks").read_text() == GITLEAKS_HOOK
+    assert (hooks / "pre-push").read_text() == (TEMPLATES / "pre-push-chained").read_text()
+    from sf_status import projects
+    assert projects.has_gitleaks_pre_push(repo)
+
+
+def test_install_does_not_overwrite_existing_chained(tmp_path):
+    repo, hooks = _gitleaks_repo(tmp_path)
+    (hooks / "pre-push.gitleaks").write_text("#!/bin/sh\n# other gitleaks\n")
+    devops_hooks.install(repo)
+    assert (hooks / "pre-push.gitleaks").read_text() == "#!/bin/sh\n# other gitleaks\n"
+    assert (hooks / "pre-push").read_text() == GITLEAKS_HOOK  # kept as foreign
+    assert devops_hooks.skipped(repo) == [hooks / "pre-push"]
+
+
+def _push(repo, stdin="refs/heads/x %s refs/heads/x %s\n" % ("a" * 40, NULL), sf_status=None):
+    env = dict(os.environ)
+    if sf_status:
+        env["SF_STATUS"] = sf_status
+    return subprocess.run([str(repo / ".git" / "hooks" / "pre-push"), "origin", "u"], input=stdin, text=True,
+                          capture_output=True, env=env)
+
+
+def _fake_sf(tmp_path, code):
+    f = tmp_path / "fake-sf"
+    f.write_text(f"#!/bin/sh\ncat > {tmp_path}/sf.in\nexit {code}\n")
+    f.chmod(0o755)
+    return str(f)
+
+
+def test_chained_hook_runs_both_with_same_stdin(tmp_path):
+    body = f"#!/bin/sh\n# gitleaks\ncat > {tmp_path}/gl.in\nexit 0\n"
+    repo, hooks = _gitleaks_repo(tmp_path, body)
+    devops_hooks.install(repo)
+    r = _push(repo, sf_status=_fake_sf(tmp_path, 0))
+    assert r.returncode == 0, r.stderr
+    line = "refs/heads/x %s refs/heads/x %s\n" % ("a" * 40, NULL)
+    assert (tmp_path / "sf.in").read_text() == line
+    assert (tmp_path / "gl.in").read_text() == line
+
+
+def test_chained_hook_either_failure_aborts(tmp_path):
+    repo, hooks = _gitleaks_repo(tmp_path, "#!/bin/sh\n# gitleaks\ncat >/dev/null\nexit 1\n")
+    devops_hooks.install(repo)
+    assert _push(repo, sf_status=_fake_sf(tmp_path, 0)).returncode != 0
+    (hooks / "pre-push.gitleaks").write_text("#!/bin/sh\n# gitleaks\ncat >/dev/null\nexit 0\n")
+    assert _push(repo, sf_status=_fake_sf(tmp_path, 1)).returncode != 0
+    assert _push(repo, sf_status=_fake_sf(tmp_path, 0)).returncode == 0
+
+
+def test_chained_hook_fails_closed(tmp_path):
+    repo, hooks = _gitleaks_repo(tmp_path)
+    devops_hooks.install(repo)
+    assert _push(repo, sf_status=str(tmp_path / "missing-sf")).returncode == 1
+    (hooks / "pre-push.gitleaks").unlink()
+    r = _push(repo, sf_status=_fake_sf(tmp_path, 0))
+    assert r.returncode == 1 and "missing" in r.stderr
+
+
 def test_cli_hook_install_reports_foreign(tmp_path, capsys):
     repo = make_repo(tmp_path)
     (repo / ".git" / "hooks").mkdir(exist_ok=True)

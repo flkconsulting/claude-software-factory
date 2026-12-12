@@ -148,13 +148,24 @@ def _hooks_dir(folder: Path) -> Path:
     return Path(folder) / ".git" / "hooks"
 
 
-def has_gitleaks_pre_push(folder: Path) -> bool:
-    hook = _hooks_dir(Path(folder)) / "pre-push"
+def _runs_gitleaks(hook: Path) -> bool:
     try:
         return hook.is_file() and os.access(hook, os.X_OK) and "gitleaks" in hook.read_text(
             encoding="utf-8", errors="replace")
     except OSError:
         return False
+
+
+def has_gitleaks_pre_push(folder: Path) -> bool:
+    hooks = _hooks_dir(Path(folder))
+    hook = hooks / "pre-push"
+    try:
+        chained = hook.is_file() and "devops hook" in hook.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False
+    if chained:  # the devops pre-push hands over to pre-push.gitleaks: that one must scan
+        return os.access(hook, os.X_OK) and _runs_gitleaks(hooks / "pre-push.gitleaks")
+    return _runs_gitleaks(hook)
 
 
 def check_train(p: Project) -> None:
