@@ -85,3 +85,77 @@ def test_collect_helper_reads_health(tmp_path):
     cfg = SimpleNamespace(role="main", state_dir=tmp_path)
     out = collect._devops_findings(cfg, proj(), tmp_path, NOW)
     assert [x.code for x in out] == ["devops-hand-edit"]
+
+
+def sp(expires=None):
+    return SimpleNamespace(pat_expires=expires, org="kunde-a", auth="service-principal")
+
+
+def test_cert_expiry_notice():
+    f = lambda d: checks.devops_findings(  # noqa: E731
+        proj(), sp(), [], TODAY, cert_expires=None if d is None else TODAY + timedelta(days=d))
+    soon, gone = f(10), f(-1)
+    assert [x.key for x in soon] == ["devops/cert-expiring"] and soon[0].level == "info"
+    assert [x.key for x in gone] == ["devops/cert-expired"] and gone[0].level == "warning"
+    assert soon[0].code == gone[0].code == "devops-access-expiring"
+    assert "certificate" in soon[0].text and "replace the credential file" in soon[0].text
+    assert f(30) == [] and f(None) == []
+    assert [x.key for x in f(14)] == ["devops/cert-expiring"]
+    # a pat project's token notice is unaffected
+    both = checks.devops_findings(proj(), st("2020-01-01"), [], TODAY, cert_expires=TODAY + timedelta(days=3))
+    assert sorted(x.key for x in both) == ["devops/access-expired", "devops/cert-expiring"]
+
+
+def test_waiting_notices_per_ticket():
+    fs = checks.devops_findings(proj(), st(None), [], TODAY, waiting=("T-12", "T-7"))
+    assert [x.key for x in fs] == ["devops/assess-waiting/T-12", "devops/assess-waiting/T-7"]
+    f = fs[0]
+    assert (f.code, f.level, f.title) == ("devops-assess-waiting", "info", "proj-a: T-12 waits for assessment")
+    assert f.text == ("proj-a: T-12 was tagged in Azure DevOps and has no assessment yet. Start an assessment "
+                      "strand; it posts the result with sf-status devops comment.")
+    assert checks.devops_findings(proj("manual"), None, [], TODAY, waiting=("T-12",)) == []
+
+
+def _write_tickets(tmp_path, states, mirrored=True):
+    from sf_status import devops_map, planning
+    p = Project(name="proj-a", title="Proj A", folder=str(tmp_path / "f"), ticket_source="azure-devops")
+    pdir = planning.planning_dir(p)
+    pdir.mkdir(parents=True)
+    rows = [planning.Ticket(nr=f"T-{n}", state=s, summary="Secret customer words") for n, s in states]
+    text = devops_map.render_tickets(rows, "2026-12-12T10:00:00Z")
+    if not mirrored:
+        text = text.split("\n\n", 1)[1]
+    (pdir / "TICKETS.md").write_text(text, encoding="utf-8")
+    return p
+
+
+def test_collect_waiting_only_new_tickets(tmp_path):
+    p = _write_tickets(tmp_path, [(3, "new"), (4, "assessed"), (5, "planned"), (6, "new")])
+    cfg = SimpleNamespace(role="main", state_dir=tmp_path)
+    out = collect._devops_findings(cfg, p, tmp_path, NOW)
+    assert [x.key for x in out] == ["devops/assess-waiting/T-3", "devops/assess-waiting/T-6"]
+    assert all("Secret" not in x.title + x.text for x in out)
+
+
+def test_collect_unmirrored_or_edited_file_has_no_waiting(tmp_path):
+    p = _write_tickets(tmp_path, [(3, "new")], mirrored=False)
+    cfg = SimpleNamespace(role="main", state_dir=tmp_path)
+    assert collect._devops_findings(cfg, p, tmp_path, NOW) == []
+    from sf_status import planning
+    q = _write_tickets(tmp_path / "x", [(3, "new")])
+    path = planning.planning_dir(q) / "TICKETS.md"
+    path.write_text(path.read_text().replace("Secret", "Edited"), encoding="utf-8")
+    assert collect._devops_findings(cfg, q, tmp_path, NOW) == []
+
+
+def test_collect_passes_cert_only_for_service_principal(tmp_path, monkeypatch):
+    from sf_status import devops_auth
+    seen = []
+    monkeypatch.setattr(devops_auth, "cert_expires", lambda path: seen.append(path) or TODAY + timedelta(days=2))
+    sett = SimpleNamespace(pat_expires=None, org="kunde-a", auth="service-principal", credential=tmp_path / "c.pem")
+    monkeypatch.setattr(devops_cli, "_settings_of", lambda project: sett)
+    cfg = SimpleNamespace(role="main", state_dir=tmp_path)
+    assert [x.key for x in collect._devops_findings(cfg, proj(), tmp_path, NOW)] == ["devops/cert-expiring"]
+    sett.auth = "pat"
+    assert collect._devops_findings(cfg, proj(), tmp_path, NOW) == []
+    assert seen == [tmp_path / "c.pem"]

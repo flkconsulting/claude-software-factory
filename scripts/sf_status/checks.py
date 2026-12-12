@@ -215,7 +215,8 @@ FAILED_RUNS = 3
 
 
 def devops_findings(project: Project, settings, mirror_notes: list[str], today: date,
-                    pull_failures: int = 0, wake_failures: int = 0) -> list[Finding]:
+                    pull_failures: int = 0, wake_failures: int = 0, cert_expires: date | None = None,
+                    waiting: tuple[str, ...] = ()) -> list[Finding]:
     """Notices of an azure-devops project: expiring access, hand-edited mirror, repeated pull failures.
 
     Fixed words and the project name only. The caller runs this on the main server only."""
@@ -236,6 +237,18 @@ def devops_findings(project: Project, settings, mirror_notes: list[str], today: 
                 "warning" if expired else "info", f"{name}: devops access " + ("expired" if expired else "expires soon"),
                 f"{name}: the Azure DevOps access token " + ("has expired" if expired else "expires within 14 days")
                 + ". Renew it and update the project's devops settings."))
+    if cert_expires is not None:
+        days = (cert_expires - today).days
+        if days <= EXPIRY_DAYS:
+            expired = days < 0
+            out.append(Finding(
+                "devops/cert-expired" if expired else "devops/cert-expiring", "devops-access-expiring",
+                "warning" if expired else "info",
+                f"{name}: devops certificate " + ("expired" if expired else "expires soon"),
+                f"{name}: the certificate of the Azure DevOps service principal "
+                + ("has expired" if expired else "expires within 14 days")
+                + ". Create a new certificate, give the customer the public part for the app registration, "
+                "then replace the credential file."))
     if "hand-edit" in mirror_notes:
         out.append(Finding("devops/hand-edit", "devops-hand-edit", "info", f"{name}: tickets edited by hand",
                            f"{name}: planning/TICKETS.md was edited by hand, so the mirror writes nothing. "
@@ -244,6 +257,11 @@ def devops_findings(project: Project, settings, mirror_notes: list[str], today: 
         out.append(Finding("devops/pull-failed", "devops-pull-failed", "warning", f"{name}: devops pull failing",
                            f"{name}: the last {FAILED_RUNS} Azure DevOps pulls failed. "
                            "Check the access and the network; see run.log."))
+    for nr in waiting:
+        out.append(Finding(f"devops/assess-waiting/{nr}", "devops-assess-waiting", "info",
+                           f"{name}: {nr} waits for assessment",
+                           f"{name}: {nr} was tagged in Azure DevOps and has no assessment yet. "
+                           "Start an assessment strand; it posts the result with sf-status devops comment."))
     return out
 
 

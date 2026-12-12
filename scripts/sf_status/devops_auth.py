@@ -5,6 +5,7 @@ import json
 import subprocess
 import urllib.parse
 import uuid
+from datetime import date, datetime
 from pathlib import Path
 from typing import Callable
 
@@ -27,6 +28,15 @@ def _openssl(cmd: list[str], data: bytes | None = None) -> bytes:
     except (OSError, subprocess.SubprocessError):
         # never include stderr: it may echo key material
         raise DevopsError(f"sign-in failed: openssl {cmd[1]} did not succeed") from None
+
+
+def cert_expires(path: Path) -> date | None:
+    """Expiry date of the certificate in the credential file; None on any failure. Never exposes file content."""
+    try:
+        out = _openssl(["openssl", "x509", "-enddate", "-noout", "-in", str(path)]).decode("ascii").strip()
+        return datetime.strptime(out.removeprefix("notAfter=").replace("  ", " "), "%b %d %H:%M:%S %Y GMT").date()
+    except (DevopsError, ValueError, UnicodeDecodeError):
+        return None
 
 
 def _assertion(s: DevopsSettings, now: float) -> str:

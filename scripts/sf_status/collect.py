@@ -81,17 +81,31 @@ _save_json = events.save_json
 def _devops_findings(cfg, project: Project, state_dir: Path, when: datetime) -> list[checks.Finding]:
     """Board notices of an azure-devops project; never raises (a broken setting only drops the notices)."""
     try:
-        from . import devops_cli, devops_pull
+        from . import devops_auth, devops_cli, devops_map, devops_pull, planning
         try:
             settings = devops_cli._settings_of(project)
         except ValueError:
             settings = None
         health = devops_pull.load_health(state_dir, project.name)
+        cert = (devops_auth.cert_expires(settings.credential)
+                if settings is not None and settings.auth == "service-principal" else None)
         return checks.devops_findings(project, settings, health["notes"], when.date(), health["pull_failures"],
-                                       devops_pull.load_wake_failures(state_dir, project.name))
+                                       devops_pull.load_wake_failures(state_dir, project.name), cert,
+                                       _waiting_tickets(project, devops_map, planning))
     except Exception as e:
         _log(state_dir, f"devops notices {project.name} failed: {type(e).__name__}")
         return []
+
+
+def _waiting_tickets(project: Project, devops_map, planning) -> tuple[str, ...]:
+    """T-numbers of the mirrored TICKETS.md rows in state new; empty unless the file carries the mirror header."""
+    try:
+        text = (planning.planning_dir(project) / "TICKETS.md").read_text(encoding="utf-8")
+    except OSError:
+        return ()
+    if devops_map.inspect_file(text)[0] != "ok":
+        return ()
+    return tuple(t.nr for t in planning.parse_tickets(text).rows if t.state == "new")
 
 
 def _iso(ts: float) -> str:

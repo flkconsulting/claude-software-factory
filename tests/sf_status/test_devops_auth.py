@@ -130,3 +130,24 @@ def test_git_credential_requires_main(tmp_path, monkeypatch):
     with pytest.raises(SystemExit) as e:
         devops_cli.run(args)
     assert e.value.code == 2
+
+
+def test_cert_expires_parses_enddate(tmp_path, monkeypatch):
+    from datetime import date
+    calls = []
+
+    def run(cmd, **kw):
+        calls.append(cmd)
+        return SimpleNamespace(returncode=0, stdout=b"notAfter=Jan 11 12:00:00 2027 GMT\n", stderr=b"")
+    monkeypatch.setattr(subprocess, "run", run)
+    assert devops_auth.cert_expires(tmp_path / "c.pem") == date(2027, 1, 11)
+    assert calls[0][:4] == ["openssl", "x509", "-enddate", "-noout"]
+
+
+def test_cert_expires_none_on_any_failure(tmp_path, monkeypatch):
+    def boom(cmd, **kw):
+        raise subprocess.CalledProcessError(1, cmd, stderr=b"PRIVATE KEY")
+    monkeypatch.setattr(subprocess, "run", boom)
+    assert devops_auth.cert_expires(tmp_path / "c.pem") is None
+    monkeypatch.setattr(subprocess, "run", lambda cmd, **kw: SimpleNamespace(returncode=0, stdout=b"junk", stderr=b""))
+    assert devops_auth.cert_expires(tmp_path / "c.pem") is None
