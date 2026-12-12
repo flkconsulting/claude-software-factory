@@ -1,0 +1,111 @@
+"""Azure DevOps settings of a project (Project.devops): parsing and validation, no network."""
+import os
+from dataclasses import dataclass, field
+from datetime import date, timedelta
+from pathlib import Path
+
+AUTHS = ("service-principal", "pat")
+PAT_MAX_DAYS = 90
+
+# Boards priority (1-4) -> rank, per work item kind (spec section 5)
+DEFAULT_RANK_MAP = {
+    "bug": {"1": "critical", "2": "high", "3": "normal", "4": "normal"},
+    "feature": {"1": "high", "2": "high", "3": "normal", "4": "low"},
+}
+# Boards state -> state of the mirror; the states set by the factory itself are not mapped here
+DEFAULT_STATE_MAP = {
+    "New": "new",
+    "Active": "planned",
+    "Resolved": "in-train",
+    "Closed": "shipped",
+    "Removed": "rejected",
+}
+
+
+@dataclass(frozen=True)
+class DevopsSettings:
+    org: str
+    project: str
+    repo: str
+    auth: str
+    credential: Path
+    tenant: str
+    client_id: str
+    owner_id: str
+    customer_reviewer: str
+    language: str
+    tag: str
+    interval_minutes: int
+    pat_expires: str | None
+    rank_map: dict = field(default_factory=lambda: {k: dict(v) for k, v in DEFAULT_RANK_MAP.items()})
+    state_map: dict = field(default_factory=lambda: dict(DEFAULT_STATE_MAP))
+    iteration_root: str = ""
+    source_label: str = "Kunde A, Boards"
+
+
+def _text(d: dict, key: str, default: str | None = None) -> str:
+    value = d.get(key, default)
+    if value is None:
+        raise ValueError(f"devops.{key} is required")
+    if not isinstance(value, str) or (not value.strip() and default is None):
+        raise ValueError(f"devops.{key} must be a non-empty string")
+    return value
+
+
+def _inside(path: Path, folder: Path) -> bool:
+    try:
+        Path(os.path.realpath(path)).relative_to(os.path.realpath(folder))
+        return True
+    except ValueError:
+        return False
+
+
+def parse(d: dict, home: Path, folder: Path | None = None, today: date | None = None) -> DevopsSettings:
+    """Validate a devops dict; ValueError names the field. Does not read the credential's content."""
+    if not isinstance(d, dict):
+        raise ValueError("devops settings must be an object")
+    auth = d.get("auth", "service-principal")
+    if auth not in AUTHS:
+        raise ValueError(f"devops.auth must be one of {', '.join(AUTHS)}")
+    cred_text = _text(d, "credential")
+    cred = Path(cred_text)
+    if cred_text == "~" or cred_text.startswith("~/"):
+        cred = Path(home) / cred_text[2:]
+    if not cred.is_absolute():
+        raise ValueError("devops.credential must be an absolute path (or start with ~/)")
+    if folder is not None and _inside(cred, Path(folder)):
+        raise ValueError("devops.credential must lie outside the project folder (the repository)")
+    try:
+        mode = cred.stat().st_mode & 0o777
+    except OSError:
+        raise ValueError(f"devops.credential {cred} is not readable") from None
+    if mode != 0o600:
+        raise ValueError(f"devops.credential {cred} must have mode 600, not {mode:o}")
+    interval = d.get("interval_minutes", 10)
+    if not isinstance(interval, int) or isinstance(interval, bool) or interval < 1:
+        raise ValueError("devops.interval_minutes must be a whole number of at least 1")
+    pat_expires = d.get("pat_expires")
+    if auth == "pat":
+        if not isinstance(pat_expires, str):
+            raise ValueError("devops.pat_expires (YYYY-MM-DD) is required with auth pat")
+        try:
+            expires = date.fromisoformat(pat_expires)
+        except ValueError:
+            raise ValueError("devops.pat_expires must be a valid date YYYY-MM-DD") from None
+        if expires > (today or date.today()) + timedelta(days=PAT_MAX_DAYS):
+            raise ValueError(f"devops.pat_expires must be at most {PAT_MAX_DAYS} days ahead")
+    elif pat_expires is not None and not isinstance(pat_expires, str):
+        raise ValueError("devops.pat_expires must be a string")
+    rank_map = d.get("rank_map", DEFAULT_RANK_MAP)
+    state_map = d.get("state_map", DEFAULT_STATE_MAP)
+    if not isinstance(rank_map, dict):
+        raise ValueError("devops.rank_map must be an object")
+    if not isinstance(state_map, dict):
+        raise ValueError("devops.state_map must be an object")
+    return DevopsSettings(
+        org=_text(d, "org"), project=_text(d, "project"), repo=_text(d, "repo"), auth=auth,
+        credential=cred, tenant=_text(d, "tenant", ""), client_id=_text(d, "client_id", ""),
+        owner_id=_text(d, "owner_id"), customer_reviewer=_text(d, "customer_reviewer", ""),
+        language=_text(d, "language", "de"), tag=_text(d, "tag", "FLK-bewerten"),
+        interval_minutes=interval, pat_expires=pat_expires, rank_map=rank_map, state_map=state_map,
+        iteration_root=_text(d, "iteration_root", ""), source_label=_text(d, "source_label", "Kunde A, Boards"))

@@ -8,7 +8,7 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from . import effects, events
+from . import devops_settings, effects, events
 
 NAME_RE = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 # state keys of markers/wake.json that a valid project name could equal (see wake.STATE_KEYS)
@@ -20,6 +20,8 @@ TIME_RE = re.compile(r"([01][0-9]|2[0-3]):([0-5][0-9])", re.ASCII)  # use fullma
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 PORTS_RE = re.compile(r"(\d{1,5})-(\d{1,5})", re.ASCII)  # use fullmatch
 SETTING_KEYS = ("docker_prefix", "ports", "budget_usd_day")
+TICKET_SOURCES = ("manual", "azure-devops")
+SOURCE_KEYS = ("ticket_source", "devops")
 
 
 class ProjectError(Exception):
@@ -44,6 +46,8 @@ class Project:
     docker_prefix: str = ""
     ports: str = ""  # "A-B", the port range the project's containers may use
     budget_usd_day: float | None = None
+    ticket_source: str = "manual"  # manual | azure-devops
+    devops: dict = field(default_factory=dict)  # settings of azure-devops, see devops_settings.parse
 
 
 def _file(state_dir: Path) -> Path:
@@ -81,6 +85,10 @@ def _from_dict(d: dict) -> Project:
     if p.budget_usd_day is not None and (
             not isinstance(p.budget_usd_day, (int, float)) or isinstance(p.budget_usd_day, bool)):
         raise ValueError("budget_usd_day must be a number")
+    if p.ticket_source not in TICKET_SOURCES:
+        raise ValueError(f"ticket_source must be one of {', '.join(TICKET_SOURCES)}")
+    if not isinstance(p.devops, dict):
+        raise ValueError("devops must be an object")
     return p
 
 
@@ -208,6 +216,18 @@ def check_settings(p: Project, others: list[Project]) -> None:
         raise ProjectError("budget must be a finite number above 0 (USD per day)")
 
 
+def check_devops(p: Project) -> None:
+    """With ticket source azure-devops the settings must be complete and safe (nothing is read from the credential)."""
+    if p.ticket_source != "azure-devops":
+        return
+    if not p.devops:
+        raise ProjectError("ticket source azure-devops needs devops settings (--devops-json <file>)")
+    try:
+        devops_settings.parse(p.devops, Path.home(), folder=Path(p.folder))
+    except ValueError as e:
+        raise ProjectError(str(e)) from None
+
+
 def check_folder_root(folder: Path, root: Path) -> None:
     """The folder must lie below <root>/<company>, not be the root itself or outside it."""
     try:
@@ -241,6 +261,7 @@ def check(project: Project, existing: list[Project]) -> None:
         raise ProjectError("supervisor yes needs the human approval quoted verbatim (--approval-quote)")
     check_train(project)
     check_settings(project, existing)
+    check_devops(project)
     if not has_gitleaks_pre_push(folder):
         raise ProjectError("the repository has no executable pre-push hook containing gitleaks "
                            "(core.hooksPath or .git/hooks); install scripts/git-hooks/pre-push "
@@ -255,17 +276,20 @@ def add(state_dir: Path, project: Project) -> None:
 
 
 def update(state_dir: Path, name: str, changes: dict) -> Project:
-    """Change the train, docker prefix, port range or budget of a registered project."""
+    """Change the train, docker prefix, port range, budget or ticket source of a registered project."""
     items = load_strict(state_dir)
     old = next((p for p in items if p.name == name), None)
     if old is None:
         raise ProjectError(f"project {name!r} is not registered")
-    extra = set(changes) - set(TRAIN_KEYS) - set(SETTING_KEYS)
+    extra = set(changes) - set(TRAIN_KEYS) - set(SETTING_KEYS) - set(SOURCE_KEYS)
     if extra:
         raise ProjectError(f"cannot change {', '.join(sorted(extra))}")
     new = replace(old, **changes)
     check_train(new)
     check_settings(new, [p for p in items if p.name != name])
+    if new.ticket_source not in TICKET_SOURCES:
+        raise ProjectError(f"ticket source must be one of {', '.join(TICKET_SOURCES)}")
+    check_devops(new)
     _save(state_dir, [new if p.name == name else p for p in items])
     return new
 

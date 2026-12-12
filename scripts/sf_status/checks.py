@@ -15,7 +15,7 @@ from .projects import SYSTEM_STRAND, Project
 MARKER = "tickets.json"
 KINDS = ("bug", "feature")
 RANKS = {"bug": ("critical", "high", "normal"), "feature": ("high", "normal", "low")}
-EFFORTS = ("S", "M", "L", "")
+EFFORTS = ("S", "M", "L", "XL", "")
 TICKET_STATES = ("new", "assessed", "planned", "in-progress", "in-train", "shipped", "deferred", "rejected")
 NEEDS_VERSION = ("planned", "in-progress", "in-train", "shipped")
 UNPLANNED = ("new", "assessed")
@@ -32,7 +32,7 @@ TEXTS = {
     "number-duplicate": "ticket number is used by more than one row",
     "kind-unknown": "kind is not bug or feature",
     "rank-unknown": "rank is not valid for this kind",
-    "effort-unknown": "effort is not S, M or L",
+    "effort-unknown": "effort is not S, M, L or XL",
     "state-unknown": "state is not a known ticket state",
     "since-invalid": "since is not a date of the form YYYY-MM-DD",
     "version-missing": "version is empty although the state needs one",

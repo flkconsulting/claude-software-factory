@@ -461,3 +461,69 @@ def test_strand_for_path(tmp_path):
     assert projects.strand_for_path(ps, tmp_path / "app" / "sub") is None
     assert projects.strand_for_path(ps, tmp_path / "app-S_1") is None
     assert projects.strand_for_path(ps, tmp_path / "elsewhere-s1") is None
+
+
+def _devops_file(tmp_path, mode=0o600):
+    f = tmp_path / "secrets" / "kunde-a.key"
+    f.parent.mkdir(exist_ok=True)
+    f.write_text("x")
+    f.chmod(mode)
+    return f
+
+
+def _devops(tmp_path, **kw):
+    return {"org": "kunde-a", "project": "proj-a", "repo": "proj-a", "owner_id": "u-1",
+            "credential": str(_devops_file(tmp_path)), **kw}
+
+
+def test_default_source_is_manual(env):
+    p = projects._from_dict({"name": "proj-a", "title": "A", "folder": "/home/user/proj-a"})
+    assert (p.ticket_source, p.devops) == ("manual", {})
+    (env / "projects.json").write_text(json.dumps({"projects": [{"name": "proj-a", "title": "A", "folder": "/x"}]}))
+    assert projects.load(env)[0].ticket_source == "manual"
+
+
+def test_invalid_source_refused():
+    with pytest.raises(ValueError, match="ticket_source"):
+        projects._from_dict({"name": "proj-a", "title": "A", "folder": "/home/user/proj-a", "ticket_source": "jira"})
+
+
+def test_devops_requires_settings(env, tmp_path):
+    repo = make_repo(tmp_path / "proj-a")
+    with pytest.raises(ProjectError, match="devops"):
+        projects.add(env, proj(repo, ticket_source="azure-devops"))
+    bad = _devops(tmp_path)
+    del bad["org"]
+    with pytest.raises(ProjectError, match="org"):
+        projects.add(env, proj(repo, ticket_source="azure-devops", devops=bad))
+    loose = _devops(tmp_path)
+    Path(loose["credential"]).chmod(0o644)
+    with pytest.raises(ProjectError, match="600"):
+        projects.add(env, proj(repo, ticket_source="azure-devops", devops=loose))
+    inside = repo / "key"
+    inside.write_text("x")
+    inside.chmod(0o600)
+    with pytest.raises(ProjectError, match="outside"):
+        projects.add(env, proj(repo, ticket_source="azure-devops", devops=_devops(tmp_path, credential=str(inside))))
+    projects.add(env, proj(repo, ticket_source="azure-devops", devops=_devops(tmp_path)))
+    assert projects.load_strict(env)[0].ticket_source == "azure-devops"
+
+
+def test_manual_with_devops_dict_not_validated(env, tmp_path):
+    repo = make_repo(tmp_path / "proj-a")
+    projects.add(env, proj(repo, devops={"junk": 1}))
+
+
+def test_project_set_ticket_source_and_devops_file(env, tmp_path, capsys):
+    assert cli.main(add_args(make_repo(tmp_path / "proj-a"), "proj-a")) == 0
+    cfg = tmp_path / "devops.json"
+    cfg.write_text(json.dumps(_devops(tmp_path)))
+    assert cli.main(["project", "set", "--project", "proj-a", "--ticket-source", "azure-devops"]) == 1
+    assert "devops" in capsys.readouterr().err
+    assert cli.main(["project", "set", "--project", "proj-a", "--ticket-source", "azure-devops",
+                     "--devops-json", str(cfg)]) == 0
+    (p,) = projects.load_strict(env)
+    assert p.ticket_source == "azure-devops" and p.devops["org"] == "kunde-a"
+    assert cli.main(["project", "set", "--project", "proj-a", "--ticket-source", "manual"]) == 0
+    assert projects.load_strict(env)[0].ticket_source == "manual"
+    assert cli.main(["project", "set", "--project", "proj-a", "--devops-json", str(tmp_path / "none.json")]) == 1

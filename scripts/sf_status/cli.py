@@ -862,6 +862,19 @@ def _setting_changes(args) -> dict:
     return out
 
 
+def _source_changes(args) -> dict:
+    """Ticket source and devops settings (read from a file, not inline, to keep them out of the shell history)."""
+    out: dict = {}
+    if getattr(args, "ticket_source", None) is not None:
+        out["ticket_source"] = args.ticket_source
+    if getattr(args, "devops_json", None) is not None:
+        data = json.loads(Path(args.devops_json).expanduser().read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            raise ValueError("devops json must contain an object")
+        out["devops"] = data
+    return out
+
+
 def _add_project(sub) -> None:
     p = sub.add_parser("project", help="register, remove or list projects")
     ps = p.add_subparsers(dest="project_command", required=True)
@@ -881,6 +894,8 @@ def _add_project(sub) -> None:
     st.add_argument("--project", required=True)
     _train_options(st)
     _setting_options(st, clearable=True)
+    st.add_argument("--ticket-source", choices=projects.TICKET_SOURCES, help="where the tickets come from")
+    st.add_argument("--devops-json", help="file with the azure-devops settings (JSON object)")
     r = ps.add_parser("remove", help="unregister a project (its event file stays)")
     r.add_argument("name")
     ps.add_parser("list", help="list registered projects")
@@ -903,10 +918,10 @@ def _run_project(args) -> int:
                 never_touch=[x.strip() for x in args.never_touch.split(",") if x.strip()],
                 **_train_changes(args), **_setting_changes(args)))
         elif args.project_command == "set":
-            changes = {**_train_changes(args), **_setting_changes(args)}
+            changes = {**_train_changes(args), **_setting_changes(args), **_source_changes(args)}
             if not changes:
                 print("sf-status: project set needs at least one option (--train, --train-day, "
-                      "--train-time, --train-tz, --train-skip, --docker-prefix, --ports, --budget-usd-day, --clear-budget)",
+                      "--train-time, --train-tz, --train-skip, --docker-prefix, --ports, --budget-usd-day, --clear-budget, --ticket-source, --devops-json)",
                       file=sys.stderr)
                 return 2
             projects.update(state_dir, args.project, changes)
@@ -921,6 +936,8 @@ def _run_project(args) -> int:
                     line += f"\tdocker={p.docker_prefix}"
                 if p.ports:
                     line += f"\tports={p.ports}"
+                if p.ticket_source != "manual":
+                    line += f"\tsource={p.ticket_source}"
                 if p.budget_usd_day is not None:
                     line += f"\tbudget={p.budget_usd_day:g}"
                 print(line)

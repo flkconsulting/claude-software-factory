@@ -40,7 +40,7 @@ def run(t, releases=rel(V), hours=24):
     ([T(nr="3")], "number-invalid"),
     ([T(kind="task")], "kind-unknown"),
     ([T(kind="bug", rank="low")], "rank-unknown"),
-    ([T(effort="XL")], "effort-unknown"),
+    ([T(effort="XXL")], "effort-unknown"),
     ([T(state="open")], "state-unknown"),
     ([T(since="yesterday")], "since-invalid"),
     ([T(since="2026-13-45")], "since-invalid"),
