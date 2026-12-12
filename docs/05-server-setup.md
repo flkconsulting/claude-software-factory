@@ -507,6 +507,95 @@ sf-status backport --project <name> --version <version>
 
 `sf-status tickets` prints one JSON line per ticket (the project and all ticket columns); `--train` keeps only tickets whose version carries that train date in `RELEASES.md`. It exits 0 also when there are no files, 1 for an unknown project and 2 for a bad date. `sf-status backport` prints one JSON line per missing commit (`version`, `line`, `commit`) and exits 1 when something is missing, 0 when nothing is, and 2 when the project or the version is unknown or not checkable (one line `sf-status: ...` on stderr). A release step can use it as a precondition.
 
+## Azure DevOps
+
+A project can take its tickets (project setting `ticket_source`, default `manual`, other value `azure-devops`) from the customer's Azure DevOps (Boards and Repos) instead of a hand-kept `TICKETS.md`. This is a second way next to the manual one, not a replacement: a project without the setting works unchanged. Variant B only, and only on the main server (role `main`); the access lives only there. Commands on another role exit 2.
+
+The factory mirrors the tickets, posts assessments as comments and opens pull requests. It never changes fields, never sets priority or iteration and never completes or merges a pull request. Checks, train list and wave plan work on the mirrored `TICKETS.md` exactly as on a manual one.
+
+### Account and rights at the customer
+
+- **Service principal (default, `auth` `service-principal`):** an app registration in the customer's Entra ID, added in the customer's Azure DevOps as a service principal with the Basic access level. It signs in with a certificate that exists only on our main server.
+- **Fallback (`auth` `pat`):** if no service principal is possible, a user "FLK Agent" with an organisation-bound PAT. Scopes: Work Items Read & Write, Code Read & Write, Build Read. Lifetime at most 90 days; `pat_expires` (`YYYY-MM-DD`) is required and may lie at most 90 days ahead.
+- **Rights of the account:** view work items and "Edit work item comments in this node" only (no field changes); Contribute and Contribute to pull requests in the repo; Build read. Inherited rights from the Contributors group, above all "Edit work items in this node", are set to Deny. The real limit is these narrow rights, not the file permissions on our side.
+- **Branch policy on `main` (customer):** only by pull request, at least one reviewer, no self-approval, votes reset on a new push. The number of reviewers is the customer's decision.
+- **IP release:** if the customer has Conditional Access with an IP restriction for non-interactive access, our server IPs must be released (also for service principal, PAT and REST).
+
+### Setting up
+
+1. Put the credential outside any repository with mode 600, for example `~/.claude/software-factory/devops/proj-a.cert` (a PEM file with the private key and the certificate for the service principal, or the PAT as the only content of the file). Settings are refused if the file lies inside the project folder, is unreadable or has another mode.
+2. Copy `templates/server/devops-project.json` to a private place outside the repo and fill it in. Fields: `org`, `project`, `repo`, `auth`, `credential`, `tenant` and `client_id` (with `service-principal`), `owner_id` (identity ID of the owner; his vote is the approval for publishing), `customer_reviewer` (identity ID, set when a PR is published), `language` (`de` or `en`, default `de`; the language of the assessment headings), `tag` (default `FLK-bewerten`), `interval_minutes` (default 10), optional `rank_map`, `state_map`, `iteration_root`, `source_label`, and `pat_expires` with `pat`.
+3. Register it: `sf-status project set --project proj-a --ticket-source azure-devops --devops-json <file>` (also possible with `project add`). The settings are validated at once. The way back is `--ticket-source manual`; the mirrored file then stays as a normal `TICKETS.md`.
+4. Set the git credential helper in the customer clone so that `git` uses the token instead of a stored password: `git config credential.https://dev.azure.com.helper '!sf-status devops git-credential --project proj-a'`. The helper answers `get` for `dev.azure.com` with the user `flk-agent` and a fresh token; `store` and `erase` do nothing.
+5. Install the hooks: `sf-status devops hook install --folder <customer-clone>` (see "Hooks in the customer clone").
+
+### Mirror: pull
+
+The cron run (`sf-status run`) pulls every `azure-devops` project every `interval_minutes`; by hand: `sf-status devops pull --project proj-a [--force]`. Selected are the work items with the tag `FLK-bewerten` (the owner sets it after the talk with the customer) plus all already mirrored ones. Nothing is pushed to us; Azure DevOps cannot reach our servers.
+
+- `planning/TICKETS.md` is written with a first line `<!-- mirrored from Azure DevOps, do not edit; hash:... -->`. `nr` is `T-<Boards ID>`; `kind`: Bug is `bug`, anything else `feature`; `version` is the last part of the iteration path and must read `X.Y.Z`; `effort` is the size (S, M, L, XL) of the latest assessment comment.
+- Priority to rank (default, per project in `rank_map`): bug 1 `critical`, 2 `high`, 3 and 4 `normal`; feature 1 and 2 `high`, 3 `normal`, 4 `low`.
+- Boards state to state (default, per project in `state_map`): New `new`, Active `planned`, Resolved `in-train`, Closed `shipped`, Removed `rejected`. The states `in-progress`, `in-train` and `shipped` of the factory are kept in its own store and mixed in when the file is written; set one with `sf-status devops state T-<id> <state> --project proj-a`. Boards stays untouched.
+- **Hand edit:** a mirrored `TICKETS.md` that was changed by hand is not overwritten. Pull writes nothing and exits 3 until `--force` is given. The board shows the notice `devops-hand-edit`.
+- Exit codes of `devops pull`: 0 ok, 1 network or API error, 2 settings or project problem, 3 hand edit.
+
+### Notices
+
+Raised by the cron run for `azure-devops` projects (the state of the pulls is in `<state_dir>/devops/<project>.health.json`):
+
+- `devops-access-expiring`: 14 days before `pat_expires`, and again as a warning once it has passed. Renew the PAT and update the settings.
+- `devops-hand-edit`: the mirrored `TICKETS.md` was edited by hand.
+- `devops-pull-failed`: the last 3 pulls in a row failed (warning). Check access and network; the reason is in `run.log`.
+
+### Assessment comment
+
+`sf-status devops comment T-<id> <file> --project proj-a` posts the assessment as a new comment; an old comment is never changed. The file is Markdown with exactly four `##` sections in this order, in the project language: German `Verst?ndnis`, `L?sungsweg`, `Risiken`, `Aufwand` (write the `?` as the German umlauts a and o with diaeresis; this file keeps to ASCII); English `Understanding`, `Approach`, `Risks`, `Effort`. The effort section names the size S, M, L or XL. The adapter adds a note that the comment comes from the FLK agents. A rejected file sends nothing and lists the reasons (exit 1); exit 2 means an unknown ticket, unreadable file or wrong settings.
+
+The same internals filter applies to everything the customer sees (comments, PR title and description, thread replies, commit messages, branch names). It blocks hours and minutes, days or weeks in estimate wording, paths under `planning/`, D-, Q- and F-numbers, model names, token and cost information.
+
+### Pull requests
+
+```bash
+sf-status devops pr create --project proj-a --source <branch> --ticket T-<id> --title <title> --body-file <file>
+sf-status devops pr status <pr-id> --project proj-a
+sf-status devops pr publish <pr-id> --project proj-a
+sf-status devops pr reply <pr-id> <thread-id> <file> --project proj-a
+```
+
+Review flow:
+
+1. An agent creates the PR as a **draft** to `main`; the title gets `AB#<id>` (link to the ticket). The customer is not asked to review.
+2. The owner reviews and votes. `pr publish` only goes ahead with the owner's vote 5 (approved with suggestions) or 10 (approved), recognised by `owner_id`; a vote of another identity does not count.
+3. Then the PR leaves draft and the customer reviewer is entered, who is thereby asked to review.
+4. The agents answer review comments and pipeline failures with new commits in the same PR and with `pr reply`. `pr status` prints the votes, the open threads and the pipeline result.
+5. A new push resets the votes (branch policy of the customer). The owner then has to vote again before anything is published; this applies after every rework.
+6. The customer or the owner completes the PR, never the factory.
+
+Exit codes of `devops pr`: 0 ok, 1 refused or failed (for example no approval, internals found), 2 usage, settings or unknown target.
+
+### Hooks in the customer clone
+
+`sf-status devops hook install --folder <customer-clone>` installs `commit-msg` and `pre-push` (templates in `templates/server/devops-hooks/`). They call `sf-status devops hook commit-msg|pre-push`, which check commit messages and branch names against the internals filter. Hooks of other origin are kept and reported (`kept foreign hook`); the check is not active for them. The hooks fail closed: if `sf-status` is missing, the commit or push is aborted. Exit 2: the folder is not a git clone.
+
+### Customer checklist (first talk, before the start)
+
+- [ ] App registration (service principal) in the Entra ID, added in Azure DevOps with the Basic access level; our certificate stored.
+- [ ] Rights as above, inherited Contributors rights on Deny.
+- [ ] If no service principal is possible: user "FLK Agent" and the PAT policy (maximum lifetime) clarified.
+- [ ] IP release, if Conditional Access is active.
+- [ ] Branch policy on `main` (PR only, no self-approval, reset votes on a new push); the customer decides the number of reviewers.
+- [ ] Customer reviewer named.
+- [ ] Tag `FLK-bewerten` agreed.
+- [ ] Iterations kept as versions `X.Y.Z`.
+- [ ] AVV (data processing agreement) concluded before the start: customer code and tickets lie on our servers and go to Anthropic.
+
+### Limits
+
+- The internals filter does not catch numbers written as words ("zwei Stunden"); days and weeks only count in estimate wording ("Aufwand 3 Tage"). The care of the owner and the narrow rights of the account remain the real protection.
+- The credential file is readable by the agents on the server; they use it only through the adapter and the credential helper, never in logs, comments or error messages. There is no hard separation.
+- Not yet verified live: the git credential helper with a service-principal token. The check in the test organisation is open.
+- Only the main server; no webhooks (the pull is polled).
+
 ## Release train
 
 A project can run a weekly release train (variant B only, default off). Once a week the supervisor asks which version goes onto the test environment; after the answer a strand builds it. The train needs `--supervisor yes`.

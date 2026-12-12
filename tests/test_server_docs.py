@@ -144,3 +144,31 @@ def test_changelog_0_12_0_mentions_workbench():
     section = text.split("## [0.12.0]", 1)[1].split("\n## [", 1)[0]
     assert "### Added" in section and "### Changed" in section
     assert "orkbench" in section and "75" in section
+
+
+def test_devops_doc_mentions_commands():
+    text = (ROOT / "docs" / "05-server-setup.md").read_text(encoding="utf-8")
+    for needle in ("ticket_source", "devops pull", "devops comment", "devops pr publish", "git-credential",
+                   "FLK-bewerten", "AVV", "devops hook install", "devops-access-expiring", "devops-hand-edit",
+                   "devops-pull-failed", "--force", "Customer checklist", "Limits"):
+        assert needle in text, needle
+    assert re.search(r"^## Azure DevOps$", text, re.M)
+    assert text.index("## Tickets") < text.index("## Azure DevOps") < text.index("## Release train")
+
+
+def test_devops_project_template_is_valid_json():
+    import json
+    raw = (ROOT / "templates" / "server" / "devops-project.json").read_text(encoding="utf-8")
+    assert "{{" not in raw
+    data = json.loads(raw)
+    for key in ("org", "project", "repo", "auth", "credential", "tenant", "client_id", "owner_id"):
+        assert key in data, key
+    assert "<tenant-id>" in raw and "<client-id>" in raw and "kunde-a" in raw
+
+
+def test_planning_templates_mention_mirror_and_xl():
+    tickets = (ROOT / "templates" / "planning" / "TICKETS.md").read_text(encoding="utf-8")
+    readme = (ROOT / "templates" / "planning" / "README.md").read_text(encoding="utf-8")
+    assert "XL" in tickets and "mirrored" in tickets
+    assert "mirrored" in readme and "devops pull" in readme
+    assert "[Unreleased]" in (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")

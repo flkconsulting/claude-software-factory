@@ -1,0 +1,16 @@
+{
+  "org": "kunde-a",
+  "project": "proj-a",
+  "repo": "proj-a",
+  "auth": "service-principal",
+  "credential": "~/.claude/software-factory/devops/proj-a.cert",
+  "tenant": "<tenant-id>",
+  "client_id": "<client-id>",
+  "owner_id": "<owner-identity-id>",
+  "customer_reviewer": "<customer-reviewer-identity-id>",
+  "language": "de",
+  "tag": "FLK-bewerten",
+  "interval_minutes": 10,
+  "iteration_root": "",
+  "source_label": "Kunde A, Boards"
+}

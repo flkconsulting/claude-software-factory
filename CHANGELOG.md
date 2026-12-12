@@ -4,6 +4,11 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+### Added
+- Azure DevOps as an optional ticket source per project (`ticket_source` `azure-devops`, default `manual`; variant B, main server only). `sf-status devops pull` mirrors tickets with the tag `FLK-bewerten` into `planning/TICKETS.md` and the iterations into `RELEASES.md`; `devops comment` posts an assessment (understanding, approach, risks, effort S/M/L/XL) as a new comment after a check for internals; `devops pr create|status|publish|reply` handles pull requests (draft first, publish only with the owner's vote 5 or 10; the factory never completes a PR); `devops git-credential` is the git credential helper; `devops hook install --folder <clone>` installs a commit-msg and pre-push check in the customer clone.
+- Board notices `devops-access-expiring` (14 days before the PAT expires, also when expired), `devops-hand-edit` and `devops-pull-failed` (3 failed pulls in a row; state in `<state_dir>/devops/<project>.health.json`). A hand-edited mirrored `TICKETS.md` is not overwritten: pull exits 3 until `--force`.
+- Effort `XL` in the ticket checks. Template `templates/server/devops-project.json`; section "Azure DevOps" in `docs/05-server-setup.md` with the customer checklist; hint on mirrored tickets in the planning templates.
+
 ## [0.14.1]
 
 ### Added

@@ -24,7 +24,7 @@ This folder holds the planning, independent of the code branch: what is planned,
 6. **Decide the rest yourself:** what follows from the repo, docs, tests or a D-x, the agent decides and implements.
 7. **Not here:** secrets, credentials, real customer or personal data.
 8. **Errors:** on a new error, search ERRORS.jsonl first; after the fix, append one line.
-9. **Tickets:** T-x numbers run on and are never reused. Anyone may add a ticket (`new`). Agents never set a ticket beyond `new` on their own: agents never write `assessed`, `planned`, `deferred` or `rejected`; these states are set only on the user's instruction, with their words in the commit or a D-entry. Names only anonymized (customer A), never real ones.
+9. **Tickets:** T-x numbers run on and are never reused. Anyone may add a ticket (`new`). Agents never set a ticket beyond `new` on their own: agents never write `assessed`, `planned`, `deferred` or `rejected`; these states are set only on the user's instruction, with their words in the commit or a D-entry. Names only anonymized (customer A), never real ones. If `TICKETS.md` is mirrored from Azure DevOps (first line `<!-- mirrored from Azure DevOps, do not edit ... -->`), it is read only for you: Boards is the source of priority, release and state, and `sf-status devops pull` overwrites the file. Comment on a ticket only with `sf-status devops comment`.
 
 ## States
 
