@@ -68,6 +68,12 @@ def test_work_items_batches_of_200(tmp_path):
     assert t.calls[0]["url"].count(",") == 199 and t.calls[2]["url"].count(",") == 49
 
 
+def test_work_items_asks_to_omit_missing_items(tmp_path):
+    t = FakeTransport({"value": [{"id": 1}, None]})
+    assert client(tmp_path, t).work_items([1, 2]) == [{"id": 1}, None]
+    assert "errorPolicy=omit" in t.calls[0]["url"]
+
+
 def test_work_items_empty_makes_no_call(tmp_path):
     t = FakeTransport()
     assert client(tmp_path, t).work_items([]) == []
@@ -220,3 +226,29 @@ def test_other_oserrors_become_devops_error(monkeypatch, exc):
     with pytest.raises(DevopsError) as e:
         tr.request("GET", "https://dev.azure.com/o/p/_apis/x?api-version=7.1", {}, None, 5)
     assert SECRET not in str(e.value)
+
+
+def test_timeout_is_not_retried_for_writes(tmp_path):
+    for call in (lambda c: c.add_comment(1, "x"), lambda c: c.create_pr("feat/x", "t", "b", True),
+                 lambda c: c.reply(3, 1, "x"), lambda c: c.publish_pr(3)):
+        t = FakeTransport(TimeoutError(), (200, b"{}"))
+        with pytest.raises(DevopsError, match="timed out.*check before retrying"):
+            call(client(tmp_path, t))
+        assert len(t.calls) == 1
+
+
+def test_timeout_is_retried_for_get_put_and_wiql(tmp_path):
+    t = FakeTransport(TimeoutError(), {"workItems": []})
+    assert client(tmp_path, t).wiql() == [] and len(t.calls) == 2
+    t = FakeTransport(TimeoutError(), {"id": 1})
+    client(tmp_path, t).add_reviewer(3, "r-1")
+    assert len(t.calls) == 2
+
+
+def test_create_pr_sends_work_item_refs(tmp_path):
+    t = FakeTransport({"pullRequestId": 3})
+    client(tmp_path, t).create_pr("feat/x", "AB#5 t", "b", True, work_item_ids=[5])
+    assert json.loads(t.calls[0]["body"])["workItemRefs"] == [{"id": "5"}]
+    t = FakeTransport({"pullRequestId": 3})
+    client(tmp_path, t).create_pr("feat/x", "t", "b", True)
+    assert "workItemRefs" not in json.loads(t.calls[0]["body"])

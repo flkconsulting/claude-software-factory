@@ -88,7 +88,10 @@ class DevopsClient:
             return "Basic " + base64.b64encode(f":{secret}".encode()).decode()
         return f"Bearer {secret}"
 
-    def _call(self, method: str, url: str, payload=None):
+    def _call(self, method: str, url: str, payload=None, retry_timeout: bool | None = None):
+        """A timeout is retried only when repeating is harmless: GET, PUT and read-only POSTs (retry_timeout=True)."""
+        if retry_timeout is None:
+            retry_timeout = method in ("GET", "PUT")
         path = urllib.parse.urlsplit(url).path.split("/_apis/", 1)[-1]
         what = f"{method} {path}"
         body = None if payload is None else json.dumps(payload).encode()
@@ -100,6 +103,8 @@ class DevopsClient:
             try:
                 status, data = self._transport.request(method, url, headers, body, TIMEOUT_SECONDS)
             except TimeoutError:
+                if not retry_timeout:
+                    raise DevopsError(f"{what}: timed out; the call may have been processed, check before retrying") from None
                 if attempt >= MAX_RETRIES:
                     raise DevopsError(f"{what}: timed out") from None
                 self._sleep(2 ** attempt)
@@ -133,14 +138,15 @@ class DevopsClient:
                 f"AND [System.Tags] CONTAINS '{_wiql_text(self.s.tag)}' ORDER BY [System.Id]")
 
     def wiql(self, query: str | None = None) -> list[int]:
-        got = self._call("POST", self._url("wit/wiql"), {"query": query or self.tag_query()})
+        got = self._call("POST", self._url("wit/wiql"), {"query": query or self.tag_query()},
+                         retry_timeout=True)
         return [int(w["id"]) for w in got.get("workItems", [])]
 
     def work_items(self, ids: list[int]) -> list[dict]:
         out: list[dict] = []
         for i in range(0, len(ids), BATCH):
             chunk = ",".join(str(int(x)) for x in ids[i:i + BATCH])
-            out += self._call("GET", self._url("wit/workitems", query={"ids": chunk, "$expand": "all"})).get("value", [])
+            out += self._call("GET", self._url("wit/workitems", query={"ids": chunk, "$expand": "all", "errorPolicy": "omit"})).get("value", [])
         return out
 
     def iterations(self) -> list[dict]:
@@ -163,11 +169,14 @@ class DevopsClient:
         return self._call("GET", self._url(f"wit/workItems/{int(wid)}/comments", COMMENTS_API_VERSION)).get("comments", [])
 
     # --- pull requests ---
-    def create_pr(self, source: str, title: str, body: str, draft: bool, target: str = DEFAULT_TARGET) -> dict:
+    def create_pr(self, source: str, title: str, body: str, draft: bool, target: str = DEFAULT_TARGET,
+                  work_item_ids: list[int] | None = None) -> dict:
         ref = lambda b: b if b.startswith("refs/") else f"refs/heads/{b}"
-        return self._call("POST", self._url(self._repo("pullrequests")),
-                          {"sourceRefName": ref(source), "targetRefName": ref(target), "title": title,
-                           "description": body, "isDraft": bool(draft)})
+        payload = {"sourceRefName": ref(source), "targetRefName": ref(target), "title": title,
+                   "description": body, "isDraft": bool(draft)}
+        if work_item_ids:  # GitPullRequestCreate.workItemRefs (ResourceRef: id as text)
+            payload["workItemRefs"] = [{"id": str(int(i))} for i in work_item_ids]
+        return self._call("POST", self._url(self._repo("pullrequests")), payload)
 
     def pr(self, pr_id: int) -> dict:
         return self._call("GET", self._url(self._repo(f"pullrequests/{int(pr_id)}")))

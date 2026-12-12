@@ -120,6 +120,7 @@ def pull(project, settings, client, state_dir: Path, now: datetime, force: bool 
     old_text = _read(tickets_path)
     notes: list[str] = []
     old_hash = None
+    status = "ok"
     if old_text is not None and old_text.strip():
         status, old_hash = devops_map.inspect_file(old_text)
         if status != "ok":
@@ -128,7 +129,8 @@ def pull(project, settings, client, state_dir: Path, now: datetime, force: bool 
                 return PullResult(False, len(planning.parse_tickets(old_text).rows), notes)
             old_hash = None
     existing = planning.parse_tickets(old_text).rows if old_text else []
-    known = {int(m.group(1)) for t in existing if (m := _NR.match(t.nr))}
+    # Only a file with the mirror header carries Boards IDs; manual T-numbers are never Boards IDs.
+    known = ({int(m.group(1)) for t in existing if (m := _NR.match(t.nr))} if status == "ok" else set())
     ids = sorted(set(client.wiql()) | known)
     items = client.work_items(ids) if ids else []
     good = []

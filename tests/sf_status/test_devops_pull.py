@@ -42,7 +42,7 @@ class FakeClient:
         self.calls.append(("work_items", list(ids)))
         if self.fail_on == "work_items":
             raise DevopsError("GET wit/workitems: HTTP 500")
-        return [dict(self.items[i]) for i in ids if i in self.items]
+        return [dict(self.items[i]) if i in self.items else None for i in ids]  # errorPolicy=omit: null entries
 
     def comments(self, wid):
         return self._comments.get(wid, [])
@@ -223,3 +223,20 @@ def test_half_tickets_and_bad_ids_do_not_break_pull(tmp_path, proj):
     assert (t.summary, t.rank, t.state, t.version, t.kind) == ("", "normal", "new", "", "feature")
     assert rows["T-1"].summary == "Ticket 1"
     assert len([n for n in r.notes if "without a numeric id" in n]) == 2
+
+
+def test_forced_pull_over_manual_file_ignores_old_t_numbers(tmp_path, proj):
+    p, state, pdir = proj
+    (pdir / "TICKETS.md").write_text("| nr | since |\n| --- | --- |\n| T-3 | old manual |\n")  # no mirror header
+    c = FakeClient([1], [wi(1), wi(3)])
+    devops_pull.pull(p, settings(tmp_path), c, state, NOW, force=True)
+    assert ("work_items", [1]) in c.calls
+    assert "T-3" not in (pdir / "TICKETS.md").read_text()
+
+
+def test_deleted_mirrored_item_is_skipped_not_fatal(tmp_path, proj):
+    p, state, pdir = proj
+    s = settings(tmp_path)
+    devops_pull.pull(p, s, FakeClient([1, 2], [wi(1), wi(2)]), state, NOW)
+    r = devops_pull.pull(p, s, FakeClient([1], [wi(1)]), state, NOW.replace(hour=11))  # item 2 gone in Boards
+    assert r.tickets == 1 and "T-2" not in (pdir / "TICKETS.md").read_text()
