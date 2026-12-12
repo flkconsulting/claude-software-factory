@@ -1,5 +1,6 @@
 """Shared pieces of the `sf-status devops ...` commands (extended by later tasks)."""
 import sys
+from pathlib import Path
 
 GIT_HOST = "dev.azure.com"
 GIT_USERNAME = "flk-agent"
@@ -55,6 +56,24 @@ def add_parser(sub) -> None:
     cm.add_argument("nr", help="ticket number T-<id>")
     cm.add_argument("file", help="Markdown file with the four sections")
     cm.add_argument("--project", required=True)
+    pr = ds.add_parser("pr", help="pull requests: draft first, publish only after the owner's approval")
+    ps = pr.add_subparsers(dest="pr_command", required=True)
+    c = ps.add_parser("create", help="create a draft PR to main with an AB# link")
+    c.add_argument("--source", required=True, help="source branch")
+    c.add_argument("--ticket", required=True, help="ticket number T-<id>")
+    c.add_argument("--title", required=True)
+    c.add_argument("--body-file", required=True)
+    c.add_argument("--project", required=True)
+    for name, text in (("status", "votes, open threads and pipeline of a PR"),
+                       ("publish", "publish a draft PR after the owner's approval")):
+        x = ps.add_parser(name, help=text)
+        x.add_argument("pr_id", type=int)
+        x.add_argument("--project", required=True)
+    r = ps.add_parser("reply", help="reply in a PR thread")
+    r.add_argument("pr_id", type=int)
+    r.add_argument("thread_id", type=int)
+    r.add_argument("file")
+    r.add_argument("--project", required=True)
 
 
 def _settings_of(project):
@@ -145,6 +164,39 @@ def comment_project(cfg, project, nr: str, path: str, client_factory=None) -> in
     return 0
 
 
+def pr_project(cfg, project, args, client_factory=None) -> int:
+    """PR subcommands: 0 ok, 1 refused or failed, 2 usage/settings/unknown target."""
+    from . import devops_pr
+    from .devops_client import DevopsError
+    try:
+        settings = _settings_of(project)
+    except ValueError as e:
+        print(f"sf-status: {e}", file=sys.stderr)
+        return 2
+    try:
+        client = (client_factory or _client_for)(settings)
+        cmd = args.pr_command
+        if cmd == "create":
+            got = devops_pr.create(project, client, args.source, args.ticket, args.title, Path(args.body_file))
+            print(f"created draft PR {got.get('pullRequestId')}")
+        elif cmd == "status":
+            st = devops_pr.status(client, args.pr_id)
+            print(f"votes: {st.votes}\nopen threads: {st.open_threads}\npipeline: {st.pipeline}")
+        elif cmd == "publish":
+            devops_pr.publish(project, client, args.pr_id)
+            print(f"published PR {args.pr_id}")
+        else:
+            devops_pr.reply(client, args.pr_id, args.thread_id, Path(args.file))
+            print(f"replied in thread {args.thread_id}")
+    except devops_pr.PrError as e:
+        print(f"sf-status: {e}", file=sys.stderr)
+        return e.code
+    except DevopsError as e:
+        print(f"sf-status: devops pr {args.pr_command} failed: {e}", file=sys.stderr)
+        return 1
+    return 0
+
+
 def run(args) -> int:
     from . import devops_auth, devops_pull, effects
     from .devops_client import UrllibTransport
@@ -160,6 +212,9 @@ def run(args) -> int:
     if args.devops_command == "comment":
         project = _find_mirror_project(cfg, args.project)
         return 2 if project is None else comment_project(cfg, project, args.nr, args.file)
+    if args.devops_command == "pr":
+        project = _find_mirror_project(cfg, args.project)
+        return 2 if project is None else pr_project(cfg, project, args)
     if args.devops_command == "state":
         if _find_mirror_project(cfg, args.project) is None:
             return 2

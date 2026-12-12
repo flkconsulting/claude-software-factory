@@ -173,8 +173,16 @@ class DevopsClient:
         return self._call("GET", self._url(self._repo(f"pullrequests/{int(pr_id)}")))
 
     def publish_pr(self, pr_id: int, reviewer_id: str = "") -> dict:
-        """Take the PR out of draft. reviewer_id is reserved: adding a reviewer is not probed (task 6)."""
+        """Take the PR out of draft (the reviewer is added separately by add_reviewer)."""
         return self._call("PATCH", self._url(self._repo(f"pullrequests/{int(pr_id)}")), {"isDraft": False})
+
+    def pr_statuses(self, pr_id: int) -> list[dict]:
+        return self._call("GET", self._url(self._repo(f"pullrequests/{int(pr_id)}/statuses"))).get("value", [])
+
+    def add_reviewer(self, pr_id: int, reviewer_id: str) -> dict:
+        """Add a reviewer without a vote (vote 0)."""
+        return self._call("PUT", self._url(self._repo(f"pullrequests/{int(pr_id)}/reviewers/{_quote(reviewer_id)}")),
+                          {"vote": 0})
 
     def threads(self, pr_id: int) -> list[dict]:
         return self._call("GET", self._url(self._repo(f"pullrequests/{int(pr_id)}/threads"))).get("value", [])

@@ -1,0 +1,125 @@
+"""Pull requests for the customer: draft first, publish only after the owner's vote. Never completes a PR."""
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from . import devops_guard
+
+APPROVING = (5, 10)  # approved with suggestions, approved
+OPEN_THREAD = ("active", "pending")
+_PIPELINE_BAD = ("failed", "error")
+
+
+class PrError(Exception):
+    """Refusal or usage problem; code 1 = refused/failed, 2 = usage or unknown target."""
+
+    def __init__(self, message: str, code: int = 1):
+        super().__init__(message)
+        self.code = code
+
+
+@dataclass
+class PrStatus:
+    votes: dict[str, int] = field(default_factory=dict)
+    open_threads: list[int] = field(default_factory=list)
+    pipeline: str = "none"
+
+
+def _read(path) -> str:
+    try:
+        return Path(path).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as e:
+        raise PrError(f"cannot read {path}: {type(e).__name__}", 2) from None
+
+
+def _guard(*texts: str) -> None:
+    reasons = [r for t in texts for r in devops_guard.check_internals(t)]
+    if reasons:
+        raise PrError("rejected, nothing sent: " + "; ".join(dict.fromkeys(reasons)), 1)
+
+
+def create(project, client, source: str, ticket: str, title: str, body_file: Path) -> dict:
+    """Draft PR to main, title 'AB#<id> <title>', no reviewer."""
+    m = re.fullmatch(r"(?:T-)?(\d+)", ticket or "")
+    if m is None:
+        raise PrError(f"ticket {ticket!r} must look like T-<id>", 2)
+    body = _read(body_file)
+    _guard(title, body, source)
+    return client.create_pr(source, f"AB#{m.group(1)} {title}", body, True)
+
+
+def franks_approval(pr: dict, owner_id: str) -> tuple[bool, str]:
+    """(approved, reason). Azure resets votes to 0 on a new push, so 0 also means 'not yet or reset'."""
+    reviewers = pr.get("reviewers") or []
+    mine = next((r for r in reviewers if r.get("id") == owner_id), None)
+    if mine is None:
+        return False, "no vote of the owner yet (a vote of another identity does not count)"
+    vote = mine.get("vote", 0)
+    if vote in APPROVING:
+        return True, "approved"
+    if vote == 0:
+        return False, "owner vote is 0: no vote yet, or reset by a new push; vote again"
+    if vote == -10:
+        return False, "owner rejected the pull request"
+    if vote == -5:
+        return False, "owner set 'waiting for author'"
+    return False, f"owner vote {vote} is not an approval"
+
+
+def _pipeline(statuses: list[dict]) -> str:
+    latest: dict[tuple, dict] = {}
+    for s in statuses:
+        ctx = s.get("context") or {}
+        key = (ctx.get("genre", ""), ctx.get("name", ""))
+        old = latest.get(key)
+        if old is None or (s.get("creationDate") or "", s.get("id") or 0) >= (old.get("creationDate") or "", old.get("id") or 0):
+            latest[key] = s
+    states = [s.get("state") for s in latest.values() if s.get("state") != "notApplicable"]
+    if not states:
+        return "none"
+    if any(x in _PIPELINE_BAD for x in states):
+        return "failed"
+    if any(x != "succeeded" for x in states):
+        return "pending"
+    return "succeeded"
+
+
+def status(client, pr_id: int) -> PrStatus:
+    pr = client.pr(pr_id)
+    threads = [t for t in client.threads(pr_id)
+               if t.get("status") in OPEN_THREAD and not t.get("isDeleted")
+               and any(c.get("commentType") != "system" for c in (t.get("comments") or [{}]))]
+    return PrStatus(votes={r["id"]: r.get("vote", 0) for r in pr.get("reviewers") or [] if "id" in r},
+                    open_threads=[int(t["id"]) for t in threads],
+                    pipeline=_pipeline(client.pr_statuses(pr_id)))
+
+
+def publish(project, client, pr_id: int) -> dict:
+    """Take the PR out of draft and set the customer reviewer, only with the owner's current approval."""
+    pr = client.pr(pr_id)
+    if not pr.get("isDraft"):
+        raise PrError(f"PR {pr_id} is not a draft", 1)
+    ok, why = franks_approval(pr, client.s.owner_id)
+    if not ok:
+        raise PrError(f"publish refused: {why}", 1)
+    _guard(pr.get("title") or "", pr.get("description") or "")
+    if client.s.customer_reviewer:
+        client.add_reviewer(pr_id, client.s.customer_reviewer)
+    return client.publish_pr(pr_id)
+
+
+def reply(client, pr_id: int, thread_id: int, text_file: Path) -> dict:
+    text = _read(text_file)
+    _guard(text)
+    if int(thread_id) not in {int(t["id"]) for t in client.threads(pr_id)}:
+        raise PrError(f"thread {thread_id} does not exist in PR {pr_id}", 2)
+    return client.reply(pr_id, thread_id, text)
+
+
+def new_events(prev: dict, now: PrStatus) -> list[str]:
+    """New open threads ('thread:<id>') and a pipeline that just failed ('pipeline-failed')."""
+    seen = set(prev.get("open_threads", []))
+    events = [f"thread:{i}" for i in now.open_threads if i not in seen]
+    if now.pipeline == "failed" and prev.get("pipeline") != "failed":
+        events.append("pipeline-failed")
+    return events
