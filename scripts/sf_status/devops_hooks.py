@@ -15,25 +15,30 @@ TEMPLATE_DIR = Path(__file__).resolve().parents[2] / "templates" / "server" / "d
 _OURS = "devops hook"  # marker of our own hook scripts
 
 
+def strip_git_comments(text: str) -> str:
+    """The message as git will store it: comment lines removed (commit-msg hook only)."""
+    return "\n".join(ln for ln in (text or "").splitlines() if not ln.startswith("#")).strip()
+
+
 def check_commit_message(text: str) -> list[str]:
-    """Reasons why a commit message must not be pushed to the customer; git comment lines are ignored."""
-    body = "\n".join(ln for ln in (text or "").splitlines() if not ln.startswith("#"))
-    return devops_guard.check_internals(body)
+    """Reasons why a commit message must not be pushed to the customer; checks every line."""
+    return devops_guard.check_internals(text or "")
 
 
-def check_push(refs: list[tuple[str, str]], git: Callable[[list[str]], str]) -> list[str]:
-    """Reasons to block a push: branch names and messages of the commits that no remote has yet.
+def check_push(refs: list[tuple[str, ...]], git: Callable[[list[str]], str]) -> list[str]:
+    """Reasons to block a push: local and remote branch names and the messages of the commits no remote has yet.
 
-    refs: (local_ref, local_sha) pairs from the pre-push stdin; git: args -> stdout.
+    refs: (local_ref, local_sha[, remote_ref]) from the pre-push stdin; git: args -> stdout.
     """
     reasons = []
-    for local_ref, sha in refs:
+    for ref in refs:
+        local_ref, sha = ref[0], ref[1]
         if sha == NULL:  # deletion
             continue
-        branch = re.sub(r"^refs/heads/", "", local_ref)
-        reasons += [f"branch {branch}: {r}" for r in devops_guard.check_internals(branch)]
-        shas = git(["rev-list", sha, "--not", "--remotes"]).split()
-        for c in shas:
+        names = {re.sub(r"^refs/heads/", "", r) for r in ref[:1] + ref[2:3]}
+        for branch in sorted(names):
+            reasons += [f"branch {branch}: {r}" for r in devops_guard.check_internals(branch)]
+        for c in git(["rev-list", sha, "--not", "--remotes"]).split():
             msg = git(["log", "-1", "--format=%B", c])
             reasons += [f"commit {c[:8]}: {r}" for r in check_commit_message(msg)]
     return reasons

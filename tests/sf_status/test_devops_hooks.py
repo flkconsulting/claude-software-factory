@@ -41,8 +41,26 @@ def test_commit_message_rules():
     assert devops_hooks.check_commit_message("fix: x\n\nsee planning/TICKETS.md")
 
 
-def test_commit_message_ignores_comment_lines():
-    assert devops_hooks.check_commit_message("fix: ok\n# D-12 in git comment\n") == []
+def test_commit_message_checks_every_line_but_hook_strips_git_comments(tmp_path):
+    assert devops_hooks.check_commit_message("fix: ok\n# D-12 heading\n")
+    assert devops_hooks.strip_git_comments("fix: ok\n# D-12 in git comment\n") == "fix: ok"
+    f = tmp_path / "m"
+    f.write_text("fix: ok\n# D-12 in git comment\n")
+    assert devops_cli.hook_commit_msg(str(f)) == 0
+
+
+def test_pre_push_checks_full_message_with_hash_lines(tmp_path):
+    repo = make_repo(tmp_path, ("init", "fix: x\n\n# D-12 hours: 5"))
+    assert devops_hooks.check_push([("refs/heads/feature/ok", head(repo), "refs/heads/feature/ok")], git_of(repo))
+
+
+def test_pre_push_blocks_remote_ref_name(tmp_path):
+    repo = make_repo(tmp_path, ("init", "fix: second"))
+    sha = head(repo)
+    git = git_of(repo)
+    assert devops_hooks.check_push([("refs/heads/local", sha, "refs/heads/feature/D-12")], git)
+    assert devops_hooks.check_push([("refs/heads/local", sha, "refs/heads/feature/ok")], git) == []
+    assert devops_hooks.check_push([("refs/heads/local", NULL, "refs/heads/feature/D-12")], git) == []
 
 
 def test_commit_msg_blocks_d_numbers_and_planning(tmp_path):

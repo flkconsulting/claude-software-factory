@@ -218,7 +218,7 @@ def hook_commit_msg(path: str) -> int:
     except (OSError, UnicodeDecodeError) as e:
         print(f"sf-status: cannot read {path}: {type(e).__name__}", file=sys.stderr)
         return 1
-    reasons = devops_hooks.check_commit_message(text)
+    reasons = devops_hooks.check_commit_message(devops_hooks.strip_git_comments(text))
     if reasons:
         _print_reasons("commit", reasons)
         return 1
@@ -236,7 +236,9 @@ def hook_pre_push(stdin, git=None) -> int:
     refs = []
     for line in stdin.read().splitlines():
         parts = line.split()
-        if len(parts) >= 2:
+        if len(parts) >= 3:
+            refs.append((parts[0], parts[1], parts[2]))
+        elif len(parts) == 2:
             refs.append((parts[0], parts[1]))
     try:
         reasons = devops_hooks.check_push(refs, git or run_git)
