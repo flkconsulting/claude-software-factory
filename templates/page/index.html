@@ -299,7 +299,7 @@ a:focus-visible { outline: 2px solid var(--akzent); outline-offset: 2px; border-
       <p class="hinweis" id="kosten"></p>
     </aside>
   </div>
-  <p class="hinweis">So antwortest du: Bei einer Frage ins Feld schreiben und &bdquo;Antwort senden&ldquo; &ndash; oder &bdquo;Empfehlung &uuml;bernehmen&ldquo;. Eine Aufgabe, die du erledigt hast, mit &bdquo;Erledigt&ldquo; abhaken. Der Server liest deine Antworten bei seinem n&auml;chsten Durchgang und gibt sie w&ouml;rtlich an den Strang weiter. Bernstein hei&szlig;t: braucht Aufmerksamkeit.</p>
+  <p class="hinweis">So antwortest du: Bei einer Frage ins Feld schreiben und &bdquo;Antwort senden&ldquo; &ndash; oder &bdquo;Empfehlung &uuml;bernehmen&ldquo; &ndash; oder &bdquo;Im Chat beantwortet&ldquo;, wenn du die Frage schon im Chat beantwortet hast. Eine Aufgabe, die du erledigt hast, mit &bdquo;Erledigt&ldquo; abhaken. Der Server liest deine Antworten bei seinem n&auml;chsten Durchgang und gibt sie w&ouml;rtlich an den Strang weiter. Bernstein hei&szlig;t: braucht Aufmerksamkeit.</p>
 </main>
 <dialog id="strang-detail" aria-labelledby="sd-titel"><div class="innen" id="sd-inhalt"></div></dialog>
 <div class="gross" id="gross" hidden role="dialog" aria-modal="true" aria-label="Bild vergr&ouml;&szlig;ert">
@@ -495,7 +495,8 @@ function antwortKasten(pfad, x) {
   };
   const knopf = el("button", "senden", "Antwort senden"); knopf.type = "button"; knopf.addEventListener("click", () => senden());
   kn.append(knopf);
-  if (x.recommendation) { const v = el("button", "vorschlag", "Empfehlung \u00fcbernehmen"); v.type = "button"; v.addEventListener("click", () => senden("Einverstanden mit der Empfehlung: " + x.recommendation)); kn.append(v); }
+  if (x.recommendation) { const v = el("button", "vorschlag", "Empfehlung \u00fcbernehmen"); v.type = "button"; v.addEventListener("click", () => senden("Einverstanden mit der Empfehlung" + (x.id ? " zu Frage " + x.id : "") + ": " + x.recommendation)); kn.append(v); }
+  if (!/^train-/.test(String(x.id || ""))) { const c = el("button", "vorschlag", "Im Chat beantwortet"); c.type = "button"; c.addEventListener("click", () => senden("Im Chat beantwortet.")); kn.append(c); }
   box.append(lab, ta, kn);
   return box;
 }
