@@ -669,12 +669,12 @@ function zeichneNotices() {
 const ZUSTAND_STRANG = { working: ["arbeitet", "arbeitet"], idle: ["", "bereit"], permission: ["frage", "wartet auf Freigabe"], failed: ["fehler", "fehlgeschlagen"] };
 const SPUR_ART = { t: ["T", "Tests"], e: ["E", "Bearbeiten"], r: ["L", "Lesen"], w: ["W", "Warten"], "-": ["-", "Leerlauf"] };
 const gb = (x) => Number(x).toFixed(1).replace(".", ",");
-const minuten = (iso) => { const m = Math.round((Date.now() - new Date(iso)) / 60000); return isFinite(m) ? Math.max(0, m) : null; };
+const minuten = (iso) => { if (!iso) return null; const m = Math.round((Date.now() - new Date(iso)) / 60000); return isFinite(m) ? Math.max(0, m) : null; };
 const dauer = (iso) => { const m = minuten(iso); if (m == null) return ""; return m < 60 ? m + " min" : Math.floor(m / 60) + " h " + (m % 60) + " min"; };
 const aktText = (a) => a && typeof a === "object" ? [a.tool, a.target].filter(Boolean).join(" ") : "";
-let letzterKnopf = null;
+let letzterSchluessel = null; // Strang des zuletzt angeklickten Knopfes: Knoepfe werden bei jedem Snapshot neu gebaut
 function strangKnopf(n, r, farbe) {
-  const b = el("button", "strangknopf"); b.type = "button";
+  const b = el("button", "strangknopf"); b.type = "button"; b.dataset.strang = key(r);
   b.append(el("span", "nummer k" + farbe, String(n)), el("b", null, r.strand || ""));
   b.addEventListener("click", () => zeigeStrang(n, r, b));
   return b;
@@ -742,7 +742,7 @@ function zeichneMaschinen() {
   s.append(raster);
 }
 function zeigeStrang(n, r, opener) {
-  letzterKnopf = opener;
+  letzterSchluessel = key(r);
   const dlg = document.getElementById("strang-detail"), c = document.getElementById("sd-inhalt"); c.replaceChildren();
   const t = el("h3", null, r.strand || ""); t.id = "sd-titel";
   const zs = ZUSTAND_STRANG[r.state] || ["", r.state || ""];
@@ -765,7 +765,7 @@ function zeigeStrang(n, r, opener) {
   const zu = el("button", "schliessen", "Schlie\u00dfen"); zu.type = "button"; zu.addEventListener("click", () => dlg.close()); c.append(zu);
   dlg.showModal(); zu.focus();
 }
-document.getElementById("strang-detail").addEventListener("close", () => { if (letzterKnopf && letzterKnopf.isConnected) letzterKnopf.focus(); });
+document.getElementById("strang-detail").addEventListener("close", () => { const k = [...document.querySelectorAll("#maschinen .strangliste .strangknopf")].find((b) => b.dataset.strang === letzterSchluessel); if (k) k.focus(); });
 function alles() { zeichnePuls(); zeichneZaehler(); zeichneMorgen(); zeichneReviews(); zeichneFragen(); zeichneFreigaben(); zeichneAufgaben(); zeichneNotices(); zeichneHosts(); zeichneMaschinen(); zeichneWellen(); zeichneEreignisse(); }
 alles();
 setInterval(zeichnePuls, 60000);

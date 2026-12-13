@@ -109,3 +109,11 @@ def test_template_detail_dialog_has_lane_and_close():
 
 def test_template_no_stop_button():
     assert "anhalten" not in HTML.lower()
+
+
+def test_template_dialog_focus_survives_redraw():
+    # every snapshot rebuilds the buttons; focus goes back to the button found again by strand key
+    assert "letzterSchluessel" in HTML and "letzterKnopf" not in HTML
+    assert "b.dataset.strang = key(r)" in HTML
+    assert "b.dataset.strang === letzterSchluessel" in HTML
+    assert "if (!iso) return null;" in HTML
