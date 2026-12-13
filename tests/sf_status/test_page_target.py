@@ -318,3 +318,18 @@ def test_heartbeat_writes_machines(filled, items):
     to_set, _ = delta(new, dict(new.docs), True)
     assert set(to_set) == {"board/state", MACHINES} and to_set[MACHINES]["hosts"]
     assert set(delta(new, dict(new.docs), False)[0]) == {"board/state", MACHINES}
+
+
+def test_page_question_limits_raised(state, items):
+    add(state, {"kind": "question", "id": "s1-2", "question": "q" * 1000, "background": "b" * 1000,
+                "recommendation": "r" * 1000})
+    d = build(state, items, make_state(), NOW).docs["questions/proj-a-s1-2"]
+    assert (len(d["question"]), len(d["background"]), len(d["recommendation"])) == (1000, 1000, 1000)
+
+
+def test_page_question_long_text_cut_at_3000():
+    from sf_status import render
+    text = "\n".join(["x" * 1000] * 4)
+    out = render._long(text, render.QUESTION_LINE_MAX, render.QUESTION_LONG_MAX)
+    assert len(out) == 3000 and out.endswith("...")
+    assert len(render._long(text)) == 803  # 4 lines of 200 + 3 newlines; default limits (watcher, strand tiles) unchanged

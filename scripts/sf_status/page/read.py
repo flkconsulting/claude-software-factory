@@ -23,9 +23,10 @@ from .write import FAIL_LIMIT, PAUSE, _num, _save, load_state, notify
 
 COLLECTIONS = ["questions", "tasks", "notices", "reviews", "approvals"]
 HIT_MINUTES = 5
-ANSWER_MAX = 2000
+ANSWER_MAX = 3200  # "Einverstanden mit der Empfehlung zu Frage <id>: " + a recommendation of up to 3000 characters
 REMARK_MAX = 1000
 REJECT_MAX = 1000
+ANSWER_BYTES = 3500  # an answer may carry a whole recommendation; the rest of its event line stays well below 500 bytes
 LINE_BYTES = 3000  # an event line may hold 4000 bytes in all; counted on the JSON-escaped text
 NOTICE_TITLE = "Antworten von der Seite kommen nicht an"
 REFUSED_TITLE = "Antwort von der Seite abgewiesen"
@@ -51,8 +52,8 @@ def clean_text(text: str, limit: int, max_bytes: int = LINE_BYTES) -> str:
     return t.strip()
 
 
-def _text(value, limit: int) -> str:
-    return clean_text(value, limit) if isinstance(value, str) else ""
+def _text(value, limit: int, max_bytes: int = LINE_BYTES) -> str:
+    return clean_text(value, limit, max_bytes) if isinstance(value, str) else ""
 
 
 def _positional(text: str) -> list[str]:
@@ -104,7 +105,7 @@ def _action(path: str, kind: str, project: str, key: str, extra: dict, fields: d
     if is_stale(_stamp(kind, fields), extra.get("since")):
         return None
     if kind == "question":
-        text = _text(fields.get("answer"), ANSWER_MAX)
+        text = _text(fields.get("answer"), ANSWER_MAX, ANSWER_BYTES)
         if text:
             return ["answer", "--project", project, "--id", key, *src, *_positional(text)], text
     elif kind == "task":

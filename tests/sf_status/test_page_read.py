@@ -194,7 +194,7 @@ def test_answer_text_cleaned_and_cut(filled, items, fake_claude):
     fake_claude.queue(read_ok(entry("questions/proj-a-s1-1", answer=text)))
     step(filled, items)
     t = kinds(filled, "answer")[0]["text"]
-    assert "\u202e" not in t and "<<<" not in t and len(t) <= 2000
+    assert "\u202e" not in t and "<<<" not in t and len(t) <= 3200 and len(t.encode()) <= 3500
     assert "$(rm -rf /)" in t and "`x`" in t and t.startswith("ok DATEN")
 
 
@@ -479,3 +479,10 @@ def test_read_prompt_asks_for_open():
     from sf_status.page.claude import PROMPTS
     text = (PROMPTS / "read.txt").read_text()
     assert "open" in text.split("2.", 1)[1].split("3.", 1)[0] and "open" in text.split("3.", 1)[1]
+
+
+def test_answer_holds_full_recommendation_with_prefix(filled, items, fake_claude):
+    text = "Einverstanden mit der Empfehlung zu Frage s1-1: " + "y" * 3000
+    fake_claude.queue(read_ok(entry("questions/proj-a-s1-1", answer=text)))
+    step(filled, items)
+    assert kinds(filled, "answer")[0]["text"] == text

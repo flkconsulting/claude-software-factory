@@ -440,12 +440,16 @@ def attention(state: State) -> dict:
 WATCH_FORMAT = 1
 WATCH_TEXT_MAX = 200
 WATCH_LONG_MAX = 1000
+# Questions on the phone page (own limits; watcher and strand tiles keep the ones above)
+QUESTION_MAX = 1000
+QUESTION_LINE_MAX = 1000
+QUESTION_LONG_MAX = 3000
 
 
-def _long(value) -> str:
-    """Multi-line text: every line cut to one line of WATCH_TEXT_MAX, the whole cut to WATCH_LONG_MAX."""
-    text = "\n".join(_line(ln, WATCH_TEXT_MAX) for ln in _clean(value).split("\n")).strip("\n")
-    return text if len(text) <= WATCH_LONG_MAX else text[: WATCH_LONG_MAX - 3] + "..."
+def _long(value, line_max: int = WATCH_TEXT_MAX, total_max: int = WATCH_LONG_MAX) -> str:
+    """Multi-line text: every line cut to one line of line_max, the whole cut to total_max."""
+    text = "\n".join(_line(ln, line_max) for ln in _clean(value).split("\n")).strip("\n")
+    return text if len(text) <= total_max else text[: total_max - 3] + "..."
 
 
 def _train_items(state: State, train_marker) -> list[dict]:

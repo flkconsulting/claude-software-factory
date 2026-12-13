@@ -102,9 +102,10 @@ def _questions(p: Project, evs: list[dict], cutoff: str, t: Target) -> None:
         for qid, q in group.items():
             path = f"questions/{p.name}-{qid}"
             t.docs[path] = {"project": p.name, "strand": q.get("strand", ""), "id": qid,
-                            "question": render._line(q.get("question"), render.WATCH_TEXT_MAX),
-                            "background": render._long(q.get("background")),
-                            "recommendation": render._long(q.get("recommendation")), "open": is_open,
+                            "question": render._line(q.get("question"), render.QUESTION_MAX),
+                            "background": render._long(q.get("background"), render.QUESTION_LINE_MAX, render.QUESTION_LONG_MAX),
+                            "recommendation": render._long(q.get("recommendation"), render.QUESTION_LINE_MAX,
+                                                           render.QUESTION_LONG_MAX), "open": is_open,
                             "since": str(q.get("time", ""))}
             t.index[path] = ("question", p.name, qid, {"since": str(q.get("time", ""))})
 

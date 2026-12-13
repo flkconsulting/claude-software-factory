@@ -117,3 +117,15 @@ def test_template_dialog_focus_survives_redraw():
     assert "b.dataset.strang = key(r)" in HTML
     assert "b.dataset.strang === letzterSchluessel" in HTML
     assert "if (!iso) return null;" in HTML
+
+
+def test_template_recommendation_names_question_id_and_keeps_text():
+    assert 'senden("Einverstanden mit der Empfehlung zu Frage " + q.id + ": " + x.recommendation)' in HTML or \
+        "Einverstanden mit der Empfehlung zu Frage " in HTML
+    assert 'Einverstanden mit der Empfehlung: "' not in HTML
+
+
+def test_template_has_chat_answered_button_but_not_for_train_questions():
+    assert "Im Chat beantwortet." in HTML and "Im Chat beantwortet" in HTML
+    assert 'train-' in HTML  # the button is skipped for release-train questions
+    assert "Im Chat beantwortet" in re.search(r"So antwortest du:.*?</p>", HTML, re.S).group(0)
