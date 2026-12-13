@@ -366,3 +366,36 @@ def test_delete_group_of_stale_paths_finishes_with_written_zero(state, items, fa
     assert "notices/20200101-000000-abcdef" not in after["written"]
     assert "questions/proj-a-old" not in after["written"]
     assert "write_fail" not in after and "pause_until" not in after
+
+
+def with_machines(mem):
+    s = make_state()
+    s.machines = {"v": 1, "time": "t", "hosts": [{"name": "server-a", "mem_used_gb": mem, "strands": []}]}
+    return s
+
+
+def test_machine_change_throttled(state, items, fake_claude):
+    fake_claude.queue(ok(3))
+    run(CFG, state, items, with_machines(10.0), NOW)
+    assert len(fake_claude.calls) == 1
+    assert run(CFG, state, items, with_machines(20.0), NOW + 3 * MIN) == "page write: current"
+    assert len(fake_claude.calls) == 1
+    fake_claude.queue(ok(2))
+    assert run(CFG, state, items, with_machines(30.0), NOW + 6 * MIN) == "page write: heartbeat"
+    assert [o["path"] for o in ops_of(fake_claude.calls[1])] == ["board/machines", "board/state"]
+    assert stored(state)["machine_write"] == (NOW + 6 * MIN).timestamp()
+
+
+def test_machine_change_inside_next_window_is_current(state, items, fake_claude):
+    fake_claude.queue(ok(3))
+    run(CFG, state, items, with_machines(10.0), NOW)
+    fake_claude.queue(ok(2))
+    run(CFG, state, items, with_machines(30.0), NOW + timedelta(seconds=360))
+    assert run(CFG, state, items, with_machines(40.0), NOW + timedelta(seconds=400)) == "page write: current"
+    assert len(fake_claude.calls) == 2
+
+
+def test_without_machines_no_extra_write(state, items, fake_claude):
+    first_write(state, items, fake_claude)
+    assert run(CFG, state, items, make_state(), NOW + 7 * MIN) == "page write: current"
+    assert len(fake_claude.calls) == 1 and stored(state)["machine_trigger"] == ""

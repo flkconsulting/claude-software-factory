@@ -18,6 +18,7 @@ INFO_MAX = 30
 TIME_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 NOTICE_TIME = "%Y%m%d-%H%M%S"
 BOARD_STATE = "board/state"
+MACHINES = "board/machines"
 NOTICES = "notices/"
 # deleted once they leave the target; the read run also takes closed ones, so they must not stay for ever
 DELETABLE = (NOTICES, "questions/", "tasks/", "approvals/", "reviews/")
@@ -29,10 +30,33 @@ class Target:
     volatile: dict[str, dict] = field(default_factory=dict)  # written, never hashed
     index: dict[str, tuple] = field(default_factory=dict)  # path -> (kind, project, key, extra)
     hash: str = ""
+    trigger: str = ""  # coarse change of the machines document (see machine_trigger); empty without data
 
 
 def hash_of(docs: dict) -> str:
     return hashlib.sha256(json.dumps(docs, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()[:16]
+
+
+def _half(value) -> float | None:
+    return round(value * 2) / 2 if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+
+
+def machine_trigger(machines: dict | None) -> str:
+    """Hash of the coarse parts of the machines data: hosts, strands, states, tools, helper count and memory in
+    half GB. Lane, times, context, cost, CPU and subscription are left out, they change on every run."""
+    if not machines:
+        return ""
+    hosts = []
+    for h in machines.get("hosts") or []:
+        strands = []
+        for r in h.get("strands") or []:
+            act = r.get("activity")
+            tool = act.get("tool") if isinstance(act, dict) else None
+            helpers = r.get("helpers")
+            strands.append([r.get("project"), r.get("strand"), r.get("state"), tool, _half(r.get("rss_gb")),
+                            len(helpers) if isinstance(helpers, list) else 0])
+        hosts.append([h.get("name"), _half(h.get("mem_used_gb")), strands])
+    return hash_of({"hosts": hosts})
 
 
 def _iso(moment: datetime) -> str:
@@ -207,6 +231,11 @@ def build(state_dir: Path, items: list[Project], state, now: datetime) -> Target
                         "text": render._long(e.get("text"))}
         t.index[path] = ("notice", e.get("project", ""), str(e.get("time", "")), {"title": str(e.get("title", ""))})
     _board(all_events, data, now, t)
+    machines = getattr(state, "machines", None)
+    if machines:  # constant document in the hash; the data is written but never hashed
+        t.docs[MACHINES] = {"v": 1}
+        t.volatile[MACHINES] = machines
+        t.trigger = machine_trigger(machines)
     t.hash = hash_of(t.docs)
     return t
 
@@ -216,13 +245,13 @@ def _with_volatile(new: Target, path: str) -> dict:
 
 
 def delta(new: Target, written: dict | None, only_heartbeat: bool) -> tuple[dict[str, dict], list[str]]:
-    """(documents to merge, paths to delete). Heartbeat: board/state only.
+    """(documents to merge, paths to delete). Heartbeat: board/state and board/machines only.
     A written notice, question, task, approval or review that left the target is deleted (closed items leave
     24 h after closing); strands and board documents are never deleted."""
     if only_heartbeat:
-        return {BOARD_STATE: _with_volatile(new, BOARD_STATE)}, []
+        return {p: _with_volatile(new, p) for p in (BOARD_STATE, MACHINES) if p in new.docs}, []
     written = written or {}
-    to_set = {p: _with_volatile(new, p) for p in sorted(new.docs) if p == BOARD_STATE or new.docs[p] != written.get(p)}
+    to_set = {p: _with_volatile(new, p) for p in sorted(new.docs) if p in (BOARD_STATE, MACHINES) or new.docs[p] != written.get(p)}
     to_delete = sorted(p for p in written if p.startswith(DELETABLE) and p not in new.docs)
     return to_set, to_delete
 

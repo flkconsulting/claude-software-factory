@@ -5,7 +5,7 @@ import pytest
 
 from sf_status import collect, events
 from sf_status.collect import State, StrandView
-from sf_status.page.target import PAGE_FIELDS, build, delta, hash_of, ops
+from sf_status.page.target import MACHINES, PAGE_FIELDS, build, delta, hash_of, machine_trigger, ops
 from sf_status.projects import Project
 
 NOW = datetime(2026, 11, 29, 12, 0, 0, tzinfo=timezone.utc)
@@ -268,3 +268,50 @@ def test_board_state_carries_helpers_without_changing_hash(filled, items):
     assert "helpers" not in t.docs["strands/proj-a-s1"]
     s.strands["proj-a/s1"].helpers = 5  # a changed count alone causes no extra write
     assert build(filled, items, s, NOW).hash == t.hash
+
+
+def machines(mem=10.0, rss=2.0, state="running", tool="Bash", lane="ab", last="t1", ctx=10, cost=1.0, cpu=5,
+             helpers=1, strands=1):
+    rows = [{"project": "proj-a", "strand": f"strang-{i}", "state": state, "activity": {"tool": tool},
+             "rss_gb": rss, "lane": lane, "last": last, "context_pct": ctx, "cost_usd": cost, "cpu_pct": cpu,
+             "helpers": [{"type": "x"}] * helpers} for i in range(strands)]
+    return {"v": 1, "time": "t", "subscription": {"five_hour_pct": ctx},
+            "hosts": [{"name": "server-a", "mem_used_gb": mem, "cpu_pct": cpu, "strands": rows}]}
+
+
+def test_trigger_ignores_lane_times_and_costs():
+    a = machines()
+    b = machines(lane="zz", last="t2", ctx=50, cost=9.0, cpu=80)
+    assert machine_trigger(a) == machine_trigger(b) != ""
+    assert machine_trigger(None) == ""
+
+
+def test_trigger_changes_on_strand_start_state_and_half_gb():
+    base = machine_trigger(machines())
+    assert machine_trigger(machines(strands=2)) != base
+    assert machine_trigger(machines(state="idle")) != base
+    assert machine_trigger(machines(tool="Edit")) != base
+    assert machine_trigger(machines(helpers=2)) != base
+    assert machine_trigger(machines(mem=10.6)) != base
+    assert machine_trigger(machines(rss=2.6)) != base
+    assert machine_trigger(machines(mem=10.2, rss=2.1)) == base
+
+
+def test_machines_not_in_main_hash(filled, items):
+    s = make_state()
+    s.machines = machines()
+    a = build(filled, items, s, NOW)
+    s.machines = machines(mem=30.0, state="idle", strands=3)
+    b = build(filled, items, s, NOW)
+    assert a.hash == b.hash and a.docs[MACHINES] == {"v": 1}
+    assert a.volatile[MACHINES] != b.volatile[MACHINES] and a.trigger != b.trigger
+    assert MACHINES not in build(filled, items, make_state(), NOW).docs
+
+
+def test_heartbeat_writes_machines(filled, items):
+    s = make_state()
+    s.machines = machines()
+    new = build(filled, items, s, NOW)
+    to_set, _ = delta(new, dict(new.docs), True)
+    assert set(to_set) == {"board/state", MACHINES} and to_set[MACHINES]["hosts"]
+    assert set(delta(new, dict(new.docs), False)[0]) == {"board/state", MACHINES}

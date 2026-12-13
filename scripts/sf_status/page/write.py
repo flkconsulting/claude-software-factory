@@ -21,10 +21,12 @@ FAIL_LIMIT = 3
 PAUSE = timedelta(minutes=30)
 NOTICE_TITLE = "Seite nicht beschreibbar"
 NOTICE_TEXT_MAX = 300
+MACHINE_THROTTLE_S = 360  # board/machines follows a coarse change at most this often
 
 
 # what belongs to one page; a new slug starts without it (`seen` stays, `page baseline` covers a page with answers)
-SLUG_BOUND = ("written", "written_hash", "assets", "write_fail", "pause_until", "read_fail", "read_pause_until")
+SLUG_BOUND = ("written", "written_hash", "assets", "write_fail", "pause_until", "read_fail", "read_pause_until",
+              "machine_trigger", "machine_write")
 
 
 def state_path(state_dir: Path) -> Path:
@@ -216,15 +218,17 @@ def run(cfg: PageConfig, state_dir: Path, items: list[Project], state, now: date
     ts = now.timestamp()
     changed = t.hash != st.get("written_hash")
     due = ts - _num(st.get("last_write")) >= cfg.write_minutes * 60
+    machine_due = bool(t.trigger) and t.trigger != st.get("machine_trigger") \
+        and ts - _num(st.get("machine_write")) >= MACHINE_THROTTLE_S
     heartbeat = not changed
     if dry_run:
-        if not changed and not due:
+        if not changed and not due and not machine_due:
             return "would write: 0 ops (current)"
         to_set, to_del = target_mod.delta(t, written, heartbeat)
         return f"would write: {len(target_mod.ops(to_set, to_del, written))} ops ({'heartbeat' if heartbeat else 'delta' if written else 'full'})"
     if ts < _num(st.get("pause_until")):
         return "page write: pause"
-    if not changed and not due:
+    if not changed and not due and not machine_due:
         return "page write: current"
     if changed:
         _upload(cfg, state_dir, items, t, st)
@@ -251,6 +255,8 @@ def run(cfg: PageConfig, state_dir: Path, items: list[Project], state, now: date
             kept = dict(t.docs)
             st["written_hash"] = t.hash
         st["last_write"] = ts
+        st["machine_trigger"] = t.trigger
+        st["machine_write"] = ts
         st.pop("write_fail", None)
         st.pop("pause_until", None)
         result = f"page write: {'heartbeat' if heartbeat else f'{len(all_ops)} ops (delta)'}"
