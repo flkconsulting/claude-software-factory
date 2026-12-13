@@ -108,12 +108,20 @@ def test_no_content_stored(tmp_path):
     sfl.update(tmp_path, "proj-a", "s1", payload, NOW)
     p = sfl.files_dir(tmp_path, "proj-a") / "s1.json"
     assert "GEHEIM" not in p.read_text()
+    for name in ("Write", "Edit"):
+        edit = pre(name, {"file_path": "/home/user/a.py", "content": "GEHEIM-1",
+                          "old_string": "GEHEIM-2", "new_string": "GEHEIM-3"})
+        sfl.update(tmp_path, "proj-a", "s1", edit, NOW)
+    text = p.read_text()
+    assert "GEHEIM" not in text and "a.py" in text
 
 
 def _worker(args):
     d, i = args
     for n in range(20):
         sfl.update(d, "proj-a", "s1", pre(inp={"file_path": f"/x/w{i}n{n}.py"}), NOW + timedelta(seconds=n))
+    sfl.update(d, "proj-a", "s1", {"hook_event_name": "SubagentStart", "agent_id": f"agent-{i}",
+                                   "agent_type": "Explore"}, NOW + timedelta(seconds=30))
 
 
 def test_update_concurrent_writers(tmp_path):
@@ -121,6 +129,7 @@ def test_update_concurrent_writers(tmp_path):
         pool.map(_worker, [(tmp_path, i) for i in range(8)])
     data = json.loads((sfl.files_dir(tmp_path, "proj-a") / "s1.json").read_text())
     assert len(data["recent"]) == 5
+    assert set(data["helpers"]) == {f"agent-{i}" for i in range(8)}  # no lost update
 
 
 def test_load_merges_status_and_skips_broken(tmp_path):

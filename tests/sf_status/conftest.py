@@ -8,6 +8,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent / "scripts"
 from sf_status.config import ServerConfig  # noqa: E402
 
 
+@pytest.fixture(autouse=True)
+def strand_view_off(monkeypatch):
+    """The switch is read from the real ~/.claude/software-factory.json; tests must not depend on the machine."""
+    from sf_status import collect
+    monkeypatch.setattr(collect, "strand_view_enabled", lambda: False)
+
+
 @pytest.fixture
 def state(tmp_path) -> Path:
     return tmp_path
