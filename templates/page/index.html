@@ -186,6 +186,69 @@ a:focus-visible { outline: 2px solid var(--akzent); outline-offset: 2px; border-
 .leer { color: var(--leise); font-size: 14px; }
 .hinweis { font-size: 12px; color: var(--leise); }
 @media (prefers-reduced-motion: no-preference) { .kachel { transition: border-color .2s; } }
+/* Ansicht "Was laeuft wo": Speicher je Server in Straenge zerlegt, Spur der letzten 60 min im Detailfenster */
+#maschinen { display: grid; gap: 14px; }
+#maschinen[hidden] { display: none; }
+.abo-zeile { display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }
+.abo-zeile .lab { display: flex; justify-content: space-between; gap: 8px; font-size: 13px; margin-bottom: 3px; }
+.abo-zeile .meter { height: 8px; background: var(--grau-hell); border-radius: 4px; overflow: hidden; }
+.abo-zeile .meter i { display: block; height: 100%; background: var(--akzent); }
+.abo-zeile .meter.warm i { background: var(--warm); }
+.stand { font-size: 12px; color: var(--leise); }
+.stand.alt { color: var(--warm); font-weight: 600; }
+.maschinen-raster { display: grid; gap: 16px; }
+@media (min-width: 1100px) { .maschinen-raster { grid-template-columns: 1fr 1fr; align-items: start; } }
+.server { background: var(--flaeche); border: 1px solid var(--linie); border-radius: 12px; padding: 14px 16px; }
+.server header { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 4px; }
+.server h3 { margin: 0; font-size: 18px; }
+.server .leise { color: var(--leise); font-size: 13px; }
+.server .belegt { margin: 2px 0 0; }
+.zerlegt { display: flex; height: 44px; border: 2px solid var(--text); border-radius: 8px; overflow: hidden; background: repeating-linear-gradient(45deg, var(--grau-hell) 0 6px, var(--flaeche) 6px 12px); margin: 8px 0 4px; }
+.zerlegt button { border: 0; border-right: 2px solid var(--text); cursor: pointer; font: inherit; font-weight: 700; font-size: 15px; color: #fff; padding: 0; min-width: 22px; }
+.zerlegt button:focus-visible { outline: 2px solid #fff; outline-offset: -5px; box-shadow: inset 0 0 0 7px var(--text); }
+.zerlegt .rest { background: var(--grau); border-right: 2px solid var(--text); }
+.zerlegt .frei { flex: 1; display: flex; align-items: center; justify-content: center; font-size: 12px; color: var(--leise); min-width: 0; }
+.achse { display: flex; justify-content: space-between; font-size: 12px; color: var(--leise); }
+.k1 { background: #0b5cab; } .k2 { background: #2e7d4f; } .k3 { background: #7a3fa0; } .k4 { background: #a86a00; } .k5 { background: #b3261e; } .k6 { background: #00748a; } .k7 { background: #5b4fc2; } .k8 { background: #6a6a2a; }
+.strangliste { list-style: none; margin: 8px 0 0; padding: 0; }
+.strangliste > li { border-top: 1px solid var(--linie); padding: 8px 0; }
+.zeile1 { display: flex; justify-content: space-between; gap: 8px; align-items: center; flex-wrap: wrap; }
+.nummer { display: inline-block; width: 22px; height: 22px; line-height: 22px; text-align: center; border-radius: 5px; color: #fff; font-weight: 700; font-size: 13px; margin-right: 6px; }
+.strangknopf { font: inherit; display: inline-flex; align-items: center; min-height: 36px; padding: 0 6px 0 0; border: 1px solid transparent; border-radius: 8px; background: none; color: var(--text); cursor: pointer; text-align: left; }
+.strangknopf:hover { border-color: var(--linie); }
+.strangknopf:focus-visible { outline: 3px solid var(--akzent); outline-offset: 2px; }
+.strangknopf b { overflow-wrap: anywhere; }
+.einzelheit { font-size: 13px; color: var(--leise); margin-left: 28px; overflow-wrap: anywhere; }
+.einzelheit .mono, #strang-detail .mono { font-family: var(--mono); font-size: 12.5px; color: var(--text); }
+.hilfsliste { margin: 4px 0 0 28px; padding-left: 10px; border-left: 2px solid var(--linie); font-size: 13px; color: var(--leise); }
+.zustand-chip { font-size: 11.5px; font-weight: 650; padding: 2px 8px; border-radius: 999px; white-space: nowrap; background: var(--grau-hell); color: var(--leise); }
+.zustand-chip.arbeitet { background: var(--akzent-hell); color: var(--akzent); }
+.zustand-chip.frage { background: var(--warm-hell); color: var(--warm); }
+.zustand-chip.fehler { background: #fdecea; color: #b3261e; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .zustand-chip.fehler { background: #3a1a18; color: #f0a39d; } }
+:root[data-theme="dark"] .zustand-chip.fehler { background: #3a1a18; color: #f0a39d; }
+#strang-detail { border: 1px solid var(--text); border-radius: 12px; padding: 0; max-width: min(460px, 94vw); width: 100%; color: var(--text); background: var(--flaeche); }
+#strang-detail::backdrop { background: rgba(16,22,30,.55); }
+#strang-detail .innen { padding: 14px 16px 16px; display: grid; gap: 8px; }
+#strang-detail h3 { margin: 0; font-size: 17px; overflow-wrap: anywhere; }
+#strang-detail h4 { margin: 6px 0 0; font-size: 13px; color: var(--leise); font-weight: 650; }
+#strang-detail ol { margin: 0; padding-left: 1.2em; font-size: 14px; }
+#strang-detail p { margin: 0; }
+#strang-detail .schliessen { font: inherit; min-height: 44px; padding: 0 16px; border-radius: 8px; border: 1px solid var(--text); background: var(--flaeche); color: var(--text); cursor: pointer; justify-self: start; }
+#strang-detail .schliessen:focus-visible { outline: 3px solid var(--akzent); outline-offset: 2px; }
+.spur { display: flex; gap: 2px; }
+.spur span { flex: 1; height: 28px; border-radius: 3px; font-size: 11px; font-weight: 700; text-align: center; line-height: 28px; color: #fff; font-family: var(--mono); }
+.spur .t { background: #2e7d4f; background-image: repeating-linear-gradient(135deg, rgba(255,255,255,.28) 0 3px, transparent 3px 6px); }
+.spur .e { background: #0b5cab; }
+.spur .r { background: #7a3fa0; background-image: radial-gradient(rgba(255,255,255,.35) 1px, transparent 1.5px); background-size: 6px 6px; }
+.spur .w { background: #fff3dc; color: #7a4b00; border: 1px solid #a86a00; line-height: 26px; }
+.spur .i { background: var(--grau-hell); color: var(--leise); border: 1px dashed var(--grau); line-height: 26px; }
+.spurende { display: flex; justify-content: space-between; font-size: 12px; color: var(--leise); }
+.legende { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12.5px; }
+.legende b { display: inline-block; width: 20px; text-align: center; border-radius: 3px; color: #fff; font-family: var(--mono); margin-right: 4px; }
+.legende .t b { background: #2e7d4f; } .legende .e b { background: #0b5cab; } .legende .r b { background: #7a3fa0; }
+.legende .w b { background: #fff3dc; color: #7a4b00; border: 1px solid #a86a00; }
+.legende .i b { background: var(--grau-hell); color: var(--leise); border: 1px dashed var(--grau); }
 </style>
 </head>
 <body>
@@ -201,6 +264,7 @@ a:focus-visible { outline: 2px solid var(--akzent); outline-offset: 2px; border-
 
   <div class="raster">
     <div style="display:grid;gap:18px">
+      <section id="maschinen" hidden aria-label="Was l&auml;uft wo"></section>
       <section class="kasten-los" id="hosts" hidden aria-label="Speicher je Server"></section>
       <section class="kasten morgen" id="morgen-kasten" hidden>
         <h2 id="morgen-titel">&Uuml;ber Nacht</h2>
@@ -237,6 +301,7 @@ a:focus-visible { outline: 2px solid var(--akzent); outline-offset: 2px; border-
   </div>
   <p class="hinweis">So antwortest du: Bei einer Frage ins Feld schreiben und &bdquo;Antwort senden&ldquo; &ndash; oder &bdquo;Empfehlung &uuml;bernehmen&ldquo;. Eine Aufgabe, die du erledigt hast, mit &bdquo;Erledigt&ldquo; abhaken. Der Server liest deine Antworten bei seinem n&auml;chsten Durchgang und gibt sie w&ouml;rtlich an den Strang weiter. Bernstein hei&szlig;t: braucht Aufmerksamkeit.</p>
 </main>
+<dialog id="strang-detail" aria-labelledby="sd-titel"><div class="innen" id="sd-inhalt"></div></dialog>
 <div class="gross" id="gross" hidden role="dialog" aria-modal="true" aria-label="Bild vergr&ouml;&szlig;ert">
   <figure>
     <img id="gross-bild" alt="">
@@ -248,7 +313,7 @@ a:focus-visible { outline: 2px solid var(--akzent); outline-offset: 2px; border-
 <script>
 const STATUS = { running: "arbeitet", waiting: "wartet", blocked: "blockiert", done: "fertig" };
 const KLASSE = { running: "s-laeuft", waiting: "s-wartet", blocked: "s-blockiert", done: "s-fertig" };
-const zustand = { state: null, strands: [], questions: [], events: [], notices: [], tasks: [], reviews: [], approvals: [], tomorrow: null };
+const zustand = { state: null, strands: [], questions: [], events: [], notices: [], tasks: [], reviews: [], approvals: [], tomorrow: null, machines: null };
 let dbRef = null, darfSchreiben = false;
 const PRIO = { high: 0, normal: 1, low: 2 };
 const PRIO_TEXT = { high: "jetzt", normal: "bald", low: "sp\u00e4ter" };
@@ -600,7 +665,108 @@ function zeichneNotices() {
     m.append(d);
   }
 }
-function alles() { zeichnePuls(); zeichneZaehler(); zeichneMorgen(); zeichneReviews(); zeichneFragen(); zeichneFreigaben(); zeichneAufgaben(); zeichneNotices(); zeichneHosts(); zeichneWellen(); zeichneEreignisse(); }
+// Ansicht "Was laeuft wo": board/machines (Server, Straenge, Speicher). Fehlt das Dokument, bleibt alles wie bisher.
+const ZUSTAND_STRANG = { working: ["arbeitet", "arbeitet"], idle: ["", "bereit"], permission: ["frage", "wartet auf Freigabe"], failed: ["fehler", "fehlgeschlagen"] };
+const SPUR_ART = { t: ["T", "Tests"], e: ["E", "Bearbeiten"], r: ["L", "Lesen"], w: ["W", "Warten"], "-": ["-", "Leerlauf"] };
+const gb = (x) => Number(x).toFixed(1).replace(".", ",");
+const minuten = (iso) => { const m = Math.round((Date.now() - new Date(iso)) / 60000); return isFinite(m) ? Math.max(0, m) : null; };
+const dauer = (iso) => { const m = minuten(iso); if (m == null) return ""; return m < 60 ? m + " min" : Math.floor(m / 60) + " h " + (m % 60) + " min"; };
+const aktText = (a) => a && typeof a === "object" ? [a.tool, a.target].filter(Boolean).join(" ") : "";
+let letzterKnopf = null;
+function strangKnopf(n, r, farbe) {
+  const b = el("button", "strangknopf"); b.type = "button";
+  b.append(el("span", "nummer k" + farbe, String(n)), el("b", null, r.strand || ""));
+  b.addEventListener("click", () => zeigeStrang(n, r, b));
+  return b;
+}
+function abozeile(sub) {
+  if (!sub || typeof sub !== "object") return null;
+  const z = el("div", "kasten abo-zeile"); z.setAttribute("aria-label", "Abo-Auslastung");
+  const zeile = (titel, pct) => {
+    if (typeof pct !== "number") return;
+    const d = el("div"), l = el("div", "lab"); l.append(el("span", null, titel), el("b", null, Math.round(pct) + " % verbraucht"));
+    const m = el("div", "meter" + (pct > 80 ? " warm" : "")); m.setAttribute("role", "img"); m.setAttribute("aria-label", titel + " zu " + Math.round(pct) + " Prozent verbraucht");
+    const i = el("i"); i.style.width = Math.max(0, Math.min(100, pct)) + "%"; m.append(i); d.append(l, m); z.append(d);
+  };
+  zeile("5-Stunden-Limit", sub.five_hour_pct); zeile("7-Tage-Limit", sub.seven_day_pct);
+  return z.childElementCount ? z : null;
+}
+function serverBlock(host, start) {
+  const sec = el("section", "server"); sec.setAttribute("aria-label", host.name || "Server");
+  const kopf = el("header"); kopf.append(el("h3", null, host.name || ""), el("span", "leise", (host.role === "main" ? "Hauptserver" : host.role === "workbench" ? "Werkbank" : host.role || "") + (typeof host.cpu_pct === "number" ? " · CPU " + Math.round(host.cpu_pct) + " %" : "")));
+  sec.append(kopf);
+  const rows = Array.isArray(host.strands) ? host.strands.filter((r) => r && typeof r === "object") : [];
+  const gesamt = host.mem_total_gb, belegt = host.mem_used_gb;
+  const nummern = rows.map((r, i) => start + i);
+  if (typeof gesamt === "number" && gesamt > 0 && typeof belegt === "number") {
+    const p = el("p", "belegt"); p.append(el("b", null, gb(belegt) + " GB"), " belegt von " + gb(gesamt) + " GB"); sec.append(p);
+    const bar = el("div", "zerlegt"); bar.setAttribute("aria-label", "Speicher von " + (host.name || "Server") + " nach Str\u00e4ngen");
+    rows.forEach((r, i) => { if (typeof r.rss_gb === "number" && r.rss_gb > 0) { const b = strangKnopf(nummern[i], r, ((nummern[i] - 1) % 8) + 1); b.className = "k" + (((nummern[i] - 1) % 8) + 1); b.style.width = (r.rss_gb / gesamt * 100) + "%"; b.textContent = String(nummern[i]); b.setAttribute("aria-label", (r.strand || "") + " belegt " + gb(r.rss_gb) + " GB"); bar.append(b); } });
+    const rest = typeof host.other_gb === "number" ? host.other_gb : 0;
+    if (rest > 0.05) { const s = el("span", "rest"); s.style.width = (rest / gesamt * 100) + "%"; s.title = "System und Sonstiges"; bar.append(s); }
+    bar.append(el("span", "frei", "frei " + gb(Math.max(0, gesamt - belegt)) + " GB")); sec.append(bar);
+    const ax = el("div", "achse"); ax.append(el("span", null, "0"), el("span", null, gb(gesamt) + " GB")); sec.append(ax);
+    sec.append(el("p", "leise", "Grau: System und Sonstiges (" + gb(rest) + " GB)."));
+  } else sec.append(el("p", "leise", "Speicher noch nicht gemeldet."));
+  const ul = el("ul", "strangliste");
+  if (!rows.length) ul.append(el("li", "leer", "Kein Strang auf diesem Server."));
+  rows.forEach((r, i) => {
+    const n = nummern[i], li = el("li"), z1 = el("div", "zeile1");
+    const zs = ZUSTAND_STRANG[r.state] || ["", r.state || ""];
+    z1.append(strangKnopf(n, r, ((n - 1) % 8) + 1), el("span", "zustand-chip " + zs[0], zs[1]));
+    const e = el("div", "einzelheit");
+    const teile = [r.project || "", r.since ? "seit " + dauer(r.since) : ""].filter(Boolean).join(" · ");
+    e.append(teile);
+    const t = aktText(r.activity);
+    if (t) { const m = minuten(r.activity.time); e.append(" · " + (m == null ? "" : m < 1 ? "gerade eben" : "vor " + m + " min") + ": "); e.append(el("span", "mono", t)); }
+    e.append(el("br"));
+    e.append([r.branch || "", typeof r.rss_gb === "number" ? "RAM " + gb(r.rss_gb) + " GB" : "", typeof r.context_pct === "number" ? "Kontext " + Math.round(r.context_pct) + " %" : "", typeof r.cost_usd === "number" ? "ca. " + gb(r.cost_usd) + " USD" : ""].filter(Boolean).join(" · "));
+    li.append(z1, e);
+    const hs = Array.isArray(r.helpers) ? r.helpers : [];
+    if (hs.length) { const hl = el("div", "hilfsliste"); hs.forEach((x) => hl.append(el("div", null, "Hilfsagent " + (x.type || "") + (x.since ? " · seit " + dauer(x.since) : "") + (typeof x.tools === "number" ? " · " + x.tools + " Tool-Aufrufe" : "")))); li.append(hl); }
+    ul.append(li);
+  });
+  sec.append(ul);
+  return { sec, anzahl: rows.length };
+}
+function zeichneMaschinen() {
+  const s = document.getElementById("maschinen"), hosts = document.getElementById("hosts"), d = zustand.machines;
+  s.replaceChildren();
+  if (!(d && Array.isArray(d.hosts) && d.hosts.length)) { s.hidden = true; return; }
+  s.hidden = false; hosts.hidden = true;
+  const m = minuten(d.time);
+  if (m != null) s.append(el("p", "stand" + (m > 15 ? " alt" : ""), "Stand vor " + (m < 1 ? "weniger als 1" : m < 60 ? m : Math.floor(m / 60) + " h " + (m % 60)) + " min"));
+  const abo = abozeile(d.subscription); if (abo) s.append(abo);
+  const raster = el("div", "maschinen-raster"); let start = 1;
+  d.hosts.forEach((h) => { if (h && typeof h === "object") { const b = serverBlock(h, start); start += b.anzahl; raster.append(b.sec); } });
+  s.append(raster);
+}
+function zeigeStrang(n, r, opener) {
+  letzterKnopf = opener;
+  const dlg = document.getElementById("strang-detail"), c = document.getElementById("sd-inhalt"); c.replaceChildren();
+  const t = el("h3", null, r.strand || ""); t.id = "sd-titel";
+  const zs = ZUSTAND_STRANG[r.state] || ["", r.state || ""];
+  const chip = el("p"); chip.append(el("span", "zustand-chip " + zs[0], zs[1]), el("span", "leise", r.since ? " seit " + dauer(r.since) : ""));
+  c.append(t, el("p", "leise", [(zustand.machines.hosts.find((h) => h && Array.isArray(h.strands) && h.strands.includes(r)) || {}).name || "", r.project || ""].filter(Boolean).join(" · ")), chip);
+  c.append(el("h4", null, "Letzte 60 Minuten (ein Block = 3 min)"));
+  const spur = el("div", "spur"); spur.setAttribute("role", "img"); spur.setAttribute("aria-label", "Spur der letzten 60 Minuten");
+  const lane = typeof r.lane === "string" ? r.lane.slice(-20).padStart(20, "-") : "-".repeat(20);
+  for (const ch of lane) { const a = SPUR_ART[ch] || SPUR_ART["-"], k = SPUR_ART[ch] ? ch : "-"; const b = el("span", k === "-" ? "i" : k, a[0]); b.title = a[1]; spur.append(b); }
+  c.append(spur);
+  const ende = el("div", "spurende"); ende.append(el("span", null, "vor 60 min"), el("span", null, "jetzt")); c.append(ende);
+  const leg = el("div", "legende"); leg.setAttribute("aria-label", "Legende");
+  [["t", "T", "Tests"], ["e", "E", "Bearbeiten"], ["r", "L", "Lesen"], ["w", "W", "Warten"], ["i", "-", "Leerlauf"]].forEach(([k, b, x]) => { const sp = el("span", k); sp.append(el("b", null, b), x); leg.append(sp); });
+  c.append(leg);
+  c.append(el("h4", null, "Letzte Aktivit\u00e4ten"));
+  const rec = (Array.isArray(r.recent) ? r.recent : []).slice(0, 5);
+  if (rec.length) { const ol = el("ol"); rec.forEach((a) => { const li = el("li"), m = minuten(a && a.time); li.append(el("span", "mono", aktText(a))); li.append(" " + (m == null ? "" : m < 1 ? "gerade eben" : "vor " + m + " min")); ol.append(li); }); c.append(ol); }
+  else c.append(el("p", "leise", "Noch keine Aktivit\u00e4t gemeldet."));
+  if (r.branch) { const p = el("p"); p.append(el("b", null, "Zweig: "), el("span", "mono", r.branch)); c.append(p); }
+  const zu = el("button", "schliessen", "Schlie\u00dfen"); zu.type = "button"; zu.addEventListener("click", () => dlg.close()); c.append(zu);
+  dlg.showModal(); zu.focus();
+}
+document.getElementById("strang-detail").addEventListener("close", () => { if (letzterKnopf && letzterKnopf.isConnected) letzterKnopf.focus(); });
+function alles() { zeichnePuls(); zeichneZaehler(); zeichneMorgen(); zeichneReviews(); zeichneFragen(); zeichneFreigaben(); zeichneAufgaben(); zeichneNotices(); zeichneHosts(); zeichneMaschinen(); zeichneWellen(); zeichneEreignisse(); }
 alles();
 setInterval(zeichnePuls, 60000);
 document.getElementById("entscheid").addEventListener("click", () => { const k = document.getElementById("fragen-kasten"); if (!k.hidden) k.scrollIntoView({ behavior: "smooth", block: "start" }); });
@@ -620,6 +786,7 @@ document.getElementById("entscheid").addEventListener("click", () => { const k =
   try { const user = await claude.use("user"); darfSchreiben = !!(user && (user.isOwner() || user.can("data.write"))); } catch { darfSchreiben = false; }
   abo("reviews", db.collection("reviews").where("open", "==", true));
   db.doc("board/tomorrow").onSnapshot((s) => { zustand.tomorrow = s.exists ? s.data() : null; alles(); }, fehler);
+  db.doc("board/machines").onSnapshot((s) => { zustand.machines = s.exists ? s.data() : null; alles(); }, fehler);
   abo("tasks", db.collection("tasks").where("open", "==", true));
   abo("notices", db.collection("notices"));
   abo("questions", db.collection("questions").where("open", "==", true));

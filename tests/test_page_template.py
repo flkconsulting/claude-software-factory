@@ -8,6 +8,7 @@ HTML = (ROOT / "templates" / "page" / "index.html").read_text(encoding="utf-8")
 def test_template_uses_only_schema_collections():
     used = set(re.findall(r'(?:collection|doc)\("([a-z]+)(?:/[a-z]*)?"', HTML))
     assert used == {"board", "strands", "questions", "tasks", "notices", "reviews", "approvals"}
+    assert {"board/state", "board/tomorrow", "board/machines"} <= set(re.findall(r'doc\("(board/[a-z]+)"\)', HTML))
 
 
 def test_template_writes_only_page_fields():
@@ -79,3 +80,32 @@ def test_template_without_hosts_unchanged_structure():
     assert re.search(r'<section[^>]*id="hosts"[^>]*hidden', HTML)
     assert "Array.isArray(h) && h.length" in HTML
     assert "zeichneHosts();" in HTML.split("function alles()")[1].split("\n")[0]
+
+
+def test_template_reads_board_machines():
+    assert 'db.doc("board/machines")' in HTML
+    assert 'id="maschinen"' in HTML and "Was l&auml;uft wo" in HTML
+    assert HTML.index('id="maschinen"') < HTML.index('id="hosts"')
+
+
+def test_template_falls_back_without_machines():
+    # Abnahme 7: without board/machines the view stays hidden and the old hosts card is unchanged
+    assert re.search(r'<section[^>]*id="maschinen"[^>]*hidden', HTML)
+    handler = HTML.split('db.doc("board/machines")')[1].split("\n")[0]
+    assert "s.exists" in handler
+    zeichne = HTML.split("function zeichneMaschinen()")[1].split("\nfunction ")[0]
+    assert "hidden = false" in zeichne and "hosts" in zeichne and "hidden = true" in zeichne
+    assert "zeichneMaschinen();" in HTML.split("function alles()")[1].split("\n")[0]
+
+
+def test_template_detail_dialog_has_lane_and_close():
+    assert 'id="strang-detail"' in HTML and "<dialog" in HTML
+    for needle in ("Schlie\\u00dfen", "Tests", "Bearbeiten", "Lesen", "Warten", "Leerlauf", "System und Sonstiges"):
+        assert needle in HTML, needle
+    for letter in ('"T"', '"E"', '"L"', '"W"'):
+        assert letter in HTML, letter
+    assert "showModal" in HTML and "focus()" in HTML
+
+
+def test_template_no_stop_button():
+    assert "anhalten" not in HTML.lower()
