@@ -52,9 +52,12 @@ def _helpers(rec: dict, now: datetime) -> list[dict]:
     return sorted(out, key=lambda h: str(h["since"]))
 
 
-def helper_count(files: dict, project: str, strand: str, now: datetime) -> int:
-    """Running helper agents of a strand according to its strand file (stale entries not counted)."""
-    rec = files.get((strand_files._safe(project), strand_files._safe(strand))) or {}
+def helper_count(files: dict, project: str, strand: str, now: datetime) -> int | None:
+    """Running helper agents of a strand according to its strand file (stale entries not counted);
+    None (unknown) when the strand has no strand file, e.g. the strand view switch is off."""
+    rec = files.get((strand_files._safe(project), strand_files._safe(strand)))
+    if not isinstance(rec, dict) or "helpers" not in rec:
+        return None
     return len(_helpers(rec, now))
 
 

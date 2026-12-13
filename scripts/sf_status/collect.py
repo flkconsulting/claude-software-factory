@@ -53,7 +53,7 @@ class StrandView:
     usd: float | None = None
     host: str = ""  # server the strand was started on (last start event); empty = this server
     unreachable: bool = False  # its workbench did not answer in this run
-    helpers: int = 0  # helper agents running now (transcript changed lately); 0 when unknown
+    helpers: int | None = 0  # helper agents running now (strand file); None when unknown (no strand file)
 
 
 @dataclass
@@ -426,15 +426,15 @@ def collect(cfg: ServerConfig, projects: list[Project], now: float,
 
     files = strand_files.load(state_dir)
 
-    def helpers_of(name: str) -> int:
-        """Running helper agents of a strand session, local or from the signals of its workbench."""
+    def helpers_of(name: str) -> int | None:
+        """Running helper agents of a strand session, local or from the signals of its workbench; None if unknown."""
         if name in sessions:
             n = machines.helper_count(files, sessions[name][0], sessions[name][1] or "", when)
         elif name in rsessions:
             n = snaps[rsessions[name][0]].signals.get(name, {}).get("helpers")
         else:
             n = None
-        return n if isinstance(n, int) and not isinstance(n, bool) and n > 0 else 0
+        return n if isinstance(n, int) and not isinstance(n, bool) and n >= 0 else None
 
     def unreachable(host: str) -> bool:
         """Only after 2 failures (pickup.FAILS_UNTIL_DOWN; not imported: import cycle) in a row (or no snapshot although one was asked for)."""

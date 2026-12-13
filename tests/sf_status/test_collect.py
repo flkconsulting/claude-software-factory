@@ -883,13 +883,19 @@ def test_helpers_counted_for_running_strands_local_and_remote(wcfg, state, wproj
     assert result.strands["proj-a/z"].helpers == 0  # done: not counted
 
 
-def test_helpers_zero_when_signal_missing_or_bad(wcfg, state, wprojects, fake):
+def test_helpers_unknown_when_signal_missing_or_bad(wcfg, state, wprojects, fake):
     start(state)
     report(state, "x", "proj-a")
     for bad in (None, True, "3", -1):
         snaps = {"server-b": snap(sessions=[("proj-a-x", "/home/user/proj-a-x")],
                                   signals={"proj-a-x": {"pane_hash": "h", "helpers": bad}})}
-        assert collect.collect(wcfg, wprojects, NOW, remote=snaps).strands["proj-a/x"].helpers == 0
+        assert collect.collect(wcfg, wprojects, NOW, remote=snaps).strands["proj-a/x"].helpers is None
+
+
+def test_helpers_unknown_without_strand_file_local(state, projects, cfg, fake, tmp_path):
+    report(state, "a")
+    fake.sessions = [("alpha-a", str(tmp_path / "work" / "alpha"))]
+    assert collect.collect(cfg, projects, NOW).strands["alpha/a"].helpers is None  # switch off: no file, not "0"
 
 
 def test_helpers_follow_start_and_stop_of_strand_file(state, projects, cfg, fake, tmp_path):

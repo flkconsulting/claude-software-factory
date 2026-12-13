@@ -352,7 +352,7 @@ Documents of the page database; fields written by the page are marked **page**, 
 
 | Path | Server fields | Page fields |
 | --- | --- | --- |
-| `board/state` | `updated`, `note`, `quota`, `cost`, `runs`, `events` (info items, at most 30), `hosts` (only with workbenches: `name`, `role`, `free_gb`, `total_gb`, `reserved_gb`, `min_free_gb`, `brake`, `strands`), `helpers` (running helper agents per `<project>-<strand>`, only strands with at least one; a helper agent counts as running while its transcript changed in the last 5 minutes; a changed count alone causes no write, so it goes out with the next change or heartbeat) | none |
+| `board/state` | `updated`, `note`, `quota`, `cost`, `runs`, `events` (info items, at most 30), `hosts` (only with workbenches: `name`, `role`, `free_gb`, `total_gb`, `reserved_gb`, `min_free_gb`, `brake`, `strands`), `helpers` (running helper agents per `<project>-<strand>`, only strands with at least one, or `null` = unknown when the strand has no strand file, shown as "?" on the page; counted from the strand files, so the tile needs `strand_view.enabled`; a changed count alone causes no write, so it goes out with the next change or heartbeat) | none |
 | `board/tomorrow` | `time`, `lines` (at most 6) | none |
 | `strands/<project>-<strand>` | `project`, `strand`, `state` (`running`, `waiting`, `blocked`, `done`), `stalled`, `text`, `topic`, `wave`, `order`, `branch`, `model`, `progress`, `usd`, `waiting_for`, `host`, `unreachable`, `updated` | none |
 | `questions/<project>-<id>` | `project`, `strand`, `id`, `question`, `background`, `recommendation`, `open`, `since` | **page** `answer`, `answered_at` |

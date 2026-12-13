@@ -133,7 +133,7 @@ def test_export_signals_follow_clone_path_of_main_server(state, cfg, tmp_path, m
     from sf_status import stall
     got = export.build(cfg, real, 0, clone=tmp_path / "proj-a")["signals"]
     assert got == {"proj-a-x": {"pane_hash": stall.pane_hash("pane"), "last_message": None, "children": [],
-                                "helpers": 0}}
+                                "helpers": None}}
 
 
 def test_export_cli_passes_clone(state, cfg, proj, monkeypatch, capsys):
@@ -154,7 +154,7 @@ def test_export_signals_source_failures_fill_none(state, cfg, proj, tmp_path, mo
     monkeypatch.setattr(effects, "child_process_names", lambda s: [])
     monkeypatch.setattr(effects, "last_transcript_message", lambda s: None)
     assert export.build(cfg, proj, 0)["signals"] == {"proj-a-x": {"pane_hash": None, "last_message": None,
-                                                                  "children": [], "helpers": 0}}
+                                                                  "children": [], "helpers": None}}
 
 
 def test_export_mem_none_when_unreadable(state, cfg, proj, monkeypatch):

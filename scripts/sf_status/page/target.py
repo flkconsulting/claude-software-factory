@@ -202,7 +202,7 @@ def _board(all_events: list[dict], data: dict, now: datetime, t: Target) -> None
     # free memory and helper counts change every run: written with the next change or heartbeat, never hashed
     t.volatile[BOARD_STATE] = {"updated": _iso(now), "hosts": data["hosts"],
                                "helpers": {f"{s['project']}-{s['strand']}": s["helpers"]
-                                           for s in data["strands"] if s.get("helpers")}}
+                                           for s in data["strands"] if s.get("helpers") is None or s["helpers"] > 0}}
     if "cost" in data:
         t.volatile[BOARD_STATE]["cost"] = data["cost"]
 

@@ -266,6 +266,9 @@ def test_board_state_carries_helpers_without_changing_hash(filled, items):
     t = build(filled, items, s, NOW)
     assert t.volatile["board/state"]["helpers"] == {"proj-a-s1": 2}
     assert "helpers" not in t.docs["strands/proj-a-s1"]
+    s.strands["proj-a/s2"].helpers = None  # unknown (no strand file) is written as null, not left out as 0
+    assert build(filled, items, s, NOW).volatile["board/state"]["helpers"] == {"proj-a-s1": 2, "proj-a-s2": None}
+    s.strands["proj-a/s2"].helpers = 0
     s.strands["proj-a/s1"].helpers = 5  # a changed count alone causes no extra write
     assert build(filled, items, s, NOW).hash == t.hash
 
