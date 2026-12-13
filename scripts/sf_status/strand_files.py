@@ -184,6 +184,35 @@ def update(state_dir: Path, project: str, strand: str, payload: dict, now: datet
             fcntl.flock(lock, fcntl.LOCK_UN)
 
 
+def mark_notified(state_dir: Path, project: str, strand: str, error: str, now: datetime) -> bool:
+    """Sets notified[error] = now in the strand record under the same lock; False if not written."""
+    import fcntl
+    d = files_dir(state_dir, project)
+    name = _safe(strand)
+    with open(d / f"{name}.lock", "a") as lock:
+        deadline = time.monotonic() + LOCK_WAIT_S
+        while True:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError:
+                if time.monotonic() >= deadline:
+                    return False
+                time.sleep(0.01)
+        try:
+            rec = _read_json(d / f"{name}.json")
+            if not isinstance(rec, dict):
+                return False
+            notified = rec.get("notified")
+            if not isinstance(notified, dict):
+                notified = rec["notified"] = {}
+            notified[error] = now.isoformat()
+            _atomic_write(d / f"{name}.json", rec)
+            return True
+        finally:
+            fcntl.flock(lock, fcntl.LOCK_UN)
+
+
 def write_status(state_dir: Path, project: str, strand: str, status: dict, now: datetime) -> None:
     d = files_dir(state_dir, project)
     d.mkdir(parents=True, exist_ok=True)

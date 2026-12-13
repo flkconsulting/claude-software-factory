@@ -86,3 +86,56 @@ def test_script_subprocess_exit_0(tmp_path):
     r = subprocess.run([sys.executable, str(HOOK)], input="{kaputt", env=full,
                        capture_output=True, text=True)
     assert (r.returncode, r.stdout, r.stderr) == (0, "", "")
+
+
+from datetime import timedelta  # noqa: E402
+
+
+def _fail(error):
+    return json.dumps({"hook_event_name": "StopFailure", "error": error})
+
+
+def _notices(state):
+    path = state / "events" / "proj-a.jsonl"
+    if not path.is_file():
+        return []
+    lines = [json.loads(x) for x in path.read_text(encoding="utf-8").splitlines()]
+    return [e for e in lines if e["kind"] == "notice"]
+
+
+def test_stop_failure_writes_one_notice(tmp_path):
+    home, state, env = setup(tmp_path, ON)
+    assert strand_watch.main(_fail("rate_limit"), env, home, NOW) == (0, "")
+    notices = _notices(state)
+    assert len(notices) == 1
+    assert notices[0]["strand"] == "strang-a"
+    assert notices[0]["level"] == "warning"
+    assert notices[0]["title"] == "strang-a: stopped (rate_limit)"
+    strand_watch.main(_fail("rate_limit"), env, home, NOW + timedelta(minutes=10))
+    assert len(_notices(state)) == 1
+    strand_watch.main(_fail("rate_limit"), env, home, NOW + timedelta(minutes=31))
+    assert len(_notices(state)) == 2
+    strand_watch.main(_fail("billing_error"), env, home, NOW + timedelta(minutes=31))
+    assert len(_notices(state)) == 3
+
+
+def test_stop_failure_other_error_no_notice(tmp_path):
+    home, state, env = setup(tmp_path, ON)
+    strand_watch.main(_fail("max_output_tokens"), env, home, NOW)
+    assert _notices(state) == []
+    rec = json.loads((state / "strands" / "proj-a" / "strang-a.json").read_text(encoding="utf-8"))
+    assert rec["state"] == "failed"
+
+
+def test_stop_failure_notice_error_exit_0(tmp_path, monkeypatch):
+    from sf_status import events
+    home, state, env = setup(tmp_path, ON)
+
+    def boom(*a, **k):
+        raise OSError("disk")
+    monkeypatch.setattr(events, "append", boom)
+    assert strand_watch.main(_fail("rate_limit"), env, home, NOW) == (0, "")
+    assert "OSError" in (state / "strands" / "errors.log").read_text(encoding="utf-8")
+    monkeypatch.undo()
+    strand_watch.main(_fail("rate_limit"), env, home, NOW + timedelta(minutes=1))
+    assert len(_notices(state)) == 1  # failed attempt was not recorded as notified

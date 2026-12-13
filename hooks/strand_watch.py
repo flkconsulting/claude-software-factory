@@ -10,6 +10,9 @@ sf_config). The file is written by sf_status.strand_files.update to
 <SF_STATE_DIR>/strands/<project>/<strand>.json; it holds tool name, short file
 name, times and counts, never prompts, commands or messages.
 
+On StopFailure with an API error kind in FAILURE_NOTICE it also appends one `notice`
+event per strand and error kind, at most every NOTICE_PAUSE_S.
+
 The hook writes nothing to stderr and, today, nothing to stdout, and always ends
 with exit 0. Failures go to <SF_STATE_DIR>/strands/errors.log (time, event name,
 error class only).
@@ -23,6 +26,8 @@ from pathlib import Path
 from typing import Mapping
 
 LOG_LINES = 200
+FAILURE_NOTICE = ("rate_limit", "billing_error", "server_error")
+NOTICE_PAUSE_S = 1800
 HERE = Path(__file__).resolve().parent
 
 
@@ -41,6 +46,26 @@ def _log_error(state_dir: Path, event, exc: BaseException, now: datetime) -> Non
         log.write_text("\n".join(lines) + "\n", encoding="utf-8")
     except Exception:
         pass
+
+
+def _notify_failure(state_dir: Path, project: str, strand: str, rec: dict, now: datetime) -> None:
+    """One notice per strand and error kind, at most every NOTICE_PAUSE_S; time is stored after the append."""
+    from sf_status import events, strand_files
+
+    failure = rec.get("failure")
+    error = failure.get("error") if isinstance(failure, dict) else None
+    if error not in FAILURE_NOTICE:
+        return
+    notified = rec.get("notified")
+    last = strand_files._parse(notified.get(error)) if isinstance(notified, dict) else None
+    if last is not None and 0 <= (now - last).total_seconds() < NOTICE_PAUSE_S:
+        return
+    events.append(state_dir, project, {
+        "kind": "notice", "strand": strand, "level": "warning",
+        "title": f"{strand}: stopped ({error})",
+        "text": "The strand stopped with an API error and waits. Check the limit or the billing, "
+                "then send it a follow-up."}, now)
+    strand_files.mark_notified(state_dir, project, strand, error, now)
 
 
 def main(stdin_text: str, env: Mapping[str, str], home: Path, now: datetime) -> tuple[int, str]:
@@ -69,7 +94,9 @@ def main(stdin_text: str, env: Mapping[str, str], home: Path, now: datetime) -> 
         if not isinstance(payload, dict):
             return 0, ""
         event = payload.get("hook_event_name")
-        strand_files.update(state_dir, project, strand, payload, now)
+        rec = strand_files.update(state_dir, project, strand, payload, now)
+        if event == "StopFailure" and rec is not None:
+            _notify_failure(state_dir, project, strand, rec, now)
     except Exception as exc:
         if state_dir is not None:
             _log_error(state_dir, event, exc, now)
