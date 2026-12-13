@@ -415,18 +415,18 @@ Set it on `server-a` and on `server-b` (each server reads its own file), then ru
 ### Looking at it
 
 - Terminal: `sf-status maschinen` prints one block per host and one line per strand, helpers indented; `--json` prints `machines.json` as it is. Without a file (switch off or no run yet) it prints a hint and exits 1.
-- Page: the new view (hosts, strands, detail window with the trace) appears when `board/machines` exists; without it the page shows the previous view, no error. `board/machines` follows a coarse change (hosts, strands, states, tools, helper count, memory in half GB) at most every 6 minutes (360 s); lane, times, context, cost and load are written along but never trigger a write. The heartbeat keeps `board/state` and `board/machines` fresh.
+- Page: the new view (hosts, strands, detail window with the trace) appears when `board/machines` exists; without it the page shows the previous view, no error. `board/machines` follows a coarse change (hosts, strands, states, tools, helper count, memory in half GB) at most every 6 minutes (360 s); lane, times, context, cost and load are written along but never trigger a write. The heartbeat (every `write_minutes`) is not throttled by this and keeps `board/state` and `board/machines` fresh.
 
 ### What it also does
 
 - **Abort notice.** On `StopFailure` with `rate_limit`, `billing_error` or `server_error` the hook appends a `notice` (level `warning`), at most one per strand and error kind in 30 minutes.
 - **Done gate.** On `Stop`, when the last report of the strand says `done` but the report file or the push (compared with `@{u}`) is missing, the hook blocks the stop once per report with a reason. The second time, or when Git does not answer in time, it only appends a notice and lets the strand stop (fail open). No upstream counts as "not pushed". Only `strand_watch.py` blocks; the chat hook `chat_state.py` never does.
 - **Probe.** Before building this, a test strand showed that the hooks (also those of helper agents, with `agent_id`) and the status line run unobserved, without anyone attending. `StopFailure` could not be provoked; it is covered by tests and the Claude Code documentation only.
-- **Cost.** About 0.0045 USD per write run of the page model (Haiku, list price); the throttle of 6 minutes keeps it at roughly 10 runs per hour at most.
+- **Cost.** About 0.0045 USD per write run of the page model (Haiku, list price); the throttle of 6 minutes keeps the change-triggered writes at roughly 10 runs per hour at most; the heartbeat runs come on top.
 
 ### Way back
 
-Set `"strand_view": {"enabled": false}` (or remove the section) on each server: hooks and status line then write nothing and the done gate and abort notices stop. Existing files under `<state-dir>/strands/` and `machines.json` can be deleted by hand; the page falls back to its previous view once `board/machines` is no longer written. Strands need not be restarted.
+Set `"strand_view": {"enabled": false}` (or remove the section) on each server: hooks and status line then write nothing and the done gate and abort notices stop. Existing files under `<state-dir>/strands/` and `machines.json` can be deleted by hand. The page does not fall back by itself: it keeps the last `board/machines` document and marks it with its age ("Stand vor ... min"). No `sf-status page` command deletes a document, so to get the previous view back delete the document `board/machines` in the page's store by hand (the page database of the artifact). Strands need not be restarted.
 
 ## Local steps
 
