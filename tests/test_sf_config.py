@@ -5,7 +5,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "hooks"))
 
 import sf_config  # noqa: E402
-from sf_config import ChatsConfig, Config, load_config  # noqa: E402
+from sf_config import ChatsConfig, Config, StrandViewConfig, load_config  # noqa: E402
 
 DEFAULT_THRESHOLDS = (150000, 300000)
 
@@ -146,3 +146,18 @@ def test_chats_invalid_fields_fall_back_per_field(tmp_path):
         assert load_config(tmp_path).chats == default
     write_cfg(tmp_path, {"chats": []})
     assert load_config(tmp_path).chats == default
+
+
+def test_strand_view_default_off(tmp_path):
+    assert load_config(tmp_path).strand_view == StrandViewConfig(enabled=False)
+
+
+def test_strand_view_on(tmp_path):
+    write_cfg(tmp_path, {"strand_view": {"enabled": True}})
+    assert load_config(tmp_path).strand_view.enabled is True
+
+
+def test_strand_view_invalid(tmp_path):
+    for bad in ({"enabled": "yes"}, [], "on", {"enabled": 1}):
+        write_cfg(tmp_path, {"strand_view": bad})
+        assert load_config(tmp_path).strand_view.enabled is False

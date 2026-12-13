@@ -26,12 +26,18 @@ class ChatsConfig:
 
 
 @dataclass(frozen=True)
+class StrandViewConfig:
+    enabled: bool = False
+
+
+@dataclass(frozen=True)
 class Config:
     mode: str
     thresholds: tuple[int, int]
     state_dir: Path
     reminders_file: Path
     chats: ChatsConfig = ChatsConfig()
+    strand_view: StrandViewConfig = StrandViewConfig()
 
 
 def _valid_thresholds(value) -> bool:
@@ -54,6 +60,14 @@ def _load_chats(raw) -> ChatsConfig:
         silent_minutes=minutes if type(minutes) is int and minutes > 0 else d.silent_minutes,
         editor=editor if isinstance(editor, str) and editor in VALID_EDITORS else d.editor,
     )
+
+
+def _load_strand_view(raw) -> StrandViewConfig:
+    d = StrandViewConfig()
+    if not isinstance(raw, dict):
+        return d
+    enabled = raw.get("enabled")
+    return StrandViewConfig(enabled=enabled if type(enabled) is bool else d.enabled)
 
 
 def load_config(home: Path | None = None) -> Config:
@@ -88,4 +102,5 @@ def load_config(home: Path | None = None) -> Config:
         state_dir=state_dir,
         reminders_file=reminders_file,
         chats=_load_chats(data.get("chats")),
+        strand_view=_load_strand_view(data.get("strand_view")),
     )
