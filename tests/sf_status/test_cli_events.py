@@ -707,3 +707,19 @@ def test_local_result_is_passed_on_to_the_strands_workbench(env, remote, monkeyp
     cli.main(_lreq())
     assert cli.main(["local", "result", "--project", "p", "--id", "a-l1", "--state", "ok", "fine"]) == 0
     assert got == [("a", "a-l1", "ok", "fine")]
+
+
+def test_machines_cmd_missing_file(env, capsys):
+    assert cli.main(["maschinen"]) == 1
+    assert "no machines.json yet (strand_view off or no run)" in capsys.readouterr().err
+
+
+def test_machines_cmd_text_and_json(env, capsys):
+    data = {"v": 1, "time": "2026-11-22T11:58:00Z", "subscription": None,
+            "hosts": [{"name": "server-a", "role": "main", "mem_total_gb": 16.0, "mem_used_gb": 9.4,
+                       "cpu_pct": 38, "other_gb": 9.4, "strands": []}]}
+    (env / "machines.json").write_text(json.dumps(data), encoding="utf-8")
+    assert cli.main(["maschinen"]) == 0
+    assert capsys.readouterr().out.startswith("server-a  RAM 9.4/16 GB")
+    assert cli.main(["maschinen", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out) == data

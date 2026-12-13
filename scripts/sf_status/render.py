@@ -554,3 +554,85 @@ def write(state_dir, state: State, now: datetime, items: list[Project] | None = 
     _atomic(state_dir / "status.html", render_html(full, now))
     _atomic(state_dir / "attention.json", json.dumps(attention(state), ensure_ascii=False, indent=1) + "\n")
     _atomic(state_dir / "watch.json", json.dumps(watch_data(state, now, _load_train_marker(state_dir), items), ensure_ascii=False, indent=1) + "\n")
+
+
+def _mins(t, now: datetime) -> str | None:
+    """Whole minutes between an ISO time and now as '<n> min' (None if unparsable)."""
+    try:
+        d = datetime.fromisoformat(str(t).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if d.tzinfo is None:
+        d = d.replace(tzinfo=now.tzinfo)
+    return f"{max(0, int((now - d).total_seconds() // 60))} min"
+
+
+def _gb_text(v) -> str:
+    return f"{v:.1f}"
+
+
+def _pct(v) -> str:
+    return f"{v:.0f}%"
+
+
+def _is_num(v) -> bool:
+    return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+
+def _strand_line(row: dict, now: datetime) -> str:
+    parts = [f"{row.get('project')}/{row.get('strand')}"]
+    state = row.get("state")
+    since = _mins(row.get("since"), now)
+    if state:
+        parts.append(f"{state} seit {since}" if since else str(state))
+    act = row.get("activity")
+    if isinstance(act, dict) and act.get("tool"):
+        text = " ".join(str(x) for x in (act.get("tool"), act.get("target")) if x)
+        ago = _mins(act.get("time"), now)
+        parts.append(f"{text} vor {ago}" if ago else text)
+    if row.get("branch"):
+        parts.append(str(row["branch"]))
+    if _is_num(row.get("rss_gb")):
+        parts.append(f"{_gb_text(row['rss_gb'])} GB")
+    if _is_num(row.get("context_pct")):
+        parts.append(f"ctx {_pct(row['context_pct'])}")
+    if _is_num(row.get("cost_usd")):
+        parts.append(f"~{row['cost_usd']:.2f} USD")
+    return "  ".join(parts)
+
+
+def machines_text(data: dict, now: datetime) -> str:
+    """Text view of machines.json: one block per host, one line per strand, helpers indented."""
+    lines = []
+    stand = _mins(data.get("time"), now)
+    for host in data.get("hosts") or []:
+        head = [str(host.get("name"))]
+        if _is_num(host.get("mem_used_gb")) and _is_num(host.get("mem_total_gb")):
+            head.append(f"RAM {_gb_text(host['mem_used_gb'])}/{host['mem_total_gb']:g} GB")
+        if _is_num(host.get("cpu_pct")):
+            head.append(f"CPU {_pct(host['cpu_pct'])}")
+        if stand:
+            head.append(f"(Stand vor {stand})")
+        lines.append("  ".join(head))
+        for row in host.get("strands") or []:
+            lines.append("  " + _strand_line(row, now))
+            for h in row.get("helpers") or []:
+                parts = [f"Hilfsagent {h.get('type') or ''}".rstrip()]
+                since = _mins(h.get("since"), now)
+                if since:
+                    parts.append(f"seit {since}")
+                if _is_num(h.get("tools")):
+                    parts.append(f"{h['tools']} Aufrufe")
+                lines.append("    " + "  ".join(parts))
+        if _is_num(host.get("other_gb")):
+            lines.append(f"  System und Sonstiges  {_gb_text(host['other_gb'])} GB")
+    sub = data.get("subscription")
+    if isinstance(sub, dict):
+        parts = []
+        if _is_num(sub.get("five_hour_pct")):
+            parts.append(f"5 h {_pct(sub['five_hour_pct'])}")
+        if _is_num(sub.get("seven_day_pct")):
+            parts.append(f"7 Tage {_pct(sub['seven_day_pct'])}")
+        if parts:
+            lines.append("Abo: " + "  ".join(parts))
+    return "\n".join(lines)

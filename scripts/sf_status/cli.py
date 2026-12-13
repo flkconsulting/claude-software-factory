@@ -598,6 +598,34 @@ def _run_attention(args) -> int:
     return 0
 
 
+def _add_machines(sub) -> None:
+    p = sub.add_parser("maschinen", help="print memory, load and strands per host (from machines.json of the last run)")
+    p.add_argument("--json", action="store_true", help="print machines.json as it is")
+
+
+def _run_machines(args) -> int:
+    cfg = _config()
+    if cfg is None:
+        return 1
+    path = Path(cfg.state_dir) / "machines.json"
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        print("sf-status: no machines.json yet (strand_view off or no run)", file=sys.stderr)
+        return 1
+    except (OSError, ValueError) as e:
+        print(f"sf-status: cannot read {path}: {e}", file=sys.stderr)
+        return 1
+    if not isinstance(data, dict):
+        print(f"sf-status: {path} has an unexpected shape", file=sys.stderr)
+        return 1
+    if args.json:
+        print(json.dumps(data, ensure_ascii=False, indent=1))
+    else:
+        print(render.machines_text(data, datetime.now(timezone.utc)))
+    return 0
+
+
 def _filter_project(data, project: str):
     """Keep only the items of one project in every list of data (recursing into dicts)."""
     if isinstance(data, dict):
@@ -1524,6 +1552,7 @@ COMMANDS: dict[str, tuple[Callable, Callable[[argparse.Namespace], int]]] = {
     "follow-up": (_add_follow_up, _run_follow_up),
     "review": (_add_review, _run_review),
     "approval": (_add_approval, _run_approval),
+    "maschinen": (_add_machines, _run_machines),
     "attention": (_add_attention, _run_attention),
     "watch": (_add_watch, _run_watch),
     "backport": (_add_backport, _run_backport),

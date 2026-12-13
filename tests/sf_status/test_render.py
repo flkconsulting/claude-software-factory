@@ -624,3 +624,43 @@ def test_low_memory_row_shows_brake_low():
     out = render.render_html(two_hosts_state(), NOW)
     assert 'class="bar low"' in out and "no starts, waiting" in out
     assert "6.2" in out and "GB free of 16 GB" in out
+
+
+MACHINES = {
+    "v": 1, "time": "2026-11-22T11:58:00Z",
+    "hosts": [{
+        "name": "server-a", "role": "main", "mem_total_gb": 16.0, "mem_used_gb": 9.4, "cpu_pct": 38,
+        "other_gb": 6.4,
+        "strands": [{
+            "project": "proj-a", "strand": "strang-a", "state": "working", "since": "2026-11-22T11:13:00Z",
+            "last": "2026-11-22T11:59:00Z",
+            "activity": {"tool": "Edit", "target": "liste.py", "time": "2026-11-22T11:59:00Z"},
+            "recent": [], "lane": "", "rss_gb": 1.9, "cpu_pct": 5, "context_pct": 58, "cost_usd": 2.4,
+            "branch": "feature/a",
+            "helpers": [{"type": "Explore", "since": "2026-11-22T11:56:00Z", "tools": 7}],
+        }],
+    }],
+    "subscription": {"five_hour_pct": 62, "seven_day_pct": 41, "time": "2026-11-22T11:58:00Z"},
+}
+
+
+def test_machines_text():
+    assert render.machines_text(MACHINES, NOW).splitlines() == [
+        "server-a  RAM 9.4/16 GB  CPU 38%  (Stand vor 2 min)",
+        "  proj-a/strang-a  working seit 47 min  Edit liste.py vor 1 min  feature/a  1.9 GB  ctx 58%  ~2.40 USD",
+        "    Hilfsagent Explore  seit 4 min  7 Aufrufe",
+        "  System und Sonstiges  6.4 GB",
+        "Abo: 5 h 62%  7 Tage 41%",
+    ]
+
+
+def test_machines_text_without_status_fields():
+    import copy
+    data = copy.deepcopy(MACHINES)
+    row = data["hosts"][0]["strands"][0]
+    row.update(context_pct=None, cost_usd=None, branch=None, activity=None, rss_gb=None, helpers=[])
+    data["hosts"][0].update(mem_total_gb=None, mem_used_gb=None, cpu_pct=None, other_gb=None)
+    data["subscription"] = None
+    text = render.machines_text(data, NOW)
+    assert "None" not in text
+    assert text.splitlines() == ["server-a  (Stand vor 2 min)", "  proj-a/strang-a  working seit 47 min"]
