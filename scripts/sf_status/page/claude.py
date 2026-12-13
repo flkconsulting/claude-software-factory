@@ -78,6 +78,7 @@ SCHEMA_VERIFY = {"type": "object", "required": ["result", "has_db", "has_assets"
 class Result:
     structured: dict | None
     denied: int
+    limits: dict | None = None  # plan usage reported by the run (see parse_stream)
 
 
 def read_rules(read_files) -> list[str]:
@@ -117,7 +118,7 @@ def build_argv(mode: str, model: str, schema: dict, read_files=()) -> list[str]:
     names = ",".join([ARTIFACT + n for n in allowed] + rules)
     other = tuple(n for n in OTHER_DENIED if not (rules and n == "Read"))
     denied = other + tuple(ARTIFACT + n for n in ALL_ARTIFACT_TOOLS if n not in allowed)
-    return ["claude", "-p", "--model", model, "--output-format", "json",
+    return ["claude", "-p", "--model", model, "--output-format", "stream-json", "--verbose",
             "--permission-mode", PERMISSION_MODE[mode],
             "--json-schema", json.dumps(schema, sort_keys=True),
             "--max-turns", str(MAX_TURNS[mode]),
@@ -150,17 +151,60 @@ def invoke(prompt: str, *, mode: str, model: str, schema: dict, cwd: Path, read_
         r = subprocess.run(build_argv(mode, model, schema, read_files), input=prompt, capture_output=True, text=True,
                            timeout=TIMEOUT[mode], cwd=str(cwd),
                            env={**os.environ, "CLAUDE_CODE_ARTIFACT": "1"})
-        d = json.loads(r.stdout)
+        d, limits = parse_stream(r.stdout)
     except (OSError, subprocess.SubprocessError, ValueError):
         return Result(None, 0)
     if not isinstance(d, dict):
-        return Result(None, 0)
+        return Result(None, 0, limits)
     pd = d.get("permission_denials")
     denied = len(pd) if isinstance(pd, list) else 0
     so = d.get("structured_output")
     if r.returncode != 0 or d.get("is_error") or not isinstance(so, dict):
-        return Result(None, denied)
-    return Result(so, denied)
+        return Result(None, denied, limits)
+    return Result(so, denied, limits)
+
+
+def _pct(window) -> float | None:
+    u = window.get("utilization") if isinstance(window, dict) else None
+    return round(u * 100, 1) if isinstance(u, (int, float)) and not isinstance(u, bool) else None
+
+
+def parse_stream(stdout) -> tuple[dict | None, dict | None]:
+    """(result line, plan usage) from stream-json output. Plan usage comes from `rate_limit_event` lines
+    (rate_limit_info.unifiedWindows, utilization 0..1), merged across lines; None when no window is given."""
+    result, limits = None, {}
+    for line in (stdout or "").splitlines():
+        try:
+            d = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(d, dict):
+            continue
+        if d.get("type") == "result":
+            result = d
+        elif d.get("type") == "rate_limit_event":
+            info = d.get("rate_limit_info")
+            windows = info.get("unifiedWindows") if isinstance(info, dict) else None
+            for key in ("five_hour", "seven_day"):
+                pct = _pct(windows.get(key)) if isinstance(windows, dict) else None
+                if pct is not None:
+                    limits[f"{key}_pct"] = pct
+    return result, limits or None
+
+
+def save_limits(state_dir: Path, limits: dict | None) -> None:
+    """Plan usage of the last page run to <state-dir>/page/subscription.json, read by `machines`; never raises."""
+    if not limits:
+        return
+    try:
+        path = Path(state_dir) / "page" / "subscription.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        data = {"time": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), **limits}
+        tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+        tmp.write_text(json.dumps(data), encoding="utf-8")
+        os.replace(tmp, path)
+    except Exception:  # noqa: BLE001 - plan usage must never break a page run
+        pass
 
 
 def log_call(state_dir: Path, mode: str, ok: bool, reason: str, denied: int, ops: dict | None = None) -> None:

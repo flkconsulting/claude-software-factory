@@ -186,3 +186,29 @@ def test_remote_machine_part_is_used(tmp_path, proj):
     out = machines.build(wbcfg(tmp_path), proj, tmp_path, local_part, {"server-b": snap}, views, NOW)
     b = out["hosts"][1]
     assert b["other_gb"] == 3.0 and len(b["strands"]) == 1 and b["strands"][0]["branch"] == "feature/y"
+
+
+def _page_usage(tmp_path, when, seven):
+    (tmp_path / "page").mkdir(exist_ok=True)
+    (tmp_path / "page" / "subscription.json").write_text(
+        json.dumps({"time": when.strftime("%Y-%m-%dT%H:%M:%SZ"), "seven_day_pct": seven}))
+
+
+def test_build_takes_plan_usage_from_page_run_when_newer(tmp_path):
+    cfg = ServerConfig(state_dir=tmp_path, name="server-a")
+    status(tmp_path, "strand-a", NOW - timedelta(minutes=30), five=11.0, seven=22.0)
+    _page_usage(tmp_path, NOW - timedelta(minutes=5), 36.0)
+    out = machines.build(cfg, [], tmp_path, {"mem_total_gb": None, "mem_used_gb": None, "cpu_pct": None, "strands": []},
+                         {}, {}, NOW)
+    assert out["subscription"] == {"five_hour_pct": None, "seven_day_pct": 36.0, "time": "2030-01-01T11:55:30Z"}
+
+
+def test_build_keeps_newer_strand_usage_and_ignores_broken_page_file(tmp_path):
+    cfg = ServerConfig(state_dir=tmp_path, name="server-a")
+    status(tmp_path, "strand-a", NOW - timedelta(minutes=1), five=11.0, seven=22.0)
+    _page_usage(tmp_path, NOW - timedelta(minutes=5), 36.0)
+    empty = {"mem_total_gb": None, "mem_used_gb": None, "cpu_pct": None, "strands": []}
+    assert machines.build(cfg, [], tmp_path, empty, {}, {}, NOW)["subscription"]["seven_day_pct"] == 22.0
+    (tmp_path / "page" / "subscription.json").write_text("[")
+    status(tmp_path, "strand-a", NOW - timedelta(minutes=90), five=11.0, seven=22.0)
+    assert machines.build(cfg, [], tmp_path, empty, {}, {}, NOW)["subscription"] is None

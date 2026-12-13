@@ -114,6 +114,15 @@ class _Proc:
         self.stdout, self.returncode = stdout, returncode
 
 
+def _stream(result: dict, *events) -> str:
+    return "\n".join([json.dumps(e) for e in events] + [json.dumps({"type": "result", **result})])
+
+
+def _limit(**windows) -> dict:
+    return {"type": "rate_limit_event", "rate_limit_info": {"unifiedWindows": {
+        k: {"utilization": v} for k, v in windows.items()}}}
+
+
 def _run_with(monkeypatch, tmp_path, outcome):
     seen = {}
 
@@ -133,8 +142,9 @@ def _run_with(monkeypatch, tmp_path, outcome):
     subprocess.TimeoutExpired("claude", 1),
     _Proc("{}", 1),
     _Proc("not json", 0),
-    _Proc(json.dumps({"is_error": True, "structured_output": {"result": "ok", "written": 1}})),
-    _Proc(json.dumps({"result": "text"})),
+    _Proc(_stream({"is_error": True, "structured_output": {"result": "ok", "written": 1}})),
+    _Proc(_stream({"result": "text"})),
+    _Proc(json.dumps({"structured_output": {"result": "ok", "written": 1}})),
     _Proc(json.dumps(["x"])),
 ])
 def test_invoke_failures_return_none(monkeypatch, tmp_path, outcome):
@@ -143,9 +153,10 @@ def test_invoke_failures_return_none(monkeypatch, tmp_path, outcome):
 
 
 def test_invoke_success_and_denials(monkeypatch, tmp_path):
-    out = json.dumps({"structured_output": {"result": "ok", "written": 2}, "permission_denials": [{}, {}]})
+    out = _stream({"structured_output": {"result": "ok", "written": 2}, "permission_denials": [{}, {}]})
     res, seen = _run_with(monkeypatch, tmp_path, _Proc(out))
     assert res == Result({"result": "ok", "written": 2}, 2)
+    assert seen["argv"][seen["argv"].index("--output-format") + 1] == "stream-json" and "--verbose" in seen["argv"]
     assert seen["input"] == "p" and seen["timeout"] == 120 and seen["env"]["CLAUDE_CODE_ARTIFACT"] == "1"
     assert (tmp_path / "page").is_dir() and seen["cwd"] == str(tmp_path / "page")
     assert "Read" in seen["argv"][seen["argv"].index("--disallowedTools") + 1].split(",")
@@ -165,9 +176,37 @@ def test_invoke_unsafe_read_file_never_starts_claude(monkeypatch, tmp_path):
 
 
 def test_invoke_failure_keeps_denied_count(monkeypatch, tmp_path):
-    out = json.dumps({"is_error": True, "permission_denials": [{}]})
+    out = _stream({"is_error": True, "permission_denials": [{}]})
     res, _ = _run_with(monkeypatch, tmp_path, _Proc(out))
     assert res == Result(None, 1)
+
+
+def test_invoke_reports_plan_usage(monkeypatch, tmp_path):
+    out = _stream({"structured_output": {"result": "ok", "written": 0}},
+                  _limit(seven_day=0.36), _limit(five_hour=0.125), {"type": "system"})
+    res, _ = _run_with(monkeypatch, tmp_path, _Proc(out))
+    assert res.limits == {"seven_day_pct": 36.0, "five_hour_pct": 12.5}
+
+
+def test_invoke_failure_still_reports_plan_usage(monkeypatch, tmp_path):
+    res, _ = _run_with(monkeypatch, tmp_path, _Proc(_stream({"is_error": True}, _limit(seven_day=0.5)), 1))
+    assert res.structured is None and res.limits == {"seven_day_pct": 50.0}
+
+
+@pytest.mark.parametrize("line", ["no json", json.dumps(["x"]), json.dumps({"type": "rate_limit_event"}),
+                                  json.dumps(_limit(seven_day="36")), json.dumps(_limit(seven_day=True))])
+def test_parse_stream_ignores_bad_usage(line):
+    assert pc.parse_stream(line + "\n" + _stream({"x": 1})) == ({"type": "result", "x": 1}, None)
+
+
+def test_save_limits_writes_file_and_never_raises(tmp_path):
+    pc.save_limits(tmp_path, None)
+    assert not (tmp_path / "page" / "subscription.json").exists()
+    pc.save_limits(tmp_path, {"seven_day_pct": 36.0})
+    data = json.loads((tmp_path / "page" / "subscription.json").read_text())
+    assert data["seven_day_pct"] == 36.0 and data["time"].endswith("Z")
+    (tmp_path / "f").write_text("")
+    pc.save_limits(tmp_path / "f", {"seven_day_pct": 1.0})  # parent is a file: no error
 
 
 def test_guard_blocks_real_claude(tmp_path):

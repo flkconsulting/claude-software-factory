@@ -486,3 +486,9 @@ def test_answer_holds_full_recommendation_with_prefix(filled, items, fake_claude
     fake_claude.queue(read_ok(entry("questions/proj-a-s1-1", answer=text)))
     step(filled, items)
     assert kinds(filled, "answer")[0]["text"] == text
+
+
+def test_read_run_saves_plan_usage(filled, items, fake_claude):
+    fake_claude.queue(Result({"result": "ok", "entries": []}, 0, {"seven_day_pct": 36.0}))
+    step(filled, items)
+    assert json.loads((filled / "page" / "subscription.json").read_text())["seven_day_pct"] == 36.0

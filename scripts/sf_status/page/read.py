@@ -200,6 +200,7 @@ def _fetch(cfg: PageConfig, state_dir: Path) -> tuple[list | None, str]:
     """(entries, reason). entries is None on any failure."""
     prompt = claude.build_prompt("read", cfg.slug, {"collections": COLLECTIONS})
     res = claude.invoke(prompt, mode="read", model=cfg.model, schema=claude.SCHEMA_READ, cwd=page_dir(state_dir))
+    claude.save_limits(state_dir, res.limits)
     so = res.structured
     if so is None:
         return None, "no usable answer from claude"

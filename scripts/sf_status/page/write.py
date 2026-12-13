@@ -87,6 +87,7 @@ def _call(cfg: PageConfig, state_dir: Path, mode: str, data: dict, schema: dict,
     prompt = claude.build_prompt(mode, cfg.slug, data)
     res = claude.invoke(prompt, mode=mode, model=cfg.model, schema=schema, cwd=cwd or page_dir(state_dir),
                         read_files=read_files)
+    claude.save_limits(state_dir, res.limits)
     so = res.structured
     ok = bool(so) and so.get("result") == "ok" and res.denied == 0
     reason = "" if ok else (_reason(res) or ("tool call denied" if res.denied else "result is not ok"))

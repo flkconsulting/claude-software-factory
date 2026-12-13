@@ -2,6 +2,7 @@
 
 `local` measures this server (also sent in the export); `build` joins it with the parts picked up from the
 workbenches. Only numbers, state names and short tool targets; no content."""
+import json
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -116,10 +117,19 @@ def _host(name: str, role: str, part, views: "dict[str, StrandView]") -> dict:
             "other_gb": None if used is None else round(max(0.0, used - rss), 1), "strands": rows}
 
 
-def _subscription(files: dict, now: datetime) -> dict | None:
+def _page_usage(state_dir: Path) -> dict | None:
+    """Plan usage the last page run reported (page/claude.save_limits)."""
+    try:
+        data = json.loads((Path(state_dir) / "page" / "subscription.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _subscription(files: dict, now: datetime, page_usage: dict | None = None) -> dict | None:
+    """Newest plan usage from a strand's status line or from the last page run."""
     newest = None
-    for rec in files.values():
-        st = rec.get("status")
+    for st in [rec.get("status") for rec in files.values()] + [page_usage]:
         t = _parse(st.get("time")) if isinstance(st, dict) else None
         if t is not None and (newest is None or t > newest[0]):
             newest = (t, st)
@@ -137,4 +147,4 @@ def build(cfg: ServerConfig, projects: list[Project], state_dir: Path, local_par
         snap = snaps.get(wb.name)
         hosts.append(_host(wb.name, "workbench", snap.machine if snap is not None and snap.ok else None, strands))
     return {"v": 1, "time": now.astimezone(timezone.utc).strftime(TIME_FORMAT), "hosts": hosts,
-            "subscription": _subscription(strand_files.load(state_dir), now)}
+            "subscription": _subscription(strand_files.load(state_dir), now, _page_usage(state_dir))}

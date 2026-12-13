@@ -420,3 +420,9 @@ def test_machines_none_and_absent_no_op(state, items, fake_claude):
     fake_claude.queue(ok(2))
     run(CFG, state, items, make_state(), NOW)
     assert all(o.get("path") != "board/machines" for c in fake_claude.calls for o in ops_of(c))
+
+
+def test_write_run_saves_plan_usage(state, items, fake_claude):
+    fake_claude.queue(Result({"result": "ok", "written": 2}, 0, {"seven_day_pct": 36.0}))
+    run(CFG, state, items, make_state(), NOW)
+    assert json.loads((state / "page" / "subscription.json").read_text())["seven_day_pct"] == 36.0
