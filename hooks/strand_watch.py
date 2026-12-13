@@ -1,0 +1,87 @@
+#!/usr/bin/env python3
+"""Hook: records what a launched strand is doing, one JSON file per strand.
+
+Registered for PreToolUse, PostToolUse, Stop, SubagentStart, SubagentStop,
+StopFailure and Notification (permission_prompt). It acts only inside launched
+strands: SF_PROJECT and SF_STRAND must be valid ids (sf_status.events.valid_id)
+and SF_STATE_DIR an absolute, existing directory; otherwise nothing is written
+anywhere. It also does nothing when `strand_view.enabled` is not true (see
+sf_config). The file is written by sf_status.strand_files.update to
+<SF_STATE_DIR>/strands/<project>/<strand>.json; it holds tool name, short file
+name, times and counts, never prompts, commands or messages.
+
+The hook writes nothing to stderr and, today, nothing to stdout, and always ends
+with exit 0. Failures go to <SF_STATE_DIR>/strands/errors.log (time, event name,
+error class only).
+"""
+from __future__ import annotations
+
+import json
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Mapping
+
+LOG_LINES = 200
+HERE = Path(__file__).resolve().parent
+
+
+def _log_error(state_dir: Path, event, exc: BaseException, now: datetime) -> None:
+    try:
+        directory = state_dir / "strands"
+        log = directory / "errors.log"
+        name = event if isinstance(event, str) and event.isidentifier() else None
+        line = f"{now.isoformat()} {name} {type(exc).__name__}"
+        try:
+            lines = log.read_text(encoding="utf-8").splitlines()
+        except OSError:
+            lines = []
+        lines = (lines + [line])[-LOG_LINES:]
+        directory.mkdir(parents=True, exist_ok=True)
+        log.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    except Exception:
+        pass
+
+
+def main(stdin_text: str, env: Mapping[str, str], home: Path, now: datetime) -> tuple[int, str]:
+    """Returns (exit code, stdout text); always (0, "") for now."""
+    state_dir, event = None, None
+    try:
+        sys.path.insert(0, str(HERE))
+        sys.path.insert(0, str(HERE.parent / "scripts"))
+        from sf_status.events import valid_id
+
+        project, strand = env.get("SF_PROJECT"), env.get("SF_STRAND")
+        raw_dir = env.get("SF_STATE_DIR")
+        if not (valid_id(project) and valid_id(strand) and isinstance(raw_dir, str) and raw_dir):
+            return 0, ""
+        state_dir = Path(raw_dir)
+        if not (state_dir.is_absolute() and state_dir.is_dir()):
+            state_dir = None
+            return 0, ""
+
+        from sf_config import load_config
+        from sf_status import strand_files
+
+        if not load_config(home).strand_view.enabled:
+            return 0, ""
+        payload = json.loads(stdin_text)
+        if not isinstance(payload, dict):
+            return 0, ""
+        event = payload.get("hook_event_name")
+        strand_files.update(state_dir, project, strand, payload, now)
+    except Exception as exc:
+        if state_dir is not None:
+            _log_error(state_dir, event, exc, now)
+    return 0, ""
+
+
+if __name__ == "__main__":
+    try:
+        code, out = main(sys.stdin.read(), __import__("os").environ, Path.home(),
+                         datetime.now(timezone.utc))
+        if out:
+            sys.stdout.write(out)
+    except BaseException:
+        code = 0
+    sys.exit(0)
