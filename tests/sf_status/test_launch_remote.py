@@ -1,5 +1,6 @@
 import dataclasses
 import json
+import shlex
 import threading
 import time
 from datetime import datetime, timedelta, timezone
@@ -101,10 +102,10 @@ def test_launch_on_server_b_creates_session_there_only(env, fake_ssh):
     assert env.started == []
     tmux = [c for c in ssh_commands(fake_ssh) if c.startswith("tmux new-session -d -s proj-a-alpha")]
     assert len(tmux) == 1
-    local_command = (f"{launch.CLEAN_ENV}CLAUDE_CODE_AUTO_COMPACT_WINDOW=200000 CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false claude -n alpha --model sonnet "
-                     f"--permission-mode auto 'Read {REMOTE_STATE}/start/proj-a/alpha.md and carry out the task "
+    local_command = (f"{launch.CLEAN_ENV}SF_PROJECT=proj-a SF_STRAND=alpha SF_STATE_DIR={REMOTE_STATE} "
+                     f"CLAUDE_CODE_AUTO_COMPACT_WINDOW=200000 CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false claude -n alpha --model sonnet "
+                     f"--settings {shlex.quote(launch.SETTINGS_JSON)} --permission-mode auto 'Read {REMOTE_STATE}/start/proj-a/alpha.md and carry out the task "
                      "completely.'; exec bash")
-    import shlex
     assert tmux[0] == shlex.join(["tmux", "new-session", "-d", "-s", "proj-a-alpha", "-c", WORKTREE, local_command])
     assert sf.is_file()
 

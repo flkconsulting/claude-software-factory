@@ -1,5 +1,6 @@
 """Start a work strand in tmux and deliver follow-ups to it."""
 import dataclasses
+import json
 import os
 import shlex
 import sys
@@ -18,6 +19,11 @@ DELIVER_POLL_S = 1.0
 # A strand must not inherit the session-identity variables of the supervisor or an outer Claude Code session
 # (fixed names, see effects.SESSION_ENV_NAMES); auth, provider and config variables are kept.
 CLEAN_ENV = "unset " + " ".join(effects.SESSION_ENV_NAMES) + "; "
+# the status line of a strand writes its context/cost/rate-limit numbers (see statusline.py)
+STATUSLINE_REFRESH_S = 30
+SETTINGS_JSON = json.dumps(
+    {"statusLine": {"type": "command", "command": "sf-status statusline", "refreshInterval": STATUSLINE_REFRESH_S}},
+    separators=(",", ":"))
 
 
 def _fail(message: str) -> int:
@@ -43,13 +49,16 @@ def _release(state_dir: Path, host: str, entry: str | None = None) -> None:
         pass  # the reservation expires by itself after brake.RESERVE_MINUTES
 
 
-def _command(cfg: ServerConfig, short: str, model: str, start_file: str) -> str:
-    """Shell command of the tmux session; the same text for a local and a remote strand."""
+def _command(cfg: ServerConfig, short: str, model: str, start_file: str, project: str, state_dir: str) -> str:
+    """Shell command of the tmux session; the same text for a local and a remote strand (`state_dir`: the
+    state folder on the strand's host). The SF_* identity follows CLEAN_ENV, so the unset cannot strip it."""
     prompt = f"Read {start_file} and carry out the task completely."
     # no grey input suggestions: nobody watches a strand, and a plain capture-pane shows them as typed text
-    return (f"{CLEAN_ENV}CLAUDE_CODE_AUTO_COMPACT_WINDOW={int(cfg.auto_compact_window)} "
+    identity = (f"SF_PROJECT={shlex.quote(project)} SF_STRAND={shlex.quote(short)} "
+                f"SF_STATE_DIR={shlex.quote(state_dir)}")
+    return (f"{CLEAN_ENV}{identity} CLAUDE_CODE_AUTO_COMPACT_WINDOW={int(cfg.auto_compact_window)} "
             f"CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false claude -n {shlex.quote(short)} "
-            f"--model {model} --permission-mode auto {shlex.quote(prompt)}; exec bash")
+            f"--model {model} --settings {shlex.quote(SETTINGS_JSON)} --permission-mode auto {shlex.quote(prompt)}; exec bash")
 
 
 def _gate(cfg: ServerConfig, project: Project, short: str, model: str) -> str | None:
@@ -208,7 +217,8 @@ def launch(cfg: ServerConfig, project: Project, short: str, model: str, worktree
         return _wait(cfg, project, short, result, slot_full)
     for kind in _WAIT_MARKS:
         record_wait(cfg, project.name, short, False, kind=kind)
-    if not effects.tmux_new_session(session, str(worktree), _command(cfg, short, model, str(start_file))):
+    if not effects.tmux_new_session(session, str(worktree), _command(cfg, short, model, str(start_file), project.name,
+                                                                          str(cfg.state_dir))):
         _release(state_dir, cfg.name, entry)
         return _fail(f"cannot start tmux session {session}")
     try:
@@ -270,7 +280,7 @@ def _launch_remote(cfg: ServerConfig, project: Project, short: str, model: str, 
         if not effects.scp(wb.ssh, _start_file(cfg, project, short), remote_file):
             return _fail(f"cannot copy the start file to {wb.name}")
         command = shlex.join(["tmux", "new-session", "-d", "-s", session, "-c", worktree,
-                              _command(cfg, short, model, remote_file)])
+                              _command(cfg, short, model, remote_file, project.name, remote_state)])
         ran = effects.ssh(wb.ssh, command)
         if ran is None or ran[0] != 0:
             return _fail(f"cannot start tmux session {session} on {wb.name}")

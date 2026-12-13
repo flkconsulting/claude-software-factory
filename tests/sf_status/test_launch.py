@@ -1,3 +1,4 @@
+import shlex
 import dataclasses
 import json
 from datetime import datetime, timezone
@@ -70,12 +71,31 @@ def test_launch_command_line(cfg, project, worktree, fake):
     assert launch.launch(cfg, project, "alpha", "sonnet", worktree, "topic") == 0
     name, cwd, command = fake.started[0]
     assert name == "demo-alpha" and cwd == str(worktree)
-    assert command == (f"{launch.CLEAN_ENV}CLAUDE_CODE_AUTO_COMPACT_WINDOW=200000 CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false claude -n alpha --model sonnet "
-                       f"--permission-mode auto 'Read {sf} and carry out the task completely.'; exec bash")
+    assert command == (f"{launch.CLEAN_ENV}SF_PROJECT=demo SF_STRAND=alpha SF_STATE_DIR={cfg.state_dir} "
+                       f"CLAUDE_CODE_AUTO_COMPACT_WINDOW=200000 CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false claude -n alpha --model sonnet "
+                       f"--settings {shlex.quote(launch.SETTINGS_JSON)} --permission-mode auto 'Read {sf} and carry out the task completely.'; exec bash")
     assert "dangerously" not in command
     evs, _ = events.read(Path(cfg.state_dir), "demo")
     assert [e["kind"] for e in evs] == ["start"] and evs[0]["strand"] == "alpha" and evs[0]["topic"] == "topic"
     assert evs[0]["model"] == "sonnet"
+
+
+def test_command_sets_strand_identity(cfg):
+    import json
+    import shlex
+    command = launch._command(cfg, "strang-a", "sonnet", "/home/user/s.md", "proj-a", "/home/user/state")
+    assert command.startswith(launch.CLEAN_ENV)
+    words = shlex.split(command.split("; ", 1)[1].rsplit("; exec bash", 1)[0])
+    assert words[:3] == ["SF_PROJECT=proj-a", "SF_STRAND=strang-a", "SF_STATE_DIR=/home/user/state"]
+    settings = json.loads(words[words.index("--settings") + 1])
+    assert settings == {"statusLine": {"type": "command", "command": "sf-status statusline",
+                                       "refreshInterval": 30}}
+    assert launch.STATUSLINE_REFRESH_S == 30
+
+
+def test_command_quotes_identity(cfg):
+    command = launch._command(cfg, "strang-a", "sonnet", "/home/user/s.md", "proj-a", "/home/user/a b")
+    assert "SF_STATE_DIR='/home/user/a b'" in command
 
 
 def _server_a(cfg):

@@ -6,6 +6,10 @@ if sys.version_info < (3, 10):
                      % sys.version_info[:2])
     sys.exit(1)
 
+if sys.argv[1:] == ["statusline"]:  # runs every few seconds in every strand: skip the heavy cli import
+    from .statusline import main as _statusline_main  # noqa: E402
+    sys.exit(_statusline_main())
+
 from .cli import main  # noqa: E402
 
 if __name__ == "__main__":
