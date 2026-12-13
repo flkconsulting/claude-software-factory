@@ -60,15 +60,26 @@ def test_apply_permission_then_resume():
 
 
 def test_apply_stop_and_failure():
-    r = sfl.apply(None, ev("SubagentStart", agent_id="a1", agent_type="x"), NOW)
-    r = sfl.apply(r, ev("Stop"), NOW)
-    assert r["state"] == "idle" and r["helpers"] == {}
-    r = sfl.apply(r, ev("SubagentStart", agent_id="a2", agent_type="x"), NOW)
+    r = sfl.apply(None, ev("Stop"), NOW)
+    assert r["state"] == "idle"
     r = sfl.apply(r, ev("StopFailure", error="rate_limit"), NOW)
-    assert r["state"] == "failed" and r["helpers"] == {}
+    assert r["state"] == "failed"
     assert r["failure"]["error"] == "rate_limit"
     r = sfl.apply(r, pre(), NOW)
     assert r["state"] == "working" and r["failure"] is None
+
+
+def test_background_helper_outlives_the_turn():
+    # a helper started in the background keeps running after the main agent's turn ends (Stop / StopFailure)
+    r = sfl.apply(None, ev("SubagentStart", agent_id="a1", agent_type="general-purpose"), NOW)
+    r = sfl.apply(r, ev("Stop"), NOW)
+    assert r["state"] == "idle" and set(r["helpers"]) == {"a1"}
+    r = sfl.apply(r, ev("StopFailure", error="rate_limit"), NOW)
+    assert set(r["helpers"]) == {"a1"}
+    r = sfl.apply(r, pre("Bash", {"command": "ls"}, agent_id="a1"), NOW)
+    assert r["helpers"]["a1"]["tools"] == 1 and r["state"] == "failed"  # a helper's tool is not the strand's
+    r = sfl.apply(r, ev("SubagentStop", agent_id="a1"), NOW)
+    assert r["helpers"] == {}
 
 
 def test_stale_helper_dropped():

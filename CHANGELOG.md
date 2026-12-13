@@ -4,6 +4,9 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+- Strand view: a helper agent started in the background no longer drops out of the strand file when the main agent's turn ends (`Stop`, `StopFailure`); it stays listed until `SubagentStop` or 30 minutes without a tool call. Found in the live check of 0.16.0, where every background helper showed as 0.
+
 ## [0.16.0]
 
 ### Added

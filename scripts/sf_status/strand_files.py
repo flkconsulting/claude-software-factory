@@ -142,11 +142,11 @@ def apply(record: dict | None, payload: dict, now: datetime) -> dict:
         if payload.get("notification_type") == "permission_prompt":
             _lane_mark(rec, "w", now)
             _set_state(rec, "permission", iso)
+    # Stop and StopFailure end the main agent's turn, not its helpers: a background helper keeps running and
+    # leaves by SubagentStop or after HELPER_STALE_S without a tool call
     elif event == "Stop":
-        helpers.clear()
         _set_state(rec, "idle", iso)
     elif event == "StopFailure":
-        helpers.clear()
         err = payload.get("error")
         rec["failure"] = {"error": err[:TARGET_MAX] if isinstance(err, str) else "unknown", "time": iso}
         _set_state(rec, "failed", iso)
