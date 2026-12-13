@@ -4,6 +4,8 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+## [0.17.2]
+
 ### Fixed
 - Machines view, plan usage: the page's own Haiku runs (read and write, every few minutes) now report the plan usage too. They run with `--output-format stream-json --verbose` and keep the `rate_limit_event` values in `<state-dir>/page/subscription.json`; `sf-status run` takes the newer of this and a strand's status line. Before, the value came only from a running strand with hook data and vanished when none ran. No page update needed.
 
