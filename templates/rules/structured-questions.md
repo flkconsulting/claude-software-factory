@@ -12,3 +12,7 @@ Structure:
 Use line breaks; keep numbers and variants out of running prose.
 
 **Why:** When many decisions are made in one sitting, a dense block of numbers and variants is hard to read, makes the recommendation hard to follow, and costs the reader time and trust in it.
+
+## Questions answered in chat
+
+If the human answers an open question of the status page in the chat, the chat session closes it: `sf-status answer --project <project> --id <id> "<answer as given>"`. Otherwise the question stays open on the page.

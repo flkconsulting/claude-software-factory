@@ -4,6 +4,9 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+### Changed
+- Phone page, "Für dich zu tun": questions are no longer cut so hard (question up to 1000 characters, background and recommendation up to 1000 per line and 3000 in all); an answer may hold 3200 characters / 3500 bytes. "Empfehlung übernehmen" sends `Einverstanden mit der Empfehlung zu Frage <id>: <recommendation>`. New button "Im Chat beantwortet" (not for release-train questions) sends `Im Chat beantwortet.`. Rule in `templates/rules/structured-questions.md` and `skills/delegate-work`: a question answered in the chat is closed with `sf-status answer`. Update the page with `sf-status page update`.
+
 ## [0.16.1]
 
 ### Fixed
