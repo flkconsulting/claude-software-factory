@@ -650,8 +650,15 @@ def test_machines_text():
         "  proj-a/strang-a  working seit 47 min  Edit liste.py vor 1 min  feature/a  1.9 GB  ctx 58%  ~2.40 USD",
         "    Hilfsagent Explore  seit 4 min  7 Aufrufe",
         "  System und Sonstiges  6.4 GB",
-        "Abo: 5 h 62%  7 Tage 41%",
+        "Abo: 5 h 62%  7 Tage 41%  (Stand vor 2 min)",
     ]
+
+
+def test_machines_text_hides_subscription_older_than_one_hour():
+    import copy
+    data = copy.deepcopy(MACHINES)
+    data["subscription"]["time"] = "2026-11-22T10:59:00Z"
+    assert "Abo:" not in render.machines_text(data, NOW)
 
 
 def test_machines_text_without_status_fields():

@@ -136,6 +136,22 @@ def test_build_other_gb_and_subscription(tmp_path, fake):
     assert out["subscription"]["five_hour_pct"] == 33.0 and out["subscription"]["seven_day_pct"] == 44.0
 
 
+def test_build_drops_subscription_older_than_one_hour(tmp_path):
+    cfg = ServerConfig(state_dir=tmp_path, name="server-a")
+    status(tmp_path, "strand-a", NOW - timedelta(minutes=61), five=11.0, seven=22.0)
+    out = machines.build(cfg, [], tmp_path, {"mem_total_gb": None, "mem_used_gb": None, "cpu_pct": None, "strands": []},
+                         {}, {}, NOW)
+    assert out["subscription"] is None
+
+
+def test_build_keeps_subscription_up_to_one_hour(tmp_path):
+    cfg = ServerConfig(state_dir=tmp_path, name="server-a")
+    status(tmp_path, "strand-a", NOW - timedelta(minutes=59), five=11.0, seven=22.0)
+    out = machines.build(cfg, [], tmp_path, {"mem_total_gb": None, "mem_used_gb": None, "cpu_pct": None, "strands": []},
+                         {}, {}, NOW)
+    assert out["subscription"]["seven_day_pct"] == 22.0 and out["subscription"]["time"] == "2030-01-01T11:01:30Z"
+
+
 def test_build_without_status_files_has_no_subscription(tmp_path):
     cfg = ServerConfig(state_dir=tmp_path, name="server-a")
     out = machines.build(cfg, [], tmp_path, {"mem_total_gb": None, "mem_used_gb": None, "cpu_pct": None, "strands": []},

@@ -194,6 +194,7 @@ a:focus-visible { outline: 2px solid var(--akzent); outline-offset: 2px; border-
 .abo-zeile .meter { height: 8px; background: var(--grau-hell); border-radius: 4px; overflow: hidden; }
 .abo-zeile .meter i { display: block; height: 100%; background: var(--akzent); }
 .abo-zeile .meter.warm i { background: var(--warm); }
+.abo-zeile .leise { grid-column: 1 / -1; margin: 0; font-size: 12px; }
 .stand { font-size: 12px; color: var(--leise); }
 .stand.alt { color: var(--warm); font-weight: 600; }
 .maschinen-raster { display: grid; gap: 16px; }
@@ -685,6 +686,7 @@ function strangKnopf(n, r, farbe) {
 }
 function abozeile(sub) {
   if (!sub || typeof sub !== "object") return null;
+  const alter = minuten(sub.time); if (alter == null || alter > 60) return null;
   const z = el("div", "kasten abo-zeile"); z.setAttribute("aria-label", "Abo-Auslastung");
   const zeile = (titel, pct) => {
     if (typeof pct !== "number") return;
@@ -693,7 +695,9 @@ function abozeile(sub) {
     const i = el("i"); i.style.width = Math.max(0, Math.min(100, pct)) + "%"; m.append(i); d.append(l, m); z.append(d);
   };
   zeile("5-Stunden-Limit", sub.five_hour_pct); zeile("7-Tage-Limit", sub.seven_day_pct);
-  return z.childElementCount ? z : null;
+  if (!z.childElementCount) return null;
+  z.append(el("p", "leise", "Stand " + zeit(sub.time)));
+  return z;
 }
 function serverBlock(host, start) {
   const sec = el("section", "server"); sec.setAttribute("aria-label", host.name || "Server");

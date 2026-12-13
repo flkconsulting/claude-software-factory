@@ -16,6 +16,7 @@ if TYPE_CHECKING:
 
 STATUS_MAX_AGE_S = 600  # a status line older than this is not shown
 TIME_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
+SUBSCRIPTION_MAX_AGE = timedelta(hours=1)  # older plan usage is hidden, not shown as current
 
 
 def _parse(value) -> datetime | None:
@@ -115,14 +116,14 @@ def _host(name: str, role: str, part, views: "dict[str, StrandView]") -> dict:
             "other_gb": None if used is None else round(max(0.0, used - rss), 1), "strands": rows}
 
 
-def _subscription(files: dict) -> dict | None:
+def _subscription(files: dict, now: datetime) -> dict | None:
     newest = None
     for rec in files.values():
         st = rec.get("status")
         t = _parse(st.get("time")) if isinstance(st, dict) else None
         if t is not None and (newest is None or t > newest[0]):
             newest = (t, st)
-    if newest is None:
+    if newest is None or now - newest[0] > SUBSCRIPTION_MAX_AGE:
         return None
     t, st = newest
     return {"five_hour_pct": _num(st.get("five_hour_pct")), "seven_day_pct": _num(st.get("seven_day_pct")),
@@ -136,4 +137,4 @@ def build(cfg: ServerConfig, projects: list[Project], state_dir: Path, local_par
         snap = snaps.get(wb.name)
         hosts.append(_host(wb.name, "workbench", snap.machine if snap is not None and snap.ok else None, strands))
     return {"v": 1, "time": now.astimezone(timezone.utc).strftime(TIME_FORMAT), "hosts": hosts,
-            "subscription": _subscription(strand_files.load(state_dir))}
+            "subscription": _subscription(strand_files.load(state_dir), now)}

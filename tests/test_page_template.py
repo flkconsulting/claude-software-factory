@@ -129,3 +129,9 @@ def test_template_has_chat_answered_button_but_not_for_train_questions():
     assert "!/^train-/.test(String(x.id || \"\"))" in HTML
     hint = re.search(r"So antwortest du:.*?</p>", HTML, re.S).group(0)
     assert "Im Chat beantwortet" in hint
+
+
+def test_template_subscription_shows_stand_and_hides_after_one_hour():
+    body = HTML[HTML.index("function abozeile"):HTML.index("function serverBlock")]
+    assert "minuten(sub.time)" in body and "> 60" in body
+    assert '"Stand " + zeit(sub.time)' in body

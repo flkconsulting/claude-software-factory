@@ -631,12 +631,13 @@ def machines_text(data: dict, now: datetime) -> str:
         if _is_num(host.get("other_gb")):
             lines.append(f"  System und Sonstiges  {_gb_text(host['other_gb'])} GB")
     sub = data.get("subscription")
-    if isinstance(sub, dict):
+    stand = _mins(sub.get("time"), now) if isinstance(sub, dict) else None
+    if stand is not None and int(stand.split()[0]) <= 60:
         parts = []
         if _is_num(sub.get("five_hour_pct")):
             parts.append(f"5 h {_pct(sub['five_hour_pct'])}")
         if _is_num(sub.get("seven_day_pct")):
             parts.append(f"7 Tage {_pct(sub['seven_day_pct'])}")
         if parts:
-            lines.append("Abo: " + "  ".join(parts))
+            lines.append("Abo: " + "  ".join(parts) + f"  (Stand vor {stand})")
     return "\n".join(lines)

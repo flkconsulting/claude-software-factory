@@ -4,6 +4,9 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+- Machines view, plan usage (5-hour and 7-day limit): the value now shows its time ("Stand HH:MM" on the page, "(Stand vor N min)" in `sf-status maschinen`) and is hidden once it is older than 1 hour. Before, the last value of a finished launched strand stayed on the page for hours and looked current. Update the page with `sf-status page update`.
+
 ## [0.17.0]
 
 ### Changed
