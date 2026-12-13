@@ -254,6 +254,19 @@ def test_follow_up_after_done_is_not_gated_again(tmp_path):
     assert [n["title"] for n in _notices(state)] == []
 
 
+def test_done_report_in_session_first_second_is_checked(tmp_path):
+    # report times have whole seconds, the session start keeps microseconds: same second must still be gated
+    home, state, env = setup(tmp_path, ON)
+    repo = _repo(tmp_path)
+    start = datetime(2026, 12, 13, 12, 0, 0, 500000, tzinfo=timezone.utc)
+    strand_watch.main(_pre_s("s1"), env, home, start)
+    from sf_status import events
+    events.append(state, "proj-a", {"kind": "report", "strand": "strang-a", "state": "done", "text": "x"},
+                  datetime(2026, 12, 13, 12, 0, 0, tzinfo=timezone.utc))
+    code, out = strand_watch.main(_stop_s(repo, "s1"), env, home, start + timedelta(minutes=1))
+    assert json.loads(out)["decision"] == "block"
+
+
 def test_passed_done_report_is_checked_once(tmp_path):
     home, state, env = setup(tmp_path, ON)
     repo = _repo(tmp_path)

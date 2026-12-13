@@ -87,7 +87,7 @@ def _gate_stop(state_dir: Path, project: str, strand: str, payload: dict, rec: d
     session = rec.get("session") if isinstance(rec.get("session"), dict) else {}
     start = strand_files._parse(session.get("start"))
     made = strand_files._parse(rtime.replace("Z", "+00:00") if isinstance(rtime, str) else rtime)
-    if start is not None and made is not None and made < start:
+    if start is not None and made is not None and made < start.replace(microsecond=0):
         return ""
     gate = rec.get("gate") if isinstance(rec.get("gate"), dict) else {}
     active = bool(payload.get("stop_hook_active"))
