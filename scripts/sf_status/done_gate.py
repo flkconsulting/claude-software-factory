@@ -5,6 +5,7 @@ never fetches; any Git trouble raises GateError (the hook then fails open).
 """
 from __future__ import annotations
 
+import json
 import subprocess
 import time
 from pathlib import Path
@@ -16,10 +17,35 @@ class GateError(Exception):
     pass
 
 
+TAIL_BYTES = 65536
+
+
 def last_own_report(state_dir: Path, project: str, strand: str) -> dict | None:
-    items, _ = events.read(state_dir, project)
+    """Last report of the strand within the last TAIL_BYTES of the events file (the gate runs inside a 5 s hook)."""
+    items = _tail(events.events_file(state_dir, project))
     mine = [e for e in items if e.get("kind") == "report" and e.get("strand") == strand]
     return mine[-1] if mine else None
+
+
+def _tail(path: Path) -> list[dict]:
+    try:
+        with open(path, "rb") as f:
+            size = f.seek(0, 2)
+            f.seek(max(0, size - TAIL_BYTES))
+            data = f.read()
+            if size > TAIL_BYTES:
+                data = data[data.find(b"\n") + 1:]  # drop the cut first line
+    except OSError:
+        return []
+    out = []
+    for line in data.splitlines():
+        try:
+            item = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(item, dict):
+            out.append(item)
+    return out
 
 
 def _git(cwd: Path, deadline: float, *args: str) -> tuple[int, str]:

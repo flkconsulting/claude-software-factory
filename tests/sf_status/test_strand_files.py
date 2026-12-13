@@ -158,3 +158,12 @@ def test_prune_removes_old_dead_files(tmp_path):
     sfl.prune(tmp_path, {("proj-a", "alive")}, NOW)
     names = sorted(f.name for f in d.iterdir() if f.suffix == ".json")
     assert names == ["alive.json", "alive.status.json"]
+
+
+def test_session_change_resets_gate_and_marks_start(tmp_path):
+    sfl.update(tmp_path, "proj-a", "s1", pre(session_id="a"), NOW)
+    sfl.set_gate(tmp_path, "proj-a", "s1", checked="x")
+    rec = sfl.update(tmp_path, "proj-a", "s1", pre(session_id="a"), NOW + timedelta(seconds=5))
+    assert rec["gate"] == {"checked": "x"} and rec["session"]["start"] == NOW.isoformat()
+    rec = sfl.update(tmp_path, "proj-a", "s1", pre(session_id="b"), NOW + timedelta(seconds=9))
+    assert rec["gate"] is None and rec["session"] == {"id": "b", "start": (NOW + timedelta(seconds=9)).isoformat()}

@@ -2,7 +2,7 @@ import json
 import os
 import subprocess
 import sys
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -181,7 +181,8 @@ def test_stop_blocks_once_then_notice(tmp_path):
     block = json.loads(out)
     assert block["decision"] == "block"
     assert block["reason"].startswith("Done is reported, but: report file missing")
-    assert block["reason"].endswith("Write the report / push the branch, then stop again.")
+    assert block["reason"].endswith("Write the report / push the branch if your rules allow it, "
+                                    "otherwise say why in the report, then stop again.")
     assert _notices(state) == []
     assert strand_watch.main(_stop(repo, True), env, home, NOW) == (0, "")
     notices = _notices(state)
@@ -227,6 +228,66 @@ def test_stop_gate_error_fails_open(tmp_path, monkeypatch):
     assert strand_watch.main(_stop(tmp_path), env, home, NOW) == (0, "")
     notices = _notices(state)
     assert [n["title"] for n in notices] == ["strang-a: done check failed"]
+
+
+def _stop_s(cwd, sid):
+    return json.dumps({"hook_event_name": "Stop", "cwd": str(cwd), "session_id": sid})
+
+
+def _pre_s(sid):
+    return json.dumps({"hook_event_name": "PreToolUse", "tool_name": "Edit", "session_id": sid,
+                       "tool_input": {"file_path": "/home/user/a.py"}})
+
+
+def test_follow_up_after_done_is_not_gated_again(tmp_path):
+    home, state, env = setup(tmp_path, ON)
+    repo = _repo(tmp_path)
+    strand_watch.main(_pre_s("s1"), env, home, NOW - timedelta(minutes=5))
+    _report(state)  # done, report file missing: first Stop blocks
+    code, out = strand_watch.main(_stop_s(repo, "s1"), env, home, NOW)
+    assert json.loads(out)["decision"] == "block"
+    # the strand fixes the report, then does follow-up work with "IN PROGRESS" and no new report event
+    (state / "reports" / "proj-a").mkdir(parents=True)
+    (state / "reports" / "proj-a" / "strang-a.md").write_text("T IN PROGRESS\n", encoding="utf-8")
+    for i in range(3):
+        assert strand_watch.main(_stop_s(repo, "s1"), env, home, NOW + timedelta(minutes=i + 1)) == (0, "")
+    assert [n["title"] for n in _notices(state)] == []
+
+
+def test_passed_done_report_is_checked_once(tmp_path):
+    home, state, env = setup(tmp_path, ON)
+    repo = _repo(tmp_path)
+    strand_watch.main(_pre_s("s1"), env, home, NOW - timedelta(minutes=5))
+    _report(state)
+    (state / "reports" / "proj-a").mkdir(parents=True)
+    report = state / "reports" / "proj-a" / "strang-a.md"
+    report.write_text("T DONE\n", encoding="utf-8")
+    assert strand_watch.main(_stop_s(repo, "s1"), env, home, NOW) == (0, "")
+    report.write_text("T IN PROGRESS\n", encoding="utf-8")  # follow-up work
+    assert strand_watch.main(_stop_s(repo, "s1"), env, home, NOW + timedelta(minutes=1)) == (0, "")
+    assert _notices(state) == []
+
+
+def test_done_check_failed_notice_only_once(tmp_path, monkeypatch):
+    from sf_status import done_gate
+    home, state, env = setup(tmp_path, ON)
+    _report(state)
+
+    def boom(*a, **k):
+        raise subprocess.TimeoutExpired("git", 3)
+    monkeypatch.setattr(done_gate.subprocess, "run", boom)
+    for i in range(3):
+        assert strand_watch.main(_stop(tmp_path), env, home, NOW + timedelta(minutes=i)) == (0, "")
+    assert [n["title"] for n in _notices(state)] == ["strang-a: done check failed"]
+
+
+def test_new_session_ignores_old_done_report(tmp_path):
+    home, state, env = setup(tmp_path, ON)
+    repo = _repo(tmp_path)
+    _report(state)  # done, from an earlier launch of the same strand name
+    strand_watch.main(_pre_s("s2"), env, home, NOW)  # relaunch: new session, starts after the report
+    assert strand_watch.main(_stop_s(repo, "s2"), env, home, NOW + timedelta(minutes=1)) == (0, "")
+    assert _notices(state) == []
 
 
 def test_chat_state_never_blocks(tmp_path):

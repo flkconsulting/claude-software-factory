@@ -1,3 +1,4 @@
+import json
 import subprocess
 from pathlib import Path
 
@@ -101,6 +102,22 @@ def test_last_own_report(tmp_path):
     events.append(tmp_path, "proj-a", {"kind": "report", "strand": "strang-b", "state": "done", "text": "b"})
     assert done_gate.last_own_report(tmp_path, "proj-a", "strang-a")["state"] == "running"
     assert done_gate.last_own_report(tmp_path, "proj-a", "strang-c") is None
+
+
+def test_last_own_report_reads_only_the_tail(tmp_path, monkeypatch):
+    from sf_status import events
+    events.append(tmp_path, "proj-a", {"kind": "report", "strand": "strang-a", "state": "running", "text": "old"})
+    path = events.events_file(tmp_path, "proj-a")
+    with open(path, "a", encoding="utf-8") as f:  # a long history after the old report
+        for i in range(2000):
+            f.write(json.dumps({"kind": "notice", "strand": "strang-b", "text": "x" * 100 + str(i)}) + "\n")
+    events.append(tmp_path, "proj-a", {"kind": "report", "strand": "strang-a", "state": "done", "text": "new"})
+    assert path.stat().st_size > done_gate.TAIL_BYTES
+    reads = []
+    real = events.read
+    monkeypatch.setattr(events, "read", lambda *a, **k: reads.append(a) or real(*a, **k))
+    assert done_gate.last_own_report(tmp_path, "proj-a", "strang-a")["state"] == "done"
+    assert reads == []  # the whole file is not parsed
 
 
 def test_gate_total_budget_shared_by_git_calls(tmp_path, repo, monkeypatch):

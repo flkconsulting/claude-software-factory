@@ -75,7 +75,7 @@ def _new_record(now: datetime) -> dict:
     return {
         "v": 1, "state": "idle", "since": iso, "last": iso,
         "activity": None, "recent": [], "lane": {}, "helpers": {},
-        "failure": None, "notified": {}, "gate": None,
+        "failure": None, "notified": {}, "gate": None, "session": None,
     }
 
 
@@ -102,6 +102,12 @@ def apply(record: dict | None, payload: dict, now: datetime) -> dict:
         rec.setdefault(k, v)
     iso = now.isoformat()
     rec["last"] = iso
+    sid = payload.get("session_id")
+    session = rec.get("session")
+    if isinstance(sid, str) and sid and (not isinstance(session, dict) or session.get("id") != sid):
+        # a new session (relaunch, resume) of this strand: its start time bounds the reports the done gate looks at
+        rec["session"] = {"id": sid[:TARGET_MAX], "start": iso}
+        rec["gate"] = None
     event = payload.get("hook_event_name")
     agent_id = payload.get("agent_id")
     helpers = rec["helpers"]

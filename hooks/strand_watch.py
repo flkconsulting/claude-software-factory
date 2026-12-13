@@ -73,14 +73,27 @@ def _notify_failure(state_dir: Path, project: str, strand: str, rec: dict, now: 
 
 
 def _gate_stop(state_dir: Path, project: str, strand: str, payload: dict, rec: dict, now: datetime) -> str:
-    """Stop: block "done" once per report when report file or push is missing; later only a notice."""
+    """Stop: each "done" report is checked once, at the first Stop after it (pass or fail).
+
+    A failed check blocks once; the Stop right after that block (stop_hook_active) re-checks and only
+    appends a notice. Reports older than the current session (rec["session"]) are not checked.
+    """
     from sf_status import done_gate, events, strand_files
 
     report = done_gate.last_own_report(state_dir, project, strand)
     if report is None or report.get("state") != "done":
         return ""
     rtime = report.get("time")
+    session = rec.get("session") if isinstance(rec.get("session"), dict) else {}
+    start = strand_files._parse(session.get("start"))
+    made = strand_files._parse(rtime.replace("Z", "+00:00") if isinstance(rtime, str) else rtime)
+    if start is not None and made is not None and made < start:
+        return ""
     gate = rec.get("gate") if isinstance(rec.get("gate"), dict) else {}
+    active = bool(payload.get("stop_hook_active"))
+    recheck = active and gate.get("blocked") == rtime and gate.get("noticed") != rtime
+    if gate.get("checked") == rtime and not recheck:
+        return ""
     try:
         cwd = payload.get("cwd")
         found = done_gate.problems(state_dir, project, strand, Path(cwd) if isinstance(cwd, str) and cwd else Path.cwd())
@@ -89,19 +102,21 @@ def _gate_stop(state_dir: Path, project: str, strand: str, payload: dict, rec: d
             "kind": "notice", "strand": strand, "level": "warning",
             "title": f"{strand}: done check failed",
             "text": "The check for report file and push could not run; the strand was not held back."}, now)
+        strand_files.set_gate(state_dir, project, strand, checked=rtime)
         return ""
     if not found:
+        strand_files.set_gate(state_dir, project, strand, checked=rtime, noticed=rtime)
         return ""
     reasons = "; ".join(found)
-    if not payload.get("stop_hook_active") and gate.get("report_time") != rtime:
-        strand_files.set_gate(state_dir, project, strand, report_time=rtime)
+    if not active and gate.get("blocked") != rtime:
+        strand_files.set_gate(state_dir, project, strand, checked=rtime, blocked=rtime)
         return json.dumps({"decision": "block", "reason": f"Done is reported, but: {reasons}. "
-                           "Write the report / push the branch, then stop again."})
-    if gate.get("noticed") != rtime:
-        events.append(state_dir, project, {
-            "kind": "notice", "strand": strand, "level": "warning",
-            "title": f"{strand}: done without report or push", "text": reasons}, now)
-        strand_files.set_gate(state_dir, project, strand, report_time=rtime, noticed=rtime)
+                           "Write the report / push the branch if your rules allow it, "
+                           "otherwise say why in the report, then stop again."})
+    events.append(state_dir, project, {
+        "kind": "notice", "strand": strand, "level": "warning",
+        "title": f"{strand}: done without report or push", "text": reasons}, now)
+    strand_files.set_gate(state_dir, project, strand, checked=rtime, noticed=rtime)
     return ""
 
 
