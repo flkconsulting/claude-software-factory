@@ -650,11 +650,18 @@ def collect(cfg: ServerConfig, projects: list[Project], now: float,
         result.hosts = rows
     live = {(strand_files._safe(project), strand_files._safe(strand))
             for project, strand in strand_sessions(projects, tmux_listing).values() if strand is not None}
-    strand_files.prune(state_dir, live, when)
+    try:
+        strand_files.prune(state_dir, live, when)
+    except Exception as e:  # housekeeping only; never stops the run
+        _log(state_dir, f"strand files prune failed: {type(e).__name__}")
     if strand_view_enabled():
-        local_part = machines.local(cfg, projects, state_dir, tmux_listing, when)
-        result.machines = machines.build(cfg, projects, state_dir, local_part, snaps, result.strands, when)
-        _save_json(state_dir / "machines.json", result.machines)
+        try:
+            local_part = machines.local(cfg, projects, state_dir, tmux_listing, when)
+            result.machines = machines.build(cfg, projects, state_dir, local_part, snaps, result.strands, when)
+            _save_json(state_dir / "machines.json", result.machines)
+        except Exception as e:  # the machine view is optional; the rest of the run goes on without it
+            result.machines = None
+            _log(state_dir, f"machine view failed: {type(e).__name__}")
     else:  # switch off: no machine view; a leftover file must not keep showing old numbers
         try:
             (state_dir / "machines.json").unlink(missing_ok=True)

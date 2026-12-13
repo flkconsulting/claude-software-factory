@@ -928,6 +928,27 @@ def test_collect_writes_machines_json_and_prunes(state, projects, cfg, fake, tmp
     assert not old.exists() and (state / "strands" / "alpha" / "a.json").exists()
 
 
+@pytest.mark.parametrize("target", ["build", "local"])
+def test_strand_view_failure_does_not_stop_collector(state, projects, cfg, fake, monkeypatch, target):
+    monkeypatch.setattr(collect, "strand_view_enabled", lambda: True)
+
+    def boom(*a, **k):
+        raise RuntimeError("secret detail")
+    monkeypatch.setattr(collect.machines, target, boom)
+    result = collect.collect(cfg, projects, NOW)
+    assert result.machines is None and result.strands is not None
+    log = (state / "run.log").read_text()
+    assert "RuntimeError" in log and "secret" not in log
+
+
+def test_prune_failure_does_not_stop_collector(state, projects, cfg, fake, monkeypatch):
+    def boom(*a, **k):
+        raise OSError("disk")
+    monkeypatch.setattr(collect.strand_files, "prune", boom)
+    assert collect.collect(cfg, projects, NOW).strands is not None
+    assert "OSError" in (state / "run.log").read_text()
+
+
 def test_switch_off_no_machines_and_stale_file_removed(state, projects, cfg, fake, monkeypatch):
     monkeypatch.setattr(collect, "strand_view_enabled", lambda: True)
     assert collect.collect(cfg, projects, NOW).machines is not None

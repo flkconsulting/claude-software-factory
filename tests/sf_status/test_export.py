@@ -157,6 +157,14 @@ def test_export_signals_source_failures_fill_none(state, cfg, proj, tmp_path, mo
                                                                   "children": [], "helpers": None}}
 
 
+def test_export_survives_machine_failure(state, cfg, proj, monkeypatch):
+    def boom(*a, **k):
+        raise RuntimeError("detail")
+    monkeypatch.setattr(export.machines, "local", boom)
+    out = export.build(cfg, proj, 0)
+    assert "machine" not in out and out["version"]
+
+
 def test_export_mem_none_when_unreadable(state, cfg, proj, monkeypatch):
     assert export.build(cfg, proj, 0)["mem"] is None
     monkeypatch.setattr(effects, "read_meminfo", lambda host=None: "MemTotal: 16777216 kB\nMemAvailable: 8388608 kB\n")

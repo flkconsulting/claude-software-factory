@@ -7,7 +7,7 @@ from pathlib import Path
 
 from . import brake, collect, effects, events, machines, stall, strand_files
 from .config import ServerConfig
-from .projects import Project
+from .projects import Project, _log
 
 REPORT_MAX = 65536  # bytes per report file
 TRUNCATED = "[truncated by export]"
@@ -100,7 +100,7 @@ def build(cfg: ServerConfig, project: Project, since: int, clone: Path | None = 
     state_dir = Path(cfg.state_dir)
     got, offset, reset = _events(state_dir, project.name, since)
     sessions = effects.tmux_sessions()
-    return {
+    out = {
         "version": VERSION,
         "now": effects.now().strftime(TIME_FORMAT),
         "project": project.name,
@@ -111,5 +111,9 @@ def build(cfg: ServerConfig, project: Project, since: int, clone: Path | None = 
         "sessions": [{"name": n, "path": p} for n, p in sessions],
         "signals": _signals(project, sessions, state_dir, clone),
         "mem": _mem(),
-        "machine": machines.local(cfg, _known(project, clone), state_dir, sessions, effects.now()),
     }
+    try:
+        out["machine"] = machines.local(cfg, _known(project, clone), state_dir, sessions, effects.now())
+    except Exception as e:  # optional part; an older or broken view must not fail the pickup
+        _log(state_dir, f"export machine failed: {type(e).__name__}")
+    return out
