@@ -28,7 +28,7 @@ def strand(tmp_path, monkeypatch):
     (sessions / "200.json").write_text(json.dumps({"pid": 200, "sessionId": SID}), encoding="utf-8")
     folder = tmp_path / ".claude" / "projects" / "-home-user-proj-a-s1"
     folder.mkdir(parents=True)
-    out = {"tmux": "100\n", "ps": "  1 0 init\n100 1 bash\n200 100 claude\n300 1 claude\n"}
+    out = {"tmux": "100\n", "ps": "  1 0 100 0.0 init\n100 1 100 0.0 bash\n200 100 100 0.0 claude\n300 1 100 0.0 claude\n"}
     monkeypatch.setattr(effects, "_run", lambda args, **kw: subprocess.CompletedProcess(args, 0, out[args[0]], ""))
 
     def write(*records, sid=SID):

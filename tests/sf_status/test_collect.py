@@ -2,7 +2,9 @@ import json
 
 import pytest
 
-from sf_status import collect, effects, events
+from datetime import datetime, timezone
+
+from sf_status import collect, effects, events, strand_files as sfl
 from sf_status.projects import Project
 
 NOW = 1_800_000_000.0
@@ -19,7 +21,6 @@ def fake(monkeypatch):
 
     f = Fake()
     f.sessions, f.panes, f.started, f.helpers = [], {}, [], {}
-    monkeypatch.setattr(effects, "running_helpers", lambda s: f.helpers.get(s, 0))
     monkeypatch.setattr(effects, "tmux_sessions", lambda: list(f.sessions))
     monkeypatch.setattr(effects, "capture_pane", lambda s: f.panes.get(s))
     monkeypatch.setattr(effects, "tmux_new_session", lambda *a, **k: f.started.append(a) or True)
@@ -870,7 +871,10 @@ def test_helpers_counted_for_running_strands_local_and_remote(wcfg, state, wproj
     start(state, "z", host="")
     report(state, "z", "proj-a", st="done")
     fake.sessions = [("proj-a-y", str(tmp_path / "proj-a-y")), ("proj-a-z", str(tmp_path / "proj-a-z"))]
-    fake.helpers = {"proj-a-y": 2, "proj-a-z": 4}
+    for strand, n in (("y", 2), ("z", 4)):
+        for i in range(n):
+            sfl.update(state, "proj-a", strand, {"hook_event_name": "SubagentStart", "agent_id": f"h{i}",
+                                                 "agent_type": "Explore"}, datetime.fromtimestamp(NOW, timezone.utc))
     snaps = {"server-b": snap(sessions=[("proj-a-x", "/home/user/proj-a-x")],
                               signals={"proj-a-x": {"pane_hash": "h", "helpers": 3}})}
     result = collect.collect(wcfg, wprojects, NOW, remote=snaps)
@@ -886,3 +890,32 @@ def test_helpers_zero_when_signal_missing_or_bad(wcfg, state, wprojects, fake):
         snaps = {"server-b": snap(sessions=[("proj-a-x", "/home/user/proj-a-x")],
                                   signals={"proj-a-x": {"pane_hash": "h", "helpers": bad}})}
         assert collect.collect(wcfg, wprojects, NOW, remote=snaps).strands["proj-a/x"].helpers == 0
+
+
+def test_helpers_follow_start_and_stop_of_strand_file(state, projects, cfg, fake, tmp_path):
+    report(state, "a")
+    fake.sessions = [("alpha-a", str(tmp_path / "work" / "alpha"))]
+    t = datetime.fromtimestamp(NOW, timezone.utc)
+    sfl.update(state, "alpha", "a", {"hook_event_name": "SubagentStart", "agent_id": "h1", "agent_type": "Explore"}, t)
+    assert collect.collect(cfg, projects, NOW).strands["alpha/a"].helpers == 1
+    sfl.update(state, "alpha", "a", {"hook_event_name": "SubagentStop", "agent_id": "h1"}, t)
+    assert collect.collect(cfg, projects, NOW).strands["alpha/a"].helpers == 0
+
+
+def test_collect_writes_machines_json_and_prunes(state, projects, cfg, fake, tmp_path, monkeypatch):
+    report(state, "a")
+    fake.sessions = [("alpha-a", str(tmp_path / "work" / "alpha"))]
+    monkeypatch.setattr(effects, "session_usage", lambda s: (1.5, 10.0))
+    t = datetime.fromtimestamp(NOW, timezone.utc)
+    sfl.update(state, "alpha", "a", {"hook_event_name": "PreToolUse", "tool_name": "Edit",
+                                     "tool_input": {"file_path": "/x/f.py"}}, t)
+    sfl.update(state, "alpha", "gone", {"hook_event_name": "Stop"}, t)
+    old = (state / "strands" / "alpha" / "gone.json")
+    import os
+    os.utime(old, (NOW - 200000, NOW - 200000))
+    result = collect.collect(cfg, projects, NOW)
+    data = json.loads((state / "machines.json").read_text())
+    assert result.machines == data and data["v"] == 1
+    assert [r["strand"] for r in data["hosts"][0]["strands"]] == ["a"]
+    assert data["hosts"][0]["strands"][0]["rss_gb"] == 1.5
+    assert not old.exists() and (state / "strands" / "alpha" / "a.json").exists()

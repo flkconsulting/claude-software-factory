@@ -45,7 +45,7 @@ def test_child_process_names_walks_down(monkeypatch):
     def run(args, **kw):
         if args[0] == "tmux":
             return R("10\n")
-        return R("10 1 bash\n11 10 claude\n12 11 node\n13 99 other\n")
+        return R("10 1 100 0.0 bash\n11 10 100 0.0 claude\n12 11 100 0.0 node\n13 99 100 0.0 other\n")
     monkeypatch.setattr(effects, "_run", run)
     assert effects.child_process_names("s") == ["claude", "node"]
     monkeypatch.setattr(effects, "_run", lambda *a, **k: None)

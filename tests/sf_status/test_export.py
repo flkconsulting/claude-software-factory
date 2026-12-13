@@ -3,7 +3,7 @@ import re
 
 import pytest
 
-from sf_status import brake, cli, effects, events, export, projects
+from sf_status import brake, cli, effects, events, export, projects, strand_files as sfl
 from sf_status.config import ServerConfig
 
 
@@ -110,7 +110,8 @@ def test_export_signals_no_raw_text(state, cfg, proj, tmp_path, monkeypatch):
     monkeypatch.setattr(effects, "capture_pane", lambda s: "SECRET PANE TEXT")
     monkeypatch.setattr(effects, "child_process_names", lambda s: ["node", "git"])
     monkeypatch.setattr(effects, "last_transcript_message", lambda s: "2026-01-02T03:04:05Z")
-    monkeypatch.setattr(effects, "running_helpers", lambda s: 2)
+    for i in range(2):
+        sfl.update(state, "proj-a", "x", {"hook_event_name": "SubagentStart", "agent_id": f"h{i}"}, effects.now())
     out = export.build(cfg, proj, 0)
     assert out["sessions"] == [{"name": n, "path": p} for n, p in sessions]
     from sf_status import stall
@@ -128,7 +129,6 @@ def test_export_signals_follow_clone_path_of_main_server(state, cfg, tmp_path, m
     monkeypatch.setattr(effects, "capture_pane", lambda s: "pane")
     monkeypatch.setattr(effects, "child_process_names", lambda s: [])
     monkeypatch.setattr(effects, "last_transcript_message", lambda s: None)
-    monkeypatch.setattr(effects, "running_helpers", lambda s: 0)
     assert export.build(cfg, real, 0)["signals"] == {}
     from sf_status import stall
     got = export.build(cfg, real, 0, clone=tmp_path / "proj-a")["signals"]
@@ -153,9 +153,8 @@ def test_export_signals_source_failures_fill_none(state, cfg, proj, tmp_path, mo
     monkeypatch.setattr(effects, "capture_pane", lambda s: None)
     monkeypatch.setattr(effects, "child_process_names", lambda s: [])
     monkeypatch.setattr(effects, "last_transcript_message", lambda s: None)
-    monkeypatch.setattr(effects, "running_helpers", lambda s: None)
     assert export.build(cfg, proj, 0)["signals"] == {"proj-a-x": {"pane_hash": None, "last_message": None,
-                                                                  "children": [], "helpers": None}}
+                                                                  "children": [], "helpers": 0}}
 
 
 def test_export_mem_none_when_unreadable(state, cfg, proj, monkeypatch):
@@ -187,3 +186,21 @@ def test_cli_export_unknown_project_exit_1(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("HOME", str(tmp_path))
     assert cli.main(["export", "--project", "nope", "--since", "0"]) == 1
     assert capsys.readouterr().out == ""
+
+
+def test_export_has_machine_and_file_helpers(state, cfg, proj, tmp_path, monkeypatch):
+    events.append(state, "proj-a", {"kind": "start", "strand": "x", "topic": "t", "text": "go"})
+    monkeypatch.setattr(effects, "tmux_sessions", lambda: [("proj-a-x", str(tmp_path / "proj-a"))])
+    monkeypatch.setattr(effects, "capture_pane", lambda s: "p")
+    monkeypatch.setattr(effects, "child_process_names", lambda s: [])
+    monkeypatch.setattr(effects, "last_transcript_message", lambda s: None)
+    monkeypatch.setattr(effects, "session_usage", lambda s: (1.25, 7.0))
+    monkeypatch.setattr(effects, "read_meminfo", lambda host=None: "MemTotal: 16777216 kB\nMemAvailable: 8388608 kB\n")
+    sfl.update(state, "proj-a", "x", {"hook_event_name": "SubagentStart", "agent_id": "h1", "agent_type": "Explore"},
+               effects.now())
+    out = export.build(cfg, proj, 0)
+    assert out["signals"]["proj-a-x"]["helpers"] == 1
+    m = out["machine"]
+    assert m["mem_total_gb"] == 16.0 and m["mem_used_gb"] == 8.0
+    assert [(r["strand"], r["rss_gb"], len(r["helpers"])) for r in m["strands"]] == [("x", 1.25, 1)]
+    json.dumps(out)

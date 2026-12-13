@@ -5,7 +5,7 @@ import dataclasses
 import json
 from pathlib import Path
 
-from . import brake, collect, effects, events, stall
+from . import brake, collect, effects, events, machines, stall, strand_files
 from .config import ServerConfig
 from .projects import Project
 
@@ -68,11 +68,17 @@ def _events(state_dir: Path, project: str, since: int) -> tuple[list[dict], int,
     return got, offset, reset
 
 
-def _signals(project: Project, sessions: list[tuple[str, str]], clone: Path | None = None) -> dict[str, dict]:
+def _known(project: Project, clone: Path | None) -> list[Project]:
+    return [project] + ([dataclasses.replace(project, folder=str(clone))] if clone is not None else [])
+
+
+def _signals(project: Project, sessions: list[tuple[str, str]], state_dir: Path, clone: Path | None = None) -> dict[str, dict]:
     """Signals of the strand sessions; `clone` is the clone path the main server knows (it may name the worktrees
     while this server registered the project under another spelling, e.g. the real folder of a symlink)."""
-    known = [project] + ([dataclasses.replace(project, folder=str(clone))] if clone is not None else [])
+    known = _known(project, clone)
     out: dict[str, dict] = {}
+    files = strand_files.load(Path(state_dir))
+    now = effects.now()
     for name, (owner, strand) in collect.strand_sessions(known, sessions).items():
         if owner != project.name or strand is None or strand == collect.SUPERVISOR_STRAND:
             continue
@@ -80,7 +86,7 @@ def _signals(project: Project, sessions: list[tuple[str, str]], clone: Path | No
         out[name] = {"pane_hash": stall.pane_hash(pane) if pane is not None else None,
                      "last_message": effects.last_transcript_message(name),
                      "children": effects.child_process_names(name),
-                     "helpers": effects.running_helpers(name)}
+                     "helpers": machines.helper_count(files, owner, strand, now)}
     return out
 
 
@@ -103,6 +109,7 @@ def build(cfg: ServerConfig, project: Project, since: int, clone: Path | None = 
         "events": got,
         "reports": _reports(state_dir, project.name),
         "sessions": [{"name": n, "path": p} for n, p in sessions],
-        "signals": _signals(project, sessions, clone),
+        "signals": _signals(project, sessions, state_dir, clone),
         "mem": _mem(),
+        "machine": machines.local(cfg, _known(project, clone), state_dir, sessions, effects.now()),
     }

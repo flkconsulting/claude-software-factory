@@ -29,6 +29,7 @@ class Snapshot:
     signals: dict[str, dict] = field(default_factory=dict)
     reports: dict[str, str] = field(default_factory=dict)  # full text by short name
     mem: brake.Mem | None = None
+    machine: dict | None = None  # machines.local of the workbench; None for an older export
     version_ok: bool = True
     fails: int = 0  # consecutive failed pickups; "unreachable" (flag, notice) needs FAILS_UNTIL_DOWN of them
     down: bool = False
@@ -172,7 +173,8 @@ def _pickup_one(wb: Workbench, project: Project, state_dir: Path, now: datetime,
         sessions=[(s["name"], s["path"]) for s in data["sessions"]],
         signals=_signals(data["signals"], remote_now),
         reports=dict(data["reports"]),
-        mem=brake.Mem(mem["total_kb"], mem["available_kb"]) if mem else None)
+        mem=brake.Mem(mem["total_kb"], mem["available_kb"]) if mem else None,
+        machine=data.get("machine") if isinstance(data.get("machine"), dict) else None)
 
 
 def pickup(cfg: ServerConfig, projects: list[Project], state_dir: Path, now: datetime) -> dict[str, Snapshot]:

@@ -5,7 +5,6 @@ directly). Stores no content: only tool name, short target, times and counts.
 """
 from __future__ import annotations
 
-import fcntl
 import json
 import os
 import re
@@ -162,6 +161,7 @@ def _atomic_write(path: Path, data: dict) -> None:
 
 
 def update(state_dir: Path, project: str, strand: str, payload: dict, now: datetime) -> dict | None:
+    import fcntl  # only the hook writes; readers (collector, cli) must import without it
     d = files_dir(state_dir, project)
     d.mkdir(parents=True, exist_ok=True)
     name = _safe(strand)

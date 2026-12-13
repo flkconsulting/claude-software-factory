@@ -197,28 +197,60 @@ def send_enter(session: str) -> bool:
     return bool(r and r.returncode == 0)
 
 
-def _session_processes(session: str) -> tuple[list[str], list[tuple[str, str]]]:
-    """Pane process ids of a session and (pid, command name) of all processes below them; empty on any failure."""
+def _session_tree(session: str) -> tuple[list[str], list[tuple[str, str, int, float]]]:
+    """Pane process ids of a session and (pid, command name, rss in kB, pcpu) of the pane processes and all
+    processes below them (panes first); empty on any failure."""
     r = _run(["tmux", "list-panes", "-t", f"{session}:", "-F", "#{pane_pid}"])
     if r is None or r.returncode != 0:
         return [], []
     roots = [ln.strip() for ln in r.stdout.splitlines() if ln.strip().isdigit()]
-    ps = _run(["ps", "-A", "-o", "pid=,ppid=,comm="])
+    ps = _run(["ps", "-A", "-o", "pid=,ppid=,rss=,pcpu=,comm="])
     if not roots or ps is None or ps.returncode != 0:
         return roots, []
-    kids: dict[str, list[tuple[str, str]]] = {}
+    kids: dict[str, list[tuple[str, str, int, float]]] = {}
+    own: dict[str, tuple[str, str, int, float]] = {}
     for ln in ps.stdout.splitlines():
-        parts = ln.split(None, 2)
-        if len(parts) == 3:
-            kids.setdefault(parts[1], []).append((parts[0], parts[2].strip()))
-    below, seen, todo = [], set(roots), list(roots)
+        parts = ln.split(None, 4)
+        if len(parts) != 5:
+            continue
+        try:
+            row = (parts[0], parts[4].strip(), int(parts[2]), float(parts[3]))
+        except ValueError:
+            continue
+        own[parts[0]] = row
+        kids.setdefault(parts[1], []).append(row)
+    rows = [own[pid] for pid in roots if pid in own]
+    seen, todo = set(roots), list(roots)
     while todo:
-        for pid, comm in kids.get(todo.pop(), []):
-            if pid not in seen:
-                seen.add(pid)
-                below.append((pid, comm))
-                todo.append(pid)
-    return roots, below
+        for row in kids.get(todo.pop(), []):
+            if row[0] not in seen:
+                seen.add(row[0])
+                rows.append(row)
+                todo.append(row[0])
+    return roots, rows
+
+
+def _session_processes(session: str) -> tuple[list[str], list[tuple[str, str]]]:
+    """Pane process ids of a session and (pid, command name) of all processes below them; empty on any failure."""
+    roots, rows = _session_tree(session)
+    return roots, [(pid, comm) for pid, comm, _, _ in rows if pid not in roots]
+
+
+def session_usage(session: str) -> tuple[float, float] | None:
+    """(resident memory in GB, sum of pcpu) of the pane processes of a session and everything below them;
+    None on any failure."""
+    roots, rows = _session_tree(session)
+    if not rows:
+        return None
+    return sum(r[2] for r in rows) / 1048576, round(sum(r[3] for r in rows), 1)
+
+
+def cpu_load_pct() -> float | None:
+    """1-minute load average as percent of the CPU count, capped at 100; None if unknown."""
+    try:
+        return float(min(100, round(os.getloadavg()[0] / (os.cpu_count() or 1) * 100)))
+    except (OSError, AttributeError, ZeroDivisionError):
+        return None
 
 
 def child_process_names(session: str) -> list[str]:
@@ -269,24 +301,6 @@ def last_transcript_message(session: str) -> str | None:
     except (OSError, RuntimeError):
         return None
     return newest.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if newest else None
-
-
-HELPER_WINDOW_S = 300  # a helper agent counts as running while its transcript changed this recently
-
-
-def running_helpers(session: str, window_s: int = HELPER_WINDOW_S) -> int | None:
-    """Helper agents of the Claude Code sessions in a tmux session whose transcript (<session>/subagents/*.jsonl)
-    changed in the last `window_s` seconds; None on any failure. Only the count leaves this function."""
-    cutoff = now().timestamp() - window_s
-    count = 0
-    try:
-        for path in _transcripts(session):
-            for f in (path.parent / path.stem / "subagents").glob("*.jsonl"):
-                if f.stat().st_mtime >= cutoff:
-                    count += 1
-    except (OSError, RuntimeError):
-        return None
-    return count
 
 
 def _typed_text(record: dict) -> str | None:

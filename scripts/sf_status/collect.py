@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from . import brake, checks, effects, events, stall, usage as usage_mod
+from . import brake, checks, effects, events, machines, stall, strand_files, usage as usage_mod
 from .config import ServerConfig, find_workbench
 from .planning import load_releases, load_tickets, overview
 from .projects import SYSTEM_STRAND, Project, _log, project_for_path
@@ -73,6 +73,7 @@ class State:
     reviews: list[dict] = field(default_factory=list)  # open image review rounds, one per strand
     approvals: list[dict] = field(default_factory=list)  # open approvals of wave-plan rows (approvals.open_approvals)
     hosts: list[dict] = field(default_factory=list)  # memory and brake per host; empty without workbenches
+    machines: dict | None = None  # machines.build: memory, load and strand rows per host (also machines.json)
 
 
 _load_json = events.load_json
@@ -422,10 +423,12 @@ def collect(cfg: ServerConfig, projects: list[Project], now: float,
         """Local, or a workbench whose export was read in this run."""
         return is_local(host) or (host in snaps and snaps[host].ok)
 
+    files = strand_files.load(state_dir)
+
     def helpers_of(name: str) -> int:
         """Running helper agents of a strand session, local or from the signals of its workbench."""
         if name in sessions:
-            n = effects.running_helpers(name)
+            n = machines.helper_count(files, sessions[name][0], sessions[name][1] or "", when)
         elif name in rsessions:
             n = snaps[rsessions[name][0]].signals.get(name, {}).get("helpers")
         else:
@@ -644,6 +647,12 @@ def collect(cfg: ServerConfig, projects: list[Project], now: float,
     rows = _host_rows(cfg, state_dir, when, snaps, remote is not None, result.strands, projects, tmux_listing)  # also writes hosts.json
     if cfg.workbenches:
         result.hosts = rows
+    live = {(strand_files._safe(project), strand_files._safe(strand))
+            for project, strand in strand_sessions(projects, tmux_listing).values() if strand is not None}
+    strand_files.prune(state_dir, live, when)
+    local_part = machines.local(cfg, projects, state_dir, tmux_listing, when)
+    result.machines = machines.build(cfg, projects, state_dir, local_part, snaps, result.strands, when)
+    _save_json(state_dir / "machines.json", result.machines)
     return result
 
 
