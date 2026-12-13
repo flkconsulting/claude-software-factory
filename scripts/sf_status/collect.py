@@ -5,6 +5,7 @@ Events are written before the markers that remember them. Strands are never rest
 import dataclasses
 import os
 import re
+import sys
 from collections.abc import Callable, Container
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -650,10 +651,25 @@ def collect(cfg: ServerConfig, projects: list[Project], now: float,
     live = {(strand_files._safe(project), strand_files._safe(strand))
             for project, strand in strand_sessions(projects, tmux_listing).values() if strand is not None}
     strand_files.prune(state_dir, live, when)
-    local_part = machines.local(cfg, projects, state_dir, tmux_listing, when)
-    result.machines = machines.build(cfg, projects, state_dir, local_part, snaps, result.strands, when)
-    _save_json(state_dir / "machines.json", result.machines)
+    if strand_view_enabled():
+        local_part = machines.local(cfg, projects, state_dir, tmux_listing, when)
+        result.machines = machines.build(cfg, projects, state_dir, local_part, snaps, result.strands, when)
+        _save_json(state_dir / "machines.json", result.machines)
+    else:  # switch off: no machine view; a leftover file must not keep showing old numbers
+        try:
+            (state_dir / "machines.json").unlink(missing_ok=True)
+        except OSError:
+            pass
     return result
+
+
+def strand_view_enabled() -> bool:
+    """The `strand_view.enabled` switch of ~/.claude/software-factory.json (same reader as the hooks)."""
+    hooks = str(Path(__file__).resolve().parent.parent.parent / "hooks")
+    if hooks not in sys.path:
+        sys.path.insert(0, hooks)
+    from sf_config import load_config
+    return load_config().strand_view.enabled
 
 
 def _host_rows(cfg: ServerConfig, state_dir: Path, when: datetime, snaps: "dict[str, Snapshot]",

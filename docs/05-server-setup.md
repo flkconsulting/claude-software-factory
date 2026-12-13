@@ -426,7 +426,7 @@ Set it on `server-a` and on `server-b` (each server reads its own file), then ru
 
 ### Way back
 
-Set `"strand_view": {"enabled": false}` (or remove the section) on each server: hooks and status line then write nothing and the done gate and abort notices stop. Existing files under `<state-dir>/strands/` and `machines.json` can be deleted by hand. The page does not fall back by itself: it keeps the last `board/machines` document and marks it with its age ("Stand vor ... min"). No `sf-status page` command deletes a document, so to get the previous view back delete the document `board/machines` in the page's store by hand (the page database of the artifact). Strands need not be restarted.
+Set `"strand_view": {"enabled": false}` (or remove the section) on each server. Hooks and status line then write nothing and the done gate and abort notices stop. The collector stops the machine view: it writes no `machines.json` and removes a stale one, so `sf-status maschinen` prints its "no machines.json" hint. At the next page write `board/machines` is deleted from the page and the page shows the previous memory view again. Files under `<state-dir>/strands/` can be deleted by hand. Strands need not be restarted.
 
 ## Local steps
 

@@ -399,3 +399,24 @@ def test_without_machines_no_extra_write(state, items, fake_claude):
     first_write(state, items, fake_claude)
     assert run(CFG, state, items, make_state(), NOW + 7 * MIN) == "page write: current"
     assert len(fake_claude.calls) == 1 and stored(state)["machine_trigger"] == ""
+
+
+def test_machines_none_deletes_written_board_machines_once(state, items, fake_claude):
+    fake_claude.queue(ok(3))
+    run(CFG, state, items, with_machines(10.0), NOW)
+    assert "board/machines" in stored(state)["written"]
+    n = len(fake_claude.calls)
+    fake_claude.queue(ok(1))
+    fake_claude.queue(ok(1))
+    run(CFG, state, items, make_state(), NOW + MIN)
+    assert {"op": "delete", "path": "board/machines"} in [o for c in fake_claude.calls[n:] for o in ops_of(c)]
+    assert "board/machines" not in stored(state)["written"]
+    n = len(fake_claude.calls)
+    run(CFG, state, items, make_state(), NOW + 2 * MIN)
+    assert all(o.get("path") != "board/machines" for c in fake_claude.calls[n:] for o in ops_of(c))
+
+
+def test_machines_none_and_absent_no_op(state, items, fake_claude):
+    fake_claude.queue(ok(2))
+    run(CFG, state, items, make_state(), NOW)
+    assert all(o.get("path") != "board/machines" for c in fake_claude.calls for o in ops_of(c))

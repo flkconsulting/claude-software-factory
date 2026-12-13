@@ -906,6 +906,7 @@ def test_collect_writes_machines_json_and_prunes(state, projects, cfg, fake, tmp
     report(state, "a")
     fake.sessions = [("alpha-a", str(tmp_path / "work" / "alpha"))]
     monkeypatch.setattr(effects, "session_usage", lambda s: (1.5, 10.0))
+    monkeypatch.setattr(collect, "strand_view_enabled", lambda: True)
     t = datetime.fromtimestamp(NOW, timezone.utc)
     sfl.update(state, "alpha", "a", {"hook_event_name": "PreToolUse", "tool_name": "Edit",
                                      "tool_input": {"file_path": "/x/f.py"}}, t)
@@ -919,3 +920,13 @@ def test_collect_writes_machines_json_and_prunes(state, projects, cfg, fake, tmp
     assert [r["strand"] for r in data["hosts"][0]["strands"]] == ["a"]
     assert data["hosts"][0]["strands"][0]["rss_gb"] == 1.5
     assert not old.exists() and (state / "strands" / "alpha" / "a.json").exists()
+
+
+def test_switch_off_no_machines_and_stale_file_removed(state, projects, cfg, fake, monkeypatch):
+    monkeypatch.setattr(collect, "strand_view_enabled", lambda: True)
+    assert collect.collect(cfg, projects, NOW).machines is not None
+    assert (state / "machines.json").exists()
+    monkeypatch.setattr(collect, "strand_view_enabled", lambda: False)
+    assert collect.collect(cfg, projects, NOW).machines is None
+    assert not (state / "machines.json").exists()
+    assert collect.collect(cfg, projects, NOW).machines is None  # no file: no error

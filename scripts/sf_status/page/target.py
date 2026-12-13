@@ -21,7 +21,7 @@ BOARD_STATE = "board/state"
 MACHINES = "board/machines"
 NOTICES = "notices/"
 # deleted once they leave the target; the read run also takes closed ones, so they must not stay for ever
-DELETABLE = (NOTICES, "questions/", "tasks/", "approvals/", "reviews/")
+DELETABLE = (NOTICES, "questions/", "tasks/", "approvals/", "reviews/", MACHINES)  # MACHINES: removed when the strand view is off
 
 
 @dataclass
