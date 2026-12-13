@@ -101,3 +101,31 @@ def test_last_own_report(tmp_path):
     events.append(tmp_path, "proj-a", {"kind": "report", "strand": "strang-b", "state": "done", "text": "b"})
     assert done_gate.last_own_report(tmp_path, "proj-a", "strang-a")["state"] == "running"
     assert done_gate.last_own_report(tmp_path, "proj-a", "strang-c") is None
+
+
+def test_gate_total_budget_shared_by_git_calls(tmp_path, repo, monkeypatch):
+    state = tmp_path / "state"
+    write_report(state, "T DONE\n")
+    clock = [100.0]
+    monkeypatch.setattr(done_gate.time, "monotonic", lambda: clock[0])
+    timeouts = []
+
+    def fake_run(cmd, **kw):
+        timeouts.append(kw["timeout"])
+        clock[0] += 2.0  # first call eats most of the budget
+        return subprocess.CompletedProcess(cmd, 0, stdout="abc\n", stderr="")
+    monkeypatch.setattr(done_gate.subprocess, "run", fake_run)
+    assert done_gate.problems(state, "proj-a", "strang-a", repo, timeout_s=2.5) == []
+    assert timeouts == [2.5, 0.5]
+    clock[0] = 100.0
+    timeouts.clear()
+    clock[0] = 100.0
+
+    def slow_run(cmd, **kw):
+        timeouts.append(kw["timeout"])
+        clock[0] += 3.0
+        return subprocess.CompletedProcess(cmd, 0, stdout="abc\n", stderr="")
+    monkeypatch.setattr(done_gate.subprocess, "run", slow_run)
+    with pytest.raises(done_gate.GateError):
+        done_gate.problems(state, "proj-a", "strang-a", repo, timeout_s=2.5)
+    assert len(timeouts) == 1  # second call never started

@@ -6,6 +6,7 @@ never fetches; any Git trouble raises GateError (the hook then fails open).
 from __future__ import annotations
 
 import subprocess
+import time
 from pathlib import Path
 
 from sf_status import events
@@ -21,17 +22,22 @@ def last_own_report(state_dir: Path, project: str, strand: str) -> dict | None:
     return mine[-1] if mine else None
 
 
-def _git(cwd: Path, timeout_s: float, *args: str) -> tuple[int, str]:
+def _git(cwd: Path, deadline: float, *args: str) -> tuple[int, str]:
+    left = deadline - time.monotonic()
+    if left <= 0:
+        raise GateError(f"git {args[0]}: time budget used up")
     try:
         done = subprocess.run(["git", *args], cwd=str(cwd), capture_output=True, text=True,
-                              timeout=timeout_s)
+                              timeout=left)
     except (subprocess.TimeoutExpired, OSError) as exc:
         raise GateError(f"git {args[0]}: {type(exc).__name__}") from exc
     return done.returncode, done.stdout.strip()
 
 
 def problems(state_dir: Path, project: str, strand: str, cwd: Path,
-             timeout_s: float = 3.0) -> list[str]:
+             timeout_s: float = 2.5) -> list[str]:
+    """timeout_s is the total budget for all Git calls (the hook itself is limited to 5 s)."""
+    deadline = time.monotonic() + timeout_s
     out: list[str] = []
     rel = f"reports/{project}/{strand}.md"
     try:
@@ -45,10 +51,10 @@ def problems(state_dir: Path, project: str, strand: str, cwd: Path,
         if not first.endswith(" DONE"):
             out.append('first line of the report does not end with " DONE"')
 
-    code, head = _git(cwd, timeout_s, "rev-parse", "HEAD")
+    code, head = _git(cwd, deadline, "rev-parse", "HEAD")
     if code != 0:
         raise GateError("git rev-parse HEAD failed")
-    code, upstream = _git(cwd, timeout_s, "rev-parse", "@{u}")
+    code, upstream = _git(cwd, deadline, "rev-parse", "@{u}")
     if code != 0:
         out.append("branch has no upstream")
     elif upstream != head:
