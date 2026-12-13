@@ -257,3 +257,9 @@ def test_local_result_from_a_workbench_is_not_stored_again(fake_ssh, cfg2, items
     serve(fake_ssh, answer(events=[ev(1), result], offset=100))
     run(cfg2, items, tmp_path)
     assert [e["kind"] for e in stored(tmp_path)] == ["report"]
+
+
+def test_pickup_machine_wrong_type(fake_ssh, cfg2, items, tmp_path):
+    serve(fake_ssh, answer(machine="x"))
+    snap = run(cfg2, items, tmp_path)["server-b"]
+    assert snap.ok is True and snap.machine is None
