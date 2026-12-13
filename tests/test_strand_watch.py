@@ -139,3 +139,101 @@ def test_stop_failure_notice_error_exit_0(tmp_path, monkeypatch):
     monkeypatch.undo()
     strand_watch.main(_fail("rate_limit"), env, home, NOW + timedelta(minutes=1))
     assert len(_notices(state)) == 1  # failed attempt was not recorded as notified
+
+
+# --- Stop gate (done without report or push) ---------------------------------
+
+def _stop(cwd, active=False):
+    return json.dumps({"hook_event_name": "Stop", "cwd": str(cwd), "stop_hook_active": active})
+
+
+def _git(cwd, *args):
+    subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True,
+                   env={"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com",
+                        "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.com",
+                        "PATH": os.environ["PATH"], "HOME": str(cwd)})
+
+
+def _repo(tmp_path):
+    bare, work = tmp_path / "remote.git", tmp_path / "work"
+    bare.mkdir()
+    work.mkdir()
+    _git(bare, "init", "--bare", "-b", "main")
+    _git(work, "init", "-b", "main")
+    _git(work, "commit", "--allow-empty", "-m", "one")
+    _git(work, "remote", "add", "origin", str(bare))
+    _git(work, "push", "-u", "origin", "main")
+    return work
+
+
+def _report(state, st="done"):
+    from sf_status import events
+    events.append(state, "proj-a", {"kind": "report", "strand": "strang-a", "state": st, "text": "x"},
+                  NOW - timedelta(minutes=1))
+
+
+def test_stop_blocks_once_then_notice(tmp_path):
+    home, state, env = setup(tmp_path, ON)
+    repo = _repo(tmp_path)
+    _report(state)  # no report file yet
+    code, out = strand_watch.main(_stop(repo), env, home, NOW)
+    assert code == 0
+    block = json.loads(out)
+    assert block["decision"] == "block"
+    assert block["reason"].startswith("Done is reported, but: report file missing")
+    assert block["reason"].endswith("Write the report / push the branch, then stop again.")
+    assert _notices(state) == []
+    assert strand_watch.main(_stop(repo, True), env, home, NOW) == (0, "")
+    notices = _notices(state)
+    assert len(notices) == 1
+    assert notices[0]["level"] == "warning"
+    assert notices[0]["title"] == "strang-a: done without report or push"
+    assert "report file missing" in notices[0]["text"]
+    # same report again: neither block nor second notice
+    assert strand_watch.main(_stop(repo), env, home, NOW) == (0, "")
+    assert len(_notices(state)) == 1
+
+
+def test_stop_complete_work_passes(tmp_path):
+    home, state, env = setup(tmp_path, ON)
+    repo = _repo(tmp_path)
+    _report(state)
+    (state / "reports" / "proj-a").mkdir(parents=True)
+    (state / "reports" / "proj-a" / "strang-a.md").write_text("T DONE\n", encoding="utf-8")
+    assert strand_watch.main(_stop(repo), env, home, NOW) == (0, "")
+    assert _notices(state) == []
+
+
+def test_stop_not_done_no_check(tmp_path, monkeypatch):
+    from sf_status import done_gate
+    home, state, env = setup(tmp_path, ON)
+    _report(state, "running")
+
+    def boom(*a, **k):
+        raise AssertionError("git called")
+    monkeypatch.setattr(done_gate.subprocess, "run", boom)
+    assert strand_watch.main(_stop(tmp_path), env, home, NOW) == (0, "")
+    assert _notices(state) == []
+
+
+def test_stop_gate_error_fails_open(tmp_path, monkeypatch):
+    from sf_status import done_gate
+    home, state, env = setup(tmp_path, ON)
+    _report(state)
+
+    def boom(*a, **k):
+        raise subprocess.TimeoutExpired("git", 3)
+    monkeypatch.setattr(done_gate.subprocess, "run", boom)
+    assert strand_watch.main(_stop(tmp_path), env, home, NOW) == (0, "")
+    notices = _notices(state)
+    assert [n["title"] for n in notices] == ["strang-a: done check failed"]
+
+
+def test_chat_state_never_blocks(tmp_path):
+    home = tmp_path / "home"
+    (home / ".claude").mkdir(parents=True)
+    done = subprocess.run(
+        [sys.executable, str(ROOT / "hooks" / "chat_state.py")],
+        input=json.dumps({"hook_event_name": "Stop", "session_id": "s1", "cwd": str(tmp_path)}),
+        capture_output=True, text=True, env={**os.environ, "HOME": str(home)}, timeout=30)
+    assert done.stdout == ""

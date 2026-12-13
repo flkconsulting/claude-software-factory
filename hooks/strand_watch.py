@@ -13,7 +13,11 @@ name, times and counts, never prompts, commands or messages.
 On StopFailure with an API error kind in FAILURE_NOTICE it also appends one `notice`
 event per strand and error kind, at most every NOTICE_PAUSE_S.
 
-The hook writes nothing to stderr and, today, nothing to stdout, and always ends
+On Stop, when the strand's last report says `done` but the report file or the push
+is missing (sf_status.done_gate), it blocks once per report with a JSON decision on
+stdout; afterwards, or on a Git error, it only appends a notice (fail open).
+
+The hook writes nothing to stderr, stdout only for that block decision, and always ends
 with exit 0. Failures go to <SF_STATE_DIR>/strands/errors.log (time, event name,
 error class only).
 """
@@ -68,9 +72,42 @@ def _notify_failure(state_dir: Path, project: str, strand: str, rec: dict, now: 
     strand_files.mark_notified(state_dir, project, strand, error, now)
 
 
+def _gate_stop(state_dir: Path, project: str, strand: str, payload: dict, rec: dict, now: datetime) -> str:
+    """Stop: block "done" once per report when report file or push is missing; later only a notice."""
+    from sf_status import done_gate, events, strand_files
+
+    report = done_gate.last_own_report(state_dir, project, strand)
+    if report is None or report.get("state") != "done":
+        return ""
+    rtime = report.get("time")
+    gate = rec.get("gate") if isinstance(rec.get("gate"), dict) else {}
+    try:
+        cwd = payload.get("cwd")
+        found = done_gate.problems(state_dir, project, strand, Path(cwd) if isinstance(cwd, str) and cwd else Path.cwd())
+    except Exception:
+        events.append(state_dir, project, {
+            "kind": "notice", "strand": strand, "level": "warning",
+            "title": f"{strand}: done check failed",
+            "text": "The check for report file and push could not run; the strand was not held back."}, now)
+        return ""
+    if not found:
+        return ""
+    reasons = "; ".join(found)
+    if not payload.get("stop_hook_active") and gate.get("report_time") != rtime:
+        strand_files.set_gate(state_dir, project, strand, report_time=rtime)
+        return json.dumps({"decision": "block", "reason": f"Done is reported, but: {reasons}. "
+                           "Write the report / push the branch, then stop again."})
+    if gate.get("noticed") != rtime:
+        events.append(state_dir, project, {
+            "kind": "notice", "strand": strand, "level": "warning",
+            "title": f"{strand}: done without report or push", "text": reasons}, now)
+        strand_files.set_gate(state_dir, project, strand, report_time=rtime, noticed=rtime)
+    return ""
+
+
 def main(stdin_text: str, env: Mapping[str, str], home: Path, now: datetime) -> tuple[int, str]:
-    """Returns (exit code, stdout text); always (0, "") for now."""
-    state_dir, event = None, None
+    """Returns (exit code, stdout text); stdout is only ever the Stop block decision."""
+    state_dir, event, out = None, None, ""
     try:
         sys.path.insert(0, str(HERE))
         sys.path.insert(0, str(HERE.parent / "scripts"))
@@ -97,10 +134,13 @@ def main(stdin_text: str, env: Mapping[str, str], home: Path, now: datetime) -> 
         rec = strand_files.update(state_dir, project, strand, payload, now)
         if event == "StopFailure" and rec is not None:
             _notify_failure(state_dir, project, strand, rec, now)
+        if event == "Stop" and rec is not None:
+            out = _gate_stop(state_dir, project, strand, payload, rec, now)
     except Exception as exc:
         if state_dir is not None:
             _log_error(state_dir, event, exc, now)
-    return 0, ""
+        out = ""
+    return 0, out
 
 
 if __name__ == "__main__":

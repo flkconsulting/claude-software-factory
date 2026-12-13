@@ -1,0 +1,56 @@
+"""Checks behind the Stop hook's "done" gate: report file present and branch pushed.
+
+Standard library plus sf_status.events. Git runs in the strand's cwd with a timeout and
+never fetches; any Git trouble raises GateError (the hook then fails open).
+"""
+from __future__ import annotations
+
+import subprocess
+from pathlib import Path
+
+from sf_status import events
+
+
+class GateError(Exception):
+    pass
+
+
+def last_own_report(state_dir: Path, project: str, strand: str) -> dict | None:
+    items, _ = events.read(state_dir, project)
+    mine = [e for e in items if e.get("kind") == "report" and e.get("strand") == strand]
+    return mine[-1] if mine else None
+
+
+def _git(cwd: Path, timeout_s: float, *args: str) -> tuple[int, str]:
+    try:
+        done = subprocess.run(["git", *args], cwd=str(cwd), capture_output=True, text=True,
+                              timeout=timeout_s)
+    except (subprocess.TimeoutExpired, OSError) as exc:
+        raise GateError(f"git {args[0]}: {type(exc).__name__}") from exc
+    return done.returncode, done.stdout.strip()
+
+
+def problems(state_dir: Path, project: str, strand: str, cwd: Path,
+             timeout_s: float = 3.0) -> list[str]:
+    out: list[str] = []
+    rel = f"reports/{project}/{strand}.md"
+    try:
+        text = (Path(state_dir) / rel).read_text(encoding="utf-8", errors="replace")
+    except FileNotFoundError:
+        out.append(f"report file missing: {rel}")
+    except OSError as exc:
+        raise GateError(f"report file: {type(exc).__name__}") from exc
+    else:
+        first = text.splitlines()[0] if text.splitlines() else ""
+        if not first.endswith(" DONE"):
+            out.append('first line of the report does not end with " DONE"')
+
+    code, head = _git(cwd, timeout_s, "rev-parse", "HEAD")
+    if code != 0:
+        raise GateError("git rev-parse HEAD failed")
+    code, upstream = _git(cwd, timeout_s, "rev-parse", "@{u}")
+    if code != 0:
+        out.append("branch has no upstream")
+    elif upstream != head:
+        out.append("branch not pushed: HEAD differs from @{u}")
+    return out
