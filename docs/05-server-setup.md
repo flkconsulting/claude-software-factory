@@ -394,6 +394,40 @@ One short call of the page model per content change or per `write_minutes` (hear
 
 Remove `page.slug` (or the whole `page` section). From the next `run` there are no `claude` calls for the page. `<state-dir>/page/` stays; delete it if you do not need it. The page itself stays in your Claude account until you delete the artifact there.
 
+## Strand view
+
+An optional view of what each strand is doing right now, on all servers: state, current tool, helper agents, context, cost, memory and a lane of the last hour. It is off until the switch is set; the supervisor, the board and the old page view work without it.
+
+Switch, a section of `~/.claude/software-factory.json` (a sibling of `server`; a missing section or a value that is not a boolean means off):
+
+```json
+"strand_view": {"enabled": true}
+```
+
+Set it on `server-a` and on `server-b` (each server reads its own file), then run `sf-status page update` on `server-a` so the page gets the new template.
+
+### What is recorded
+
+- **Launch.** `sf-status launch` starts every new strand with `SF_PROJECT`, `SF_STRAND` and `SF_STATE_DIR` in its environment and with `--settings` that sets the status line `sf-status statusline` (refresh every 30 s). Strands started before the update have no such environment and stay unseen. The folder of a strand must be trusted in Claude Code beforehand (otherwise there are no hooks and no status line).
+- **Hook.** `hooks/strand_watch.py` (plugin hook) listens to `PreToolUse`, `PostToolUse`, `Stop`, `SubagentStart`, `SubagentStop`, `StopFailure` and `Notification` (`permission_prompt`). It writes one small file per strand, `<state-dir>/strands/<project>/<strand>.json`: tool name, short target (file name without path, agent type or `Tests`), times, counts, helper agents and the numbers of the status line (context %, cost, rate limits). Never prompts, commands, file contents or messages. Without the three variables, with an invalid id or with the switch off, the hook and the status line do nothing. The hook always ends with exit 0 and writes nothing to the terminal; its own errors go to `<state-dir>/strands/errors.log` (event name and error class only). A helper agent that never reports its end drops out after 30 minutes or when its strand stops.
+- **Collector.** `sf-status run` joins the strand files of this server with the part picked up from the workbench (`export` now carries `machine`) and writes `<state-dir>/machines.json`: per host memory, load, strands (state, tool, lane, helpers, context, cost) and the subscription limits. Status line numbers older than 10 minutes are not shown; "System and other" on the page is memory that no strand uses. A workbench with an older Factory delivers no `machine`: it shows "keine Daten", the rest is unchanged.
+
+### Looking at it
+
+- Terminal: `sf-status maschinen` prints one block per host and one line per strand, helpers indented; `--json` prints `machines.json` as it is. Without a file (switch off or no run yet) it prints a hint and exits 1.
+- Page: the new view (hosts, strands, detail window with the trace) appears when `board/machines` exists; without it the page shows the previous view, no error. `board/machines` follows a coarse change (hosts, strands, states, tools, helper count, memory in half GB) at most every 6 minutes (360 s); lane, times, context, cost and load are written along but never trigger a write. The heartbeat keeps `board/state` and `board/machines` fresh.
+
+### What it also does
+
+- **Abort notice.** On `StopFailure` with `rate_limit`, `billing_error` or `server_error` the hook appends a `notice` (level `warning`), at most one per strand and error kind in 30 minutes.
+- **Done gate.** On `Stop`, when the last report of the strand says `done` but the report file or the push (compared with `@{u}`) is missing, the hook blocks the stop once per report with a reason. The second time, or when Git does not answer in time, it only appends a notice and lets the strand stop (fail open). No upstream counts as "not pushed". Only `strand_watch.py` blocks; the chat hook `chat_state.py` never does.
+- **Probe.** Before building this, a test strand showed that the hooks (also those of helper agents, with `agent_id`) and the status line run unobserved, without anyone attending. `StopFailure` could not be provoked; it is covered by tests and the Claude Code documentation only.
+- **Cost.** About 0.0045 USD per write run of the page model (Haiku, list price); the throttle of 6 minutes keeps it at roughly 10 runs per hour at most.
+
+### Way back
+
+Set `"strand_view": {"enabled": false}` (or remove the section) on each server: hooks and status line then write nothing and the done gate and abort notices stop. Existing files under `<state-dir>/strands/` and `machines.json` can be deleted by hand; the page falls back to its previous view once `board/machines` is no longer written. Strands need not be restarted.
+
 ## Local steps
 
 Some steps cannot run on the server, for example building and installing a VS Code extension. A strand announces such a step, a chat session on your laptop runs it and reports the result back. The server never sends command text: the request carries only the step name, and the local session runs only what the project's `AGENTS.md` lists for that step.

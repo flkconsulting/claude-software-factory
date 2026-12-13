@@ -71,7 +71,7 @@ Variant B (Stage 2) runs longer work on a dedicated server: strands in tmux, a c
 | Skill `humanize-de` | Removes AI traces from German text (website, LinkedIn, letters) with few targeted edits: twelve patterns, a threshold below which the text comes back unchanged, and untouchable claims, headings and lists | `skills/humanize-de/` |
 | Skill `security-check` | Security check of a project in two stages (`quick` for releases, `deep` on request) with a project profile, a findings store and run comparison; tools are not shipped and are approved per project | `skills/security-check/` |
 | Templates | Global and project instructions, planning folder, rules (model choice, session handover, briefing, final report, structured questions) | `templates/` |
-| `sf-status` | Server state, status board, wake triggers, supervisor run, strand launch and answers, optional workbench (second server, see [the server setup](docs/05-server-setup.md#workbench-second-server)) (variant B) | `scripts/bin/sf-status`, `scripts/sf_status/` |
+| `sf-status` | Server state, status board, wake triggers, supervisor run, strand launch and answers, optional workbench (second server, see [the server setup](docs/05-server-setup.md#workbench-second-server)) (variant B); `sf-status maschinen` shows memory, load and strands per server (strand view) | `scripts/bin/sf-status`, `scripts/sf_status/` |
 | Heavy-run limiter | Runs a heavy command only while one of N slots is free and enough memory is available (variant B) | `scripts/heavy-run.sh` |
 | Server templates | Supervisor task, wave plan, strand start file, watcher, cron line, deny list (variant B) | `templates/server/` |
 | Local-step watcher | Polls the server over ssh and wakes the local chat session when a strand announces a step that must run locally (variant B) | `scripts/local-watch.sh` |
@@ -248,6 +248,10 @@ PYTHONPATH=scripts python3 -m sf_status watch act --key "<key from watch snapsho
 ## Phone page
 
 An optional page for the phone (a private Claude artifact with a German UI) shows strands, questions, tasks, notices, image reviews and approvals of a server and takes your answers. It is off until `page.slug` is set in `~/.claude/software-factory.json`. Create it with `sf-status page init`, write the printed slug into the `page` section and, on a server whose page already holds answers, run `sf-status page baseline` once before the first `run`. After an update of the Factory, `sf-status page update` brings a new page template onto the existing page. Answers become ordinary events (`source: page`); the first decision wins, as in the terminal and the Watcher. Setup, settings, schema, security and cost: [the server setup](docs/05-server-setup.md#phone-page).
+
+### Strand view (optional)
+
+With `"strand_view": {"enabled": true}` in `~/.claude/software-factory.json`, launched strands record what they do (hook `strand_watch.py`, status line `sf-status statusline`; numbers and tool names only, no content). `sf-status maschinen` prints memory, load, strands and helper agents per server; the phone page shows the same with a trace per strand. The hook also reports aborts (rate limit, billing, server error) as notices and holds back a `done` strand whose report file or push is missing. Switch it off with `enabled: false`. Setup, files and way back: [the server setup](docs/05-server-setup.md#strand-view).
 
 ## Documentation
 

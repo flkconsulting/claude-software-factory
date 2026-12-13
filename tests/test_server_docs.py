@@ -179,3 +179,11 @@ def test_planning_templates_mention_mirror_and_xl():
 def test_devops_doc_project_add_has_no_source_flags():
     text = (ROOT / "docs" / "05-server-setup.md").read_text(encoding="utf-8")
     assert "possible with `project add`" not in text
+
+
+def test_doc_has_strand_view_section():
+    text = _doc()
+    section = text.split("## Strand view", 1)[1].split("\n## ", 1)[0]
+    for needle in ('"strand_view": {"enabled": true}', "strands/<project>/<strand>.json", "machines.json",
+                   "sf-status maschinen", "--settings", "sf-status page update", "360 s", "enabled\": false"):
+        assert needle in section, needle
