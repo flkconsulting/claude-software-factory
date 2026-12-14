@@ -145,11 +145,18 @@ def pull(project, settings, client, state_dir: Path, now: datetime, force: bool 
     items = good
     iterations = client.iterations()
 
-    states = load_factory_states(state_dir, project.name)
-    store = _store(state_dir, project.name)
-    if not store.exists():
-        _atomic(store, json.dumps({"states": {}}, indent=2) + "\n")
-    rows = [devops_map.to_ticket(i, states.get(f"T-{i['id']}"), settings) for i in items]
+    if settings.own_org:  # no factory-state file: the board state is the only truth
+        for item in items:
+            hint = devops_map.unknown_state(item, settings)
+            if hint:
+                notes.append(hint)
+        rows = [devops_map.to_ticket(i, None, settings) for i in items]
+    else:
+        states = load_factory_states(state_dir, project.name)
+        store = _store(state_dir, project.name)
+        if not store.exists():
+            _atomic(store, json.dumps({"states": {}}, indent=2) + "\n")
+        rows = [devops_map.to_ticket(i, states.get(f"T-{i['id']}"), settings) for i in items]
     rows.sort(key=lambda t: int(t.nr[2:]))
     table = devops_map.tickets_table(rows)
     changed = False

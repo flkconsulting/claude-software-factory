@@ -6,7 +6,7 @@ import pytest
 
 from sf_status import checks, devops_cli, devops_map, devops_pull, planning, projects
 from sf_status.devops_client import DevopsError
-from sf_status.devops_settings import DevopsSettings
+from sf_status.devops_settings import OWN_ORG_RANK_MAP, OWN_ORG_STATE_MAP, DevopsSettings
 
 NOW = datetime(2026, 12, 12, 10, 0, tzinfo=timezone.utc)
 
@@ -240,3 +240,108 @@ def test_deleted_mirrored_item_is_skipped_not_fatal(tmp_path, proj):
     devops_pull.pull(p, s, FakeClient([1, 2], [wi(1), wi(2)]), state, NOW)
     r = devops_pull.pull(p, s, FakeClient([1], [wi(1)]), state, NOW.replace(hour=11))  # item 2 gone in Boards
     assert r.tickets == 1 and "T-2" not in (pdir / "TICKETS.md").read_text()
+
+
+# --- own-org (SF-1, SF-3, SF-6, SF-8) ---
+def own(tmp_path, **kw):
+    return settings(tmp_path, mode="own-org", tag="", source_label="Team A",
+                    state_map=dict(OWN_ORG_STATE_MAP), rank_map=OWN_ORG_RANK_MAP, **kw)
+
+
+def own_wi(i, state="New", **fields):
+    f = {"System.WorkItemType": "User Story", "System.State": state, "System.Title": f"Ticket {i}",
+         "System.CreatedDate": "2026-12-01T09:00:00Z", "Microsoft.VSTS.Common.Priority": 2,
+         "System.IterationPath": "proj-a\\V4"}
+    f.update(fields)
+    return {"id": i, "fields": f}
+
+
+def test_own_org_item_ohne_tag_im_spiegel(tmp_path, proj):
+    p, state, pdir = proj
+    r = devops_pull.pull(p, own(tmp_path), FakeClient([5], [own_wi(5, "Assessed", **{"System.Tags": ""})]), state, NOW)
+    rows = planning.parse_tickets((pdir / "TICKETS.md").read_text()).rows
+    assert r.tickets == 1 and [(t.nr, t.state, t.version, t.source) for t in rows] == [
+        ("T-5", "assessed", "V4", "Team A")]
+
+
+def test_own_org_liest_keinen_speicher(tmp_path, proj):
+    p, state, pdir = proj
+    (state / "devops").mkdir()
+    store = state / "devops" / "proj-a.json"
+    store.write_text(json.dumps({"states": {"T-5": "shipped"}}))
+    before = store.read_bytes()
+    devops_pull.pull(p, own(tmp_path), FakeClient([5], [own_wi(5, "In Progress")]), state, NOW)
+    rows = planning.parse_tickets((pdir / "TICKETS.md").read_text()).rows
+    assert rows[0].state == "in-progress" and store.read_bytes() == before
+
+
+def test_own_org_schreibt_keinen_speicher(tmp_path, proj):
+    p, state, _ = proj
+    devops_pull.pull(p, own(tmp_path), FakeClient([5], [own_wi(5)]), state, NOW)
+    assert not (state / "devops" / "proj-a.json").exists()
+
+
+def test_own_org_unbekannter_zustand_hinweis_einmal(tmp_path, proj):
+    p, state, pdir = proj
+    r = devops_pull.pull(p, own(tmp_path), FakeClient([5, 6], [own_wi(5, "Active"), own_wi(6)]), state, NOW)
+    assert r.notes == ["T-5: Zustand Active unbekannt"]
+    assert planning.parse_tickets((pdir / "TICKETS.md").read_text()).rows[0].state == "new"
+
+
+def test_customer_ohne_unknown_state_hinweis(tmp_path, proj):
+    p, state, _ = proj
+    r = devops_pull.pull(p, settings(tmp_path, state_map={}), FakeClient([1], [wi(1)]), state, NOW)
+    assert r.notes == []
+
+
+def test_spiegel_nach_plandir(tmp_path):
+    folder = tmp_path / "repo2"
+    (folder / ".plan-docs").mkdir(parents=True)
+    state = tmp_path / "state"
+    state.mkdir()
+    p = projects.Project(name="proj-a", title="A", folder=str(folder), ticket_source="azure-devops",
+                         wave_plan=".plan-docs/wave-plan.md")
+    (folder / ".plan-docs" / "RELEASES.md").write_text(
+        "# Releases\n\n## Versions\n\n| version | line | state | train | notes |\n| --- | --- | --- | --- | --- |\n"
+        "| 1.3.0 | main | released | 2026-11-01 |  |\n\n## Deliveries\n\n| customer | version | planned | done | notes |\n"
+        "| --- | --- | --- | --- | --- |\n| customer A | 1.3.0 | 2026-11-02 | 2026-11-03 | ok |\n")
+    its = [{"name": "1.3.0", "path": "\\proj-a\\Iteration\\1.3.0"}]
+    devops_pull.pull(p, own(tmp_path), FakeClient([5], [own_wi(5)], iterations=its), state, NOW)
+    assert (folder / ".plan-docs" / "TICKETS.md").exists() and not (folder / "planning").exists()
+    rel = planning.parse_releases((folder / ".plan-docs" / "RELEASES.md").read_text())
+    assert rel.versions[0].state == "released" and rel.deliveries[0].customer == "customer A"
+
+
+def test_own_org_handaenderung_exit_3(tmp_path, proj):
+    p, state, pdir = proj
+    s = own(tmp_path)
+    devops_pull.pull(p, s, FakeClient([5], [own_wi(5)]), state, NOW)
+    path = pdir / "TICKETS.md"
+    edited = path.read_text() + "| T-99 | 2026-12-02 | bug | high | | new | | Hand | von Hand |\n"
+    path.write_text(edited)
+    c = FakeClient([5], [own_wi(5)])
+    r = devops_pull.pull(p, s, c, state, NOW)
+    assert "hand-edit" in r.notes and path.read_text() == edited and c.calls == []
+
+
+def test_own_org_force_ueberschreibt(tmp_path, proj):
+    p, state, pdir = proj
+    s = own(tmp_path)
+    devops_pull.pull(p, s, FakeClient([5], [own_wi(5)]), state, NOW)
+    path = pdir / "TICKETS.md"
+    path.write_text(path.read_text() + "| T-99 | 2026-12-02 | bug | high | | new | | Hand | von Hand |\n")
+    r = devops_pull.pull(p, s, FakeClient([5], [own_wi(5)]), state, NOW, force=True)
+    assert "hand-edit" in r.notes and r.changed and "T-99" not in path.read_text()
+
+
+def test_customer_pull_bytegleich(tmp_path, proj):
+    """Same input as test_pull_writes_same_table_checks_accept; mode customer is the default."""
+    p, state, pdir = proj
+    c = FakeClient([1, 2], [wi(1), wi(2)],
+                   comments={1: [{"text": "Aufwand: M Agenten der FLK", "createdDate": "1"}]})
+    devops_pull.pull(p, settings(tmp_path), c, state, NOW)
+    rows = [devops_map.to_ticket(i, None, settings(tmp_path)) for i in
+            [{**wi(1), "comments": c.comments(1)}, {**wi(2), "comments": []}]]
+    expected = devops_map.render_tickets(rows, "2026-12-12T10:00:00Z")
+    assert (pdir / "TICKETS.md").read_text() == expected
+    assert json.loads((state / "devops" / "proj-a.json").read_text()) == {"states": {}}
