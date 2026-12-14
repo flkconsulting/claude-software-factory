@@ -48,9 +48,15 @@ def add_parser(sub) -> None:
     pl = ds.add_parser("pull", help="mirror tickets and versions into planning/TICKETS.md and RELEASES.md")
     pl.add_argument("--project", required=True)
     pl.add_argument("--force", action="store_true", help="overwrite a hand-edited TICKETS.md")
-    st = ds.add_parser("state", help="record a factory state of a ticket (local store only, Boards stays untouched)")
+    cr = ds.add_parser("create", help="own-org only: create a Bug or User Story in state New, prints T-<id>")
+    cr.add_argument("--project", required=True)
+    cr.add_argument("--kind", required=True, choices=["bug", "feature"])
+    cr.add_argument("--title", required=True)
+    cr.add_argument("--source", default=None)
+    st = ds.add_parser("state", help="record a factory state of a ticket (customer: local store only; "
+                                     "own-org: in-progress | in-train on the board)")
     st.add_argument("nr", help="ticket number T-<id>")
-    st.add_argument("state", help="in-progress | in-train | shipped")
+    st.add_argument("state", help="in-progress | in-train | shipped (own-org: only in-progress | in-train)")
     st.add_argument("--project", required=True)
     cm = ds.add_parser("comment", help="post an assessment (understanding, approach, risks, effort) as a new comment")
     cm.add_argument("nr", help="ticket number T-<id>")
@@ -165,7 +171,9 @@ def comment_project(cfg, project, nr: str, path: str, client_factory=None) -> in
     except ValueError as e:
         print(f"sf-status: {e}", file=sys.stderr)
         return 2
-    reasons = devops_guard.check_assessment(text, settings.language) + devops_guard.check_internals(text)
+    reasons = devops_guard.check_assessment(text, settings.language)
+    if not settings.own_org:  # own-org: no customer in the loop, D-/Q-/F- numbers are fine
+        reasons += devops_guard.check_internals(text)
     if reasons:
         print("sf-status: comment rejected, nothing sent:", file=sys.stderr)
         for r in reasons:
@@ -177,6 +185,54 @@ def comment_project(cfg, project, nr: str, path: str, client_factory=None) -> in
         print(f"sf-status: devops comment failed: {e}", file=sys.stderr)
         return 1
     print(f"commented on {nr}")
+    return 0
+
+
+OWN_ORG_STATES = {"in-progress": "In Progress", "in-train": "In Train"}
+
+
+def create_project(cfg, project, args, client_factory=None) -> int:
+    """Create an item (own-org only): 0 created (prints T-<id>), 1 network/API, 2 usage/settings."""
+    from .devops_client import DevopsError
+    try:
+        settings = _settings_of(project)
+    except ValueError as e:
+        print(f"sf-status: {e}", file=sys.stderr)
+        return 2
+    if not settings.own_org:
+        print("sf-status: devops create works only with mode own-org", file=sys.stderr)
+        return 2
+    try:
+        new_id = (client_factory or _client_for)(settings).create_item(args.kind, args.title, args.source)
+    except DevopsError as e:
+        print(f"sf-status: devops create failed: {e}", file=sys.stderr)
+        return 1
+    print(f"T-{new_id}")
+    return 0
+
+
+def own_org_state(project, nr: str, state: str, client_factory=None) -> int | None:
+    """own-org `state`: 0 set, 1 network/API, 2 usage. None when the project is not own-org (customer path)."""
+    import re
+    from .devops_client import DevopsError
+    try:
+        settings = _settings_of(project)
+    except ValueError as e:
+        print(f"sf-status: {e}", file=sys.stderr)
+        return 2
+    if not settings.own_org:
+        return None
+    m = re.fullmatch(r"T-(\d+)", nr or "")
+    if m is None or state not in OWN_ORG_STATES:
+        print("sf-status: own-org accepts a ticket T-<id> and only the states in-progress or in-train",
+              file=sys.stderr)
+        return 2
+    try:
+        (client_factory or _client_for)(settings).set_state(int(m.group(1)), OWN_ORG_STATES[state])
+    except DevopsError as e:
+        print(f"sf-status: devops state failed: {e}", file=sys.stderr)
+        return 1
+    print(f"{nr}: {state}")
     return 0
 
 
@@ -303,9 +359,16 @@ def run(args) -> int:
     if args.devops_command == "pr":
         project = _find_mirror_project(cfg, args.project)
         return 2 if project is None else pr_project(cfg, project, args)
+    if args.devops_command == "create":
+        project = _find_mirror_project(cfg, args.project)
+        return 2 if project is None else create_project(cfg, project, args)
     if args.devops_command == "state":
-        if _find_mirror_project(cfg, args.project) is None:
+        project = _find_mirror_project(cfg, args.project)
+        if project is None:
             return 2
+        done = own_org_state(project, args.nr, args.state)
+        if done is not None:
+            return done
         try:
             devops_pull.set_factory_state(cfg.state_dir, args.project, args.nr, args.state)
         except ValueError as e:
