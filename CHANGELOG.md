@@ -4,6 +4,8 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+## [0.18.0]
+
 ### Added
 - Azure DevOps mode `own-org` (project setting `mode`, default `customer` unchanged; template `templates/server/devops-project-own-org.json`): pull mirrors all User Stories and Bugs with the board states 1:1 and no store of our own. New `sf-status devops create` (Bug or User Story in state New); `devops state` sets `In Progress` or `In Train` on the board; `devops comment` as before. Never written: iteration path, other states, other fields. The notice `devops-assess-waiting` says "was created" instead of "was tagged". Setup and board rights: `docs/05-server-setup.md`, section "Mode own-org".
 
