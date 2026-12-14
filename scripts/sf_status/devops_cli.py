@@ -217,8 +217,12 @@ def own_org_state(project, nr: str, state: str, client_factory=None) -> int | No
     from .devops_client import DevopsError
     try:
         settings = _settings_of(project)
-    except ValueError:  # customer `state` never needed settings; keep it working without them
-        return None
+    except ValueError as e:
+        raw = getattr(project, "devops", None)
+        if isinstance(raw, dict) and raw.get("mode") == "own-org":  # never fall back to the local store
+            print(f"sf-status: {e}", file=sys.stderr)
+            return 2
+        return None  # customer `state` never needed settings; keep it working without them
     if not settings.own_org:
         return None
     m = re.fullmatch(r"T-(\d+)", nr or "")

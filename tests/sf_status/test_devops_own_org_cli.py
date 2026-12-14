@@ -153,3 +153,15 @@ def test_state_own_org_nr_ungueltig_exit_2(tmp_path, monkeypatch):
     assert state_cmd("5", "in-train") == 2
     assert state_cmd("T-x", "in-train") == 2
     assert client.calls == [] and not (state / "devops").exists()
+
+
+def test_state_own_org_ungueltige_einstellungen_exit_2(tmp_path, monkeypatch, capsys):
+    client, state = setup(tmp_path, monkeypatch)
+    def bad(project):
+        raise ValueError("devops credential file mode must be 600")
+    monkeypatch.setattr(devops_cli, "_settings_of", bad)
+    monkeypatch.setattr(devops_cli, "_find_mirror_project",
+                        lambda cfg, name: SimpleNamespace(name=name, devops={"mode": "own-org"}))
+    assert state_cmd("T-5", "in-progress") == 2
+    assert "credential" in capsys.readouterr().err
+    assert client.calls == [] and not (state / "devops").exists()
