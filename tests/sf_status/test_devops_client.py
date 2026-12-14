@@ -100,7 +100,8 @@ def test_no_field_write_anywhere(tmp_path):
         assert call["method"] in ("GET", "POST") or (call["method"] == "PATCH" and "/pullrequests/" in call["url"])
         if "/wit/workitems" in call["url"].lower():
             assert call["method"] == "GET" or (call["method"] == "POST" and "/comments?" in call["url"])
-    assert not [m for m in dir(DevopsClient) if not m.startswith("_") and ("field" in m or "set_" in m or "update" in m)]
+    assert not [m for m in dir(DevopsClient) if not m.startswith("_") and ("field" in m or "set_" in m or "update" in m)
+                    and m not in ("set_state",)]  # own-org only, covered by test_set_state_*
 
 
 def test_publish_pr_patches_pr_only_draft_false(tmp_path):
@@ -252,3 +253,76 @@ def test_create_pr_sends_work_item_refs(tmp_path):
     t = FakeTransport({"pullRequestId": 3})
     client(tmp_path, t).create_pr("feat/x", "t", "b", True)
     assert "workItemRefs" not in json.loads(t.calls[0]["body"])
+
+
+def own(tmp_path, transport, **kw):
+    return client(tmp_path, transport, mode="own-org", **kw)
+
+
+def test_own_org_query_ohne_tag(tmp_path):
+    q = own(tmp_path, FakeTransport(), tag="FLK-x").item_query()
+    assert q == ("SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = @project "
+                 "AND [System.WorkItemType] IN ('User Story','Bug') ORDER BY [System.Id]")
+    assert "Tags" not in q and "FLK-x" not in q
+
+
+def test_customer_query_unveraendert(tmp_path):
+    c = client(tmp_path, FakeTransport())
+    assert c.item_query() == c.tag_query()
+
+
+def test_create_item_bug_pfad_und_patch(tmp_path):
+    t = FakeTransport({"id": 77})
+    assert own(tmp_path, t).create_item("bug", "Titel A", "Kunde A") == 77
+    c = t.calls[0]
+    assert c["method"] == "POST" and "/wit/workitems/$Bug?" in c["url"]
+    assert c["headers"]["Content-Type"] == "application/json-patch+json"
+    assert json.loads(c["body"]) == [{"op": "add", "path": "/fields/System.Title", "value": "Titel A"},
+                                     {"op": "add", "path": "/fields/Custom.Quelle", "value": "Kunde A"}]
+    t = FakeTransport({"id": 78})
+    assert own(tmp_path, t).create_item("feature", "T", None) == 78
+    assert "/wit/workitems/$User%20Story?" in t.calls[0]["url"]
+    body = json.loads(t.calls[0]["body"])
+    assert [o["path"] for o in body] == ["/fields/System.Title"]
+    with pytest.raises(ValueError):
+        own(tmp_path, FakeTransport()).create_item("epic", "T", None)
+
+
+def test_create_item_customer_verweigert(tmp_path):
+    t = FakeTransport()
+    with pytest.raises(DevopsError):
+        client(tmp_path, t).create_item("bug", "T", None)
+    assert t.calls == []
+
+
+def test_create_kein_wiederholen_bei_timeout(tmp_path):
+    t = FakeTransport(TimeoutError(), (200, b'{"id": 1}'))
+    with pytest.raises(DevopsError, match="Anlegen unklar, Board pr\u00fcfen"):
+        own(tmp_path, t).create_item("bug", "T", None)
+    assert len(t.calls) == 1
+
+
+def test_set_state_nur_zwei_zustaende(tmp_path):
+    for bad in ("New", "Planned", "Shipped", "Deferred", "Rejected", "in progress", ""):
+        t = FakeTransport()
+        with pytest.raises(ValueError):
+            own(tmp_path, t).set_state(5, bad)
+        assert t.calls == []
+    t = FakeTransport()
+    with pytest.raises(DevopsError):
+        client(tmp_path, t).set_state(5, "In Progress")
+    assert t.calls == []
+    for ok in ("In Progress", "In Train"):
+        t = FakeTransport({"id": 5})
+        assert own(tmp_path, t).set_state(5, ok) is None
+        assert len(t.calls) == 1
+
+
+def test_set_state_patch_nur_state(tmp_path):
+    t = FakeTransport({"id": 5})
+    own(tmp_path, t).set_state(5, "In Train")
+    c = t.calls[0]
+    assert c["method"] == "PATCH" and "/wit/workitems/5?" in c["url"]
+    assert c["headers"]["Content-Type"] == "application/json-patch+json"
+    assert json.loads(c["body"]) == [{"op": "add", "path": "/fields/System.State", "value": "In Train"}]
+    assert b"IterationPath" not in c["body"]

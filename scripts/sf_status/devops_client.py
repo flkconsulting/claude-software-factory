@@ -1,4 +1,6 @@
 """Azure DevOps REST adapter (urllib only). Writes only: new comment, PR create/publish, thread reply.
+Own-org mode adds exactly two more writes: create a work item (state left to the board) and set
+System.State to "In Progress" or "In Train". Never IterationPath, never other states or fields.
 
 Errors name method, path and HTTP status only; no header, token or body ever lands in a message.
 """
@@ -88,7 +90,8 @@ class DevopsClient:
             return "Basic " + base64.b64encode(f":{secret}".encode()).decode()
         return f"Bearer {secret}"
 
-    def _call(self, method: str, url: str, payload=None, retry_timeout: bool | None = None):
+    def _call(self, method: str, url: str, payload=None, retry_timeout: bool | None = None,
+              content_type: str = "application/json"):
         """A timeout is retried only when repeating is harmless: GET, PUT and read-only POSTs (retry_timeout=True)."""
         if retry_timeout is None:
             retry_timeout = method in ("GET", "PUT")
@@ -97,7 +100,7 @@ class DevopsClient:
         body = None if payload is None else json.dumps(payload).encode()
         headers = {"Authorization": self._auth(), "Accept": "application/json"}
         if body is not None:
-            headers["Content-Type"] = "application/json"
+            headers["Content-Type"] = content_type
         attempt = 0
         while True:
             try:
@@ -132,13 +135,19 @@ class DevopsClient:
         return f"git/repositories/{_quote(self.s.repo)}/{tail}"
 
     # --- work items (read) and comments (new only) ---
+    def item_query(self) -> str:
+        if self.s.own_org:
+            return ("SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = @project "
+                    "AND [System.WorkItemType] IN ('User Story','Bug') ORDER BY [System.Id]")
+        return self.tag_query()
+
     def tag_query(self) -> str:
         return ("SELECT [System.Id] FROM WorkItems WHERE "
                 f"[System.TeamProject] = '{_wiql_text(self.s.project)}' "
                 f"AND [System.Tags] CONTAINS '{_wiql_text(self.s.tag)}' ORDER BY [System.Id]")
 
     def wiql(self, query: str | None = None) -> list[int]:
-        got = self._call("POST", self._url("wit/wiql"), {"query": query or self.tag_query()},
+        got = self._call("POST", self._url("wit/wiql"), {"query": query or self.item_query()},
                          retry_timeout=True)
         return [int(w["id"]) for w in got.get("workItems", [])]
 
@@ -160,6 +169,35 @@ class DevopsClient:
         if root:
             walk(root)
         return flat
+
+    def create_item(self, kind: str, title: str, source: str | None) -> int:
+        """Own-org only. POST is never repeated: after a timeout the item may exist."""
+        if not self.s.own_org:
+            raise DevopsError("create_item is only allowed in own-org mode")
+        wtype = {"bug": "$Bug", "feature": "$User Story"}.get(kind)
+        if wtype is None:
+            raise ValueError("kind must be bug or feature")
+        ops = [{"op": "add", "path": "/fields/System.Title", "value": title}]
+        if source:
+            ops.append({"op": "add", "path": "/fields/Custom.Quelle", "value": source})
+        try:
+            got = self._call("POST", self._url(f"wit/workitems/{_quote(wtype).replace('%24', '$')}"), ops,
+                             retry_timeout=False, content_type="application/json-patch+json")
+        except DevopsError as e:
+            if "timed out" in str(e):
+                raise DevopsError("POST wit/workitems: Anlegen unklar, Board pr\u00fcfen") from None
+            raise
+        return int(got["id"])
+
+    def set_state(self, item_id: int, state: str) -> None:
+        """Own-org only; only In Progress / In Train. The one field write besides create."""
+        if state not in ("In Progress", "In Train"):
+            raise ValueError("state must be 'In Progress' or 'In Train'")
+        if not self.s.own_org:
+            raise DevopsError("set_state is only allowed in own-org mode")
+        self._call("PATCH", self._url(f"wit/workitems/{int(item_id)}"),
+                   [{"op": "add", "path": "/fields/System.State", "value": state}],
+                   retry_timeout=False, content_type="application/json-patch+json")
 
     def add_comment(self, wid: int, html: str) -> int:
         got = self._call("POST", self._url(f"wit/workItems/{int(wid)}/comments", COMMENTS_API_VERSION), {"text": html})
