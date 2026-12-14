@@ -257,10 +257,11 @@ def devops_findings(project: Project, settings, mirror_notes: list[str], today: 
         out.append(Finding("devops/pull-failed", "devops-pull-failed", "warning", f"{name}: devops pull failing",
                            f"{name}: the last {FAILED_RUNS} Azure DevOps pulls failed. "
                            "Check the access and the network; see run.log."))
+    arrived = "was created in Azure DevOps" if getattr(settings, "own_org", False) else "was tagged in Azure DevOps"
     for nr in waiting:
         out.append(Finding(f"devops/assess-waiting/{nr}", "devops-assess-waiting", "info",
                            f"{name}: {nr} waits for assessment",
-                           f"{name}: {nr} was tagged in Azure DevOps and has no assessment yet. "
+                           f"{name}: {nr} {arrived} and has no assessment yet. "
                            "Start an assessment strand; it posts the result with sf-status devops comment."))
     return out
 

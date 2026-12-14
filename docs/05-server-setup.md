@@ -601,6 +601,20 @@ The cron run (`sf-status run`) pulls every `azure-devops` project every `interva
 - **Hand edit:** a mirrored `TICKETS.md` that was changed by hand is not overwritten. Pull writes nothing and exits 3 until `--force` is given. The board shows the notice `devops-hand-edit`.
 - Exit codes of `devops pull`: 0 ok, 1 network or API error, 2 settings or project problem, 3 hand edit.
 
+### Mode own-org
+
+Setting `mode` (default `customer`; the only other value is `own-org`, anything else is a settings error, exit 2). Use `own-org` when the Azure DevOps project is our own organisation and its board is the single source of truth for tickets. Start from `templates/server/devops-project-own-org.json` (`auth` `service-principal`; `customer_reviewer` and `tag` are not needed).
+
+What changes against `customer`:
+
+- **All items:** pull mirrors every User Story and Bug of the project, not only tagged ones. There is no store of our own: `<state_dir>/devops/<project>.json` is neither read nor written, `TICKETS.md` is a mirror of the board.
+- **States 1:1:** New `new`, Assessed `assessed`, Planned `planned`, In Progress `in-progress`, In Train `in-train`, Shipped `shipped`, Deferred `deferred`, Rejected `rejected`. A board state not in this table gives a pull note and the ticket is mirrored as `new`.
+- **Rank** from Priority: bug 1 `critical`, 2 `high`, 3 `normal`; feature 2 `high`, 3 `normal`, 4 `low`. **Fields:** source from `Custom.Quelle` (else `source_label`), effort from `Custom.Aufwand` (S, M, L), summary is the title without cutting. **Version** is the last part of the iteration path if it reads `X.Y.Z`, `X.Y` or `Vn`.
+- **Writes**, and only these: `sf-status devops create --project <p> --kind bug|feature --title <text> [--source <text>]` creates a Bug or User Story in state New and prints `T-<id>` (a lost answer is never retried: "check the board", exit 1); `sf-status devops state T-<id> in-progress|in-train --project <p>` sets the board state (any other state exits 2 before any network call); `sf-status devops comment` posts an assessment as before. The factory never writes the iteration path, any other state or any other field after creating. The sentence "never changes fields" above holds for mode `customer` only.
+- Commands other than `hook` still need role `main`. A hand-edited `TICKETS.md` is not overwritten (exit 3, `--force` overrides), as in `customer`.
+
+Rights in the project (own organisation): put the agent account (service principal) into a group "Agenten" with the Contributors permissions. Add the process rule "Restrict the transition to state" for the states Assessed, Planned, Shipped, Deferred and Rejected with "Current user is not member of group Frank" (the owner's group), so the agents cannot set these states. The iteration cannot be restricted by a rule; it is protected only by the code, which never writes it.
+
 ### Notices
 
 Raised by the cron run for `azure-devops` projects (the state of the pulls is in `<state_dir>/devops/<project>.health.json`):

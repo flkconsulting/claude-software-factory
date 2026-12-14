@@ -187,3 +187,12 @@ def test_doc_has_strand_view_section():
     for needle in ('"strand_view": {"enabled": true}', "strands/<project>/<strand>.json", "machines.json",
                    "sf-status maschinen", "--settings", "sf-status page update", "360 s", "enabled\": false"):
         assert needle in section, needle
+
+
+def test_doc_own_org_section():
+    text = _doc()
+    section = text.split("### Mode own-org", 1)[1].split("\n### ", 1)[0]
+    for needle in ("own-org", "Contributors", "Restrict the transition to state", "Current user is not member of group",
+                   "Assessed", "Planned", "Shipped", "Deferred", "Rejected", "devops-project-own-org.json",
+                   "sf-status devops create", "never changes fields"):
+        assert needle in section, needle

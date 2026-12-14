@@ -116,6 +116,16 @@ def test_waiting_notices_per_ticket():
     assert checks.devops_findings(proj("manual"), None, [], TODAY, waiting=("T-12",)) == []
 
 
+def test_own_org_keine_speicher_hinweise():
+    own = SimpleNamespace(pat_expires=None, org="own-a", own_org=True)
+    fs = checks.devops_findings(proj(), own, ["hand-edit"], TODAY, pull_failures=3, waiting=("T-12",))
+    assert sorted(x.key for x in fs) == ["devops/assess-waiting/T-12", "devops/hand-edit", "devops/pull-failed"]
+    for f in fs:
+        assert "tagged" not in f.text and "store" not in f.text.lower()
+    # customer wording stays as before
+    assert "was tagged" in checks.devops_findings(proj(), st(None), [], TODAY, waiting=("T-12",))[0].text
+
+
 def _write_tickets(tmp_path, states, mirrored=True):
     from sf_status import devops_map, planning
     p = Project(name="proj-a", title="Proj A", folder=str(tmp_path / "f"), ticket_source="azure-devops")
