@@ -137,3 +137,19 @@ def test_comment_customer_blockt_d_nummer(tmp_path, monkeypatch):
     f.write_text(GOOD.replace("Keine.", "siehe D-12"), encoding="utf-8")
     assert devops_cli.run(SimpleNamespace(devops_command="comment", nr="T-5", file=str(f), project="proj-a")) == 1
     assert client.calls == []
+
+
+def test_state_customer_ohne_gueltige_einstellungen_lokaler_speicher(tmp_path, monkeypatch):
+    client, state = setup(tmp_path, monkeypatch, mode="customer")
+    def bad(project):
+        raise ValueError("devops.org missing")
+    monkeypatch.setattr(devops_cli, "_settings_of", bad)
+    assert state_cmd("T-5", "in-progress") == 0
+    assert client.calls == [] and (state / "devops").exists()
+
+
+def test_state_own_org_nr_ungueltig_exit_2(tmp_path, monkeypatch):
+    client, state = setup(tmp_path, monkeypatch)
+    assert state_cmd("5", "in-train") == 2
+    assert state_cmd("T-x", "in-train") == 2
+    assert client.calls == [] and not (state / "devops").exists()
