@@ -1,0 +1,15 @@
+{
+  "mode": "own-org",
+  "org": "<own-org>",
+  "project": "<project>",
+  "repo": "<repo>",
+  "auth": "service-principal",
+  "credential": "~/.claude/software-factory/devops/<project>.cert",
+  "tenant": "<tenant-id>",
+  "client_id": "<client-id>",
+  "owner_id": "<owner-identity-id>",
+  "language": "de",
+  "interval_minutes": 10,
+  "iteration_root": "",
+  "source_label": "<source-label>"
+}

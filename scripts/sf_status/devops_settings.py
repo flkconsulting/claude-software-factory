@@ -21,6 +21,17 @@ DEFAULT_STATE_MAP = {
     "Removed": "rejected",
 }
 
+MODES = ("customer", "own-org")
+# own-org: board states map 1:1 to the ticket states; rank from Priority (no priority 4 for bugs)
+OWN_ORG_STATE_MAP = {
+    "New": "new", "Assessed": "assessed", "Planned": "planned", "In Progress": "in-progress",
+    "In Train": "in-train", "Shipped": "shipped", "Deferred": "deferred", "Rejected": "rejected",
+}
+OWN_ORG_RANK_MAP = {
+    "bug": {"1": "critical", "2": "high", "3": "normal"},
+    "feature": {"2": "high", "3": "normal", "4": "low"},
+}
+
 
 @dataclass(frozen=True)
 class DevopsSettings:
@@ -41,6 +52,11 @@ class DevopsSettings:
     state_map: dict = field(default_factory=lambda: dict(DEFAULT_STATE_MAP))
     iteration_root: str = ""
     source_label: str = "Kunde A, Boards"
+    mode: str = "customer"
+
+    @property
+    def own_org(self) -> bool:
+        return self.mode == "own-org"
 
 
 def _text(d: dict, key: str, default: str | None = None) -> str:
@@ -64,6 +80,9 @@ def parse(d: dict, home: Path, folder: Path | None = None, today: date | None = 
     """Validate a devops dict; ValueError names the field. Does not read the credential's content."""
     if not isinstance(d, dict):
         raise ValueError("devops settings must be an object")
+    mode_name = d.get("mode", "customer")
+    if mode_name not in MODES:
+        raise ValueError(f"devops.mode must be one of {', '.join(MODES)}")
     auth = d.get("auth", "service-principal")
     if auth not in AUTHS:
         raise ValueError(f"devops.auth must be one of {', '.join(AUTHS)}")
@@ -96,8 +115,10 @@ def parse(d: dict, home: Path, folder: Path | None = None, today: date | None = 
             raise ValueError(f"devops.pat_expires must be at most {PAT_MAX_DAYS} days ahead")
     elif pat_expires is not None and not isinstance(pat_expires, str):
         raise ValueError("devops.pat_expires must be a string")
-    rank_map = d["rank_map"] if "rank_map" in d else {k: dict(v) for k, v in DEFAULT_RANK_MAP.items()}
-    state_map = d["state_map"] if "state_map" in d else dict(DEFAULT_STATE_MAP)
+    default_ranks, default_states = (
+        (OWN_ORG_RANK_MAP, OWN_ORG_STATE_MAP) if mode_name == "own-org" else (DEFAULT_RANK_MAP, DEFAULT_STATE_MAP))
+    rank_map = d["rank_map"] if "rank_map" in d else {k: dict(v) for k, v in default_ranks.items()}
+    state_map = d["state_map"] if "state_map" in d else dict(default_states)
     if not isinstance(rank_map, dict):
         raise ValueError("devops.rank_map must be an object")
     if not isinstance(state_map, dict):
@@ -114,4 +135,5 @@ def parse(d: dict, home: Path, folder: Path | None = None, today: date | None = 
         owner_id=_text(d, "owner_id"), customer_reviewer=_text(d, "customer_reviewer", ""),
         language=_text(d, "language", "de"), tag=_text(d, "tag", "FLK-bewerten"),
         interval_minutes=interval, pat_expires=pat_expires, rank_map=rank_map, state_map=state_map,
-        iteration_root=_text(d, "iteration_root", ""), source_label=_text(d, "source_label", "Kunde A, Boards"))
+        iteration_root=_text(d, "iteration_root", ""), source_label=_text(d, "source_label", "Kunde A, Boards"),
+        mode=mode_name)

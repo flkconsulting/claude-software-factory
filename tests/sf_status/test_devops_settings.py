@@ -112,3 +112,40 @@ def test_pat_needs_no_tenant(cred, tmp_path):
     d = good(cred, auth="pat", pat_expires="2026-12-20")
     del d["tenant"], d["client_id"]
     assert devops_settings.parse(d, tmp_path / "home", today=date(2026, 12, 12)).tenant == ""
+
+
+def test_mode_standard_customer(cred, tmp_path):
+    s = devops_settings.parse(good(cred), tmp_path / "home")
+    assert s.mode == "customer" and not s.own_org
+    assert s.rank_map == devops_settings.DEFAULT_RANK_MAP and s.state_map == devops_settings.DEFAULT_STATE_MAP
+    assert s.tag == "FLK-bewerten" and s.source_label == "Kunde A, Boards"
+
+
+def test_mode_own_org_standards(cred, tmp_path):
+    s = devops_settings.parse(good(cred, mode="own-org"), tmp_path / "home")
+    assert s.mode == "own-org" and s.own_org
+    assert len(s.state_map) == 8
+    assert s.state_map["In Progress"] == "in-progress" and s.state_map["In Train"] == "in-train"
+    assert s.rank_map["feature"]["4"] == "low"
+    assert s.rank_map["bug"] == {"1": "critical", "2": "high", "3": "normal"}
+    assert s.customer_reviewer == ""
+
+
+def test_mode_own_org_explicit_maps_win(cred, tmp_path):
+    s = devops_settings.parse(good(cred, mode="own-org", state_map={"New": "new"}), tmp_path / "home")
+    assert s.state_map == {"New": "new"}
+
+
+def test_mode_unbekannt_fehler(cred, tmp_path):
+    with pytest.raises(ValueError, match="mode"):
+        devops_settings.parse(good(cred, mode="fremd"), tmp_path / "home")
+
+
+def test_own_org_vorlage_parst(cred, tmp_path):
+    import json
+    from pathlib import Path
+    tpl = Path(__file__).resolve().parents[2] / "templates" / "server" / "devops-project-own-org.json"
+    d = json.loads(tpl.read_text())
+    d["credential"] = str(cred)
+    s = devops_settings.parse(d, tmp_path / "home")
+    assert s.own_org and s.auth == "service-principal"
