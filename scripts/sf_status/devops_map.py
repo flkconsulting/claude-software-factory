@@ -13,6 +13,8 @@ HEADER_RE = re.compile(r"^<!-- mirrored from Azure DevOps, do not edit; hash:([0
 TICKET_COLUMNS = ("nr", "since", "kind", "rank", "version", "state", "effort", "source", "summary")
 VERSION_COLUMNS = ("version", "line", "state", "train", "notes")
 _VERSION = re.compile(r"^\d+\.\d+\.\d+$")
+_VERSION_OWN = re.compile(r"^(V\d+|\d+\.\d+(\.\d+)?)$")
+_SIZES = ("S", "M", "L")
 _EFFORT = re.compile(r"(?:Aufwand|Effort)\s*:\s*(XL|S|M|L)\b", re.IGNORECASE)
 _TAGS = re.compile(r"<[^>]*>")
 
@@ -41,9 +43,36 @@ def state_for(boards_state: str, factory_state: str | None, has_assessment: bool
     return mapped
 
 
-def version_from_iteration(path: str) -> str:
+def version_from_iteration(path: str, own_org: bool = False) -> str:
     last = (path or "").replace("/", "\\").rstrip("\\").rsplit("\\", 1)[-1].strip()
-    return last if _VERSION.match(last) else ""
+    return last if (_VERSION_OWN if own_org else _VERSION).match(last) else ""
+
+
+def unknown_state(item: dict, settings) -> str | None:
+    """own-org: hint for a board state the state_map does not know (the ticket gets `new`), else None."""
+    if not settings.own_org:
+        return None
+    f = item.get("fields") or {}
+    board = str(f.get("System.State") or "")
+    mapped = settings.state_map.get(board)
+    if isinstance(mapped, str) and mapped:
+        return None
+    return f"T-{item.get('id') or f.get('System.Id')}: Zustand {board} unbekannt"
+
+
+def _to_ticket_own_org(item: dict, settings) -> Ticket:
+    f = item.get("fields") or {}
+    wid = item.get("id") or f.get("System.Id")
+    kind = "bug" if str(f.get("System.WorkItemType", "")).lower() == "bug" else "feature"
+    mapped = settings.state_map.get(str(f.get("System.State") or ""))
+    effort = str(f.get("Custom.Aufwand") or "").strip().upper()
+    return Ticket(
+        nr=f"T-{wid}", since=str(f.get("System.CreatedDate") or "")[:10], kind=kind,
+        rank=rank_for(kind, f.get("Microsoft.VSTS.Common.Priority"), settings),
+        effort=effort if effort in _SIZES else "",
+        state=mapped if isinstance(mapped, str) and mapped else "new",
+        version=version_from_iteration(str(f.get("System.IterationPath") or ""), True),
+        source=_cell(f.get("Custom.Quelle") or settings.source_label), summary=_cell(f.get("System.Title")))
 
 
 def _cell(text, limit: int | None = None) -> str:
@@ -74,6 +103,8 @@ def assessment(comments: list[dict]) -> tuple[bool, str]:
 
 def to_ticket(item: dict, factory_state: str | None, settings) -> Ticket:
     """One work item (with optional item["comments"], attached by the pull) to a mirror row."""
+    if settings.own_org:
+        return _to_ticket_own_org(item, settings)
     f = item.get("fields") or {}
     wid = item.get("id") or f.get("System.Id")
     kind = "bug" if str(f.get("System.WorkItemType", "")).lower() == "bug" else "feature"

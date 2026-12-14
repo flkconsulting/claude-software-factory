@@ -114,3 +114,63 @@ def test_render_versions_keeps_existing():
     assert "| 1.4.0 | release/1.4 | testing | 2026-12-20 |  |" in out
     assert "| 1.5.0 | main | planned |  |  |" in out
     assert "Deliveries" not in out
+
+
+# --- own-org (SF-7) ---
+
+def own(tmp_path, **kw):
+    from sf_status.devops_settings import OWN_ORG_RANK_MAP, OWN_ORG_STATE_MAP
+    kw.setdefault("rank_map", {k: dict(v) for k, v in OWN_ORG_RANK_MAP.items()})
+    kw.setdefault("state_map", dict(OWN_ORG_STATE_MAP))
+    return settings(tmp_path, mode="own-org", source_label="Team A", **kw)
+
+
+def own_item(wid, kind, prio, state, iteration, title="Titel", **extra):
+    f = {"System.WorkItemType": kind, "Microsoft.VSTS.Common.Priority": prio, "System.State": state,
+         "System.IterationPath": iteration, "System.Title": title, "System.CreatedDate": "2026-12-01T10:00:00Z"}
+    f.update(extra)
+    return {"id": wid, "fields": f}
+
+
+@pytest.mark.parametrize("item,expected", [
+    (own_item(11, "Bug", 1, "In Train", "proj-a\\3.0.3"), ("T-11", "bug", "critical", "in-train", "3.0.3")),
+    (own_item(12, "User Story", 4, "Planned", "proj-a\\V4"), ("T-12", "feature", "low", "planned", "V4")),
+    (own_item(13, "User Story", 2, "Shipped", "proj-a\\3.1"), ("T-13", "feature", "high", "shipped", "3.1")),
+    (own_item(14, "Bug", 3, "New", ""), ("T-14", "bug", "normal", "new", "")),
+    (own_item(15, "Bug", 2, "In Progress", "proj-a\\Sprint 4"), ("T-15", "bug", "high", "in-progress", "")),
+])
+def test_own_org_mapping(tmp_path, item, expected):
+    t = to_ticket(item, "shipped", own(tmp_path))  # factory_state is ignored
+    assert (t.nr, t.kind, t.rank, t.state, t.version) == expected
+
+
+def test_own_org_fields(tmp_path):
+    t = to_ticket(own_item(1, "Bug", 1, "New", "", **{"Custom.Aufwand": "M", "Custom.Quelle": "Kunde X"}),
+                  None, own(tmp_path))
+    assert (t.effort, t.source) == ("M", "Kunde X")
+    t = to_ticket(own_item(2, "Bug", 1, "New", ""), None, own(tmp_path))
+    assert (t.effort, t.source) == ("", "Team A")
+    t = to_ticket(own_item(3, "Bug", 1, "New", "", **{"Custom.Aufwand": "XXL"}), None, own(tmp_path))
+    assert t.effort == ""
+
+
+def test_own_org_title_not_shortened(tmp_path):
+    t = to_ticket(own_item(1, "Bug", 1, "New", "", title="x" * 200), None, own(tmp_path))
+    assert t.summary == "x" * 200
+
+
+def test_unbekannter_zustand_hinweis(tmp_path):
+    s = own(tmp_path)
+    item = own_item(21, "Bug", 1, "Active", "")
+    assert devops_map.unknown_state(item, s) == "T-21: Zustand Active unbekannt"
+    assert to_ticket(item, None, s).state == "new"
+    assert devops_map.unknown_state(own_item(22, "Bug", 1, "New", ""), s) is None
+    assert devops_map.unknown_state(item, settings(tmp_path)) is None
+
+
+def test_customer_unveraendert(tmp_path):
+    s = settings(tmp_path)
+    item = own_item(5, "Bug", 1, "New", "proj-a\\3.1", title="y" * 100, **{"Custom.Aufwand": "M"})
+    t = to_ticket(item, None, s)
+    assert t.version == "" and t.effort == "" and t.source == "Kunde A, Boards" and len(t.summary) == 80
+    assert version_from_iteration("proj-a\\V4") == "" and version_from_iteration("proj-a\\3.1") == ""
