@@ -322,3 +322,47 @@ def test_pre_push_checks_root_commit(tmp_path):
     run_git(repo, "commit", "-qm", "docs: first")
     reasons = devops_hooks.check_push([("refs/heads/feature/ok", head(repo))], git_of(repo))
     assert any("docs/x.md" in r for r in reasons)
+
+
+def test_pre_push_checks_merge_commit_content():
+    sha = "a" * 40
+
+    def git(args):
+        if args[0] == "rev-list":
+            return sha + "\n"
+        if args[0] == "log":
+            return "Merge branch 'feature/ok'\n"
+        if args[0] == "diff-tree":
+            # without -m git prints nothing for a merge commit
+            return "docs/a.md\0docs/a.md\0" if "-m" in args else ""
+        if args[0] == "show":
+            return "Aufwand: 3,5 PT\n"
+        raise AssertionError(args)
+
+    reasons = devops_hooks.check_push([("refs/heads/feature/ok", sha)], git)
+    assert any("docs/a.md" in r for r in reasons)
+    assert len(reasons) == len(set(reasons))  # the doubled name from -m is checked once
+
+
+def test_pre_commit_blocks_amount_in_evidence_file_via_hook():
+    def git(args):
+        if args[0] == "diff":
+            return ".factory/devops-zerlegung.json\0"
+        if args[0] == "show":
+            return '{"cost": "1.200 €"}'
+        raise AssertionError(args)
+
+    assert devops_cli.hook_pre_commit(git=git) == 1
+
+
+@pytest.mark.parametrize("failing", ["diff", "show"])
+def test_pre_commit_fails_closed_on_git_error(failing, capsys):
+    def git(args):
+        if args[0] == failing:
+            raise subprocess.CalledProcessError(128, ["git", *args])
+        return "docs/a.md\0"  # diff succeeds in the "show" case
+
+    assert devops_cli.hook_pre_commit(git=git) == 1
+    err = capsys.readouterr().err
+    assert "CalledProcessError" in err
+    assert "3,5" not in err and "1.200" not in err  # never file content
