@@ -424,7 +424,9 @@ def plan_command(args) -> int:
             raise ValueError(f"{args.file}: {e}") from None
         try:
             evidence = devops_zerlegung.load_evidence(folder)
-        except (OSError, ValueError):
+        except OSError as e:
+            raise ValueError(f"cannot read {devops_zerlegung.EVIDENCE}: {type(e).__name__}") from None
+        except ValueError:
             raise ValueError(f"{devops_zerlegung.EVIDENCE} is not valid JSON") from None
         client = context_client(settings)
         plan = devops_plan.compute(rel_path, decomp, evidence, client, settings)

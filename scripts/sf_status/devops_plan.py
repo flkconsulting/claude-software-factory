@@ -156,14 +156,14 @@ def compute(rel_path: str, decomp, evidence: dict, client, settings) -> Plan:
             ref = e.id
             record = _evidence_record(evidence, rel_path, e.id) or {}
             written = record.get("written", {})
-            found = _conflicts(client, e.id, record, managed)
-            plan.conflicts += found
-            blocked = {c.field for c in found}
-            changed = {r: v for r, v in wanted.items() if v != written.get(r) and r not in blocked}
             item = client.work_item(e.id)
-            if item is None:
+            if item is None:  # not visible: no history call (it would fail), but never silent
                 plan.warnings.append(f"not visible (#{e.id})")
             else:
+                found = _conflicts(client, e.id, record, managed)
+                plan.conflicts += found
+                blocked = {c.field for c in found}
+                changed = {r: v for r, v in wanted.items() if v != written.get(r) and r not in blocked}
                 tags = [t.strip() for t in str(item.get("fields", {}).get(TAGS, "")).split(";")]
                 tag = e.assess and settings.tag not in tags
                 if changed or tag:

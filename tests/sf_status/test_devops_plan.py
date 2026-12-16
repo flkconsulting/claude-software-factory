@@ -297,3 +297,27 @@ def test_cli_plan_exit_codes(tmp_path, monkeypatch, capsys):
     (tmp_path / ".factory" / "devops-zerlegung.json").write_text(json.dumps(
         {"files": {"docs/x.md": {"9": {"rev": 1, "revs": [1], "written": {}, "parent": None}}}}))
     assert devops_cli.run(_args(tmp_path)) == 1
+
+
+def test_invisible_item_warns_without_history_call(tmp_path):
+    class NoHistory(FakeClient):
+        def updates(self, wid):
+            raise DevopsError("GET updates: HTTP 404")
+
+    c = NoHistory()
+    plan = compute(REL, one_feature(), evidence(), c, settings(tmp_path))
+    assert plan.warnings == ["not visible (#5012)"] and plan.actions == [] and plan.conflicts == []
+    assert "not visible (#5012)" in render(plan)
+
+
+def test_cli_plan_evidence_errors_are_told_apart(tmp_path, monkeypatch, capsys):
+    _repo(tmp_path)
+    ev = tmp_path / ".factory" / "devops-zerlegung.json"
+    ev.write_text("{not json")
+    assert devops_cli.run(_args(tmp_path)) == 2
+    assert "not valid JSON" in capsys.readouterr().err
+    ev.chmod(0)  # unreadable: OSError, not a JSON problem
+    assert devops_cli.run(_args(tmp_path)) == 2
+    err = capsys.readouterr().err
+    ev.chmod(0o644)
+    assert "cannot read" in err and "not valid JSON" not in err
