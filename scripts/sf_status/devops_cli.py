@@ -402,12 +402,15 @@ def hook_pre_push(stdin, git=None, folder=None) -> int:
 
 
 def hook_install(folder: str) -> int:
-    """0 installed (foreign hooks reported on stderr), 2 not a git clone."""
+    """0 installed (foreign hooks reported on stderr), 2 not a git clone or hooks folder outside .git."""
     import subprocess
     from . import devops_hooks
     try:
         done = devops_hooks.install(Path(folder))
         foreign = devops_hooks.skipped(Path(folder))
+    except devops_hooks.HooksPathError as e:
+        print(f"sf-status: {e}", file=sys.stderr)
+        return 2
     except (OSError, subprocess.CalledProcessError):
         print(f"sf-status: {folder} is not a git clone", file=sys.stderr)
         return 2

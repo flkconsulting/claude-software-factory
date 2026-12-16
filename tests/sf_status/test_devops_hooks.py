@@ -466,3 +466,30 @@ def test_chained_push_gitleaks_failure_aborts_in_both_modes(tmp_path, mode):
     devops_hooks.install(repo)
     r = _push(repo, stdin=f"(delete) {NULL} refs/heads/x {'a' * 40}\n", sf_status=_real_sf(tmp_path), cwd=repo)
     assert r.returncode != 0 and marker.exists(), r.stderr
+
+
+def test_install_refuses_checked_in_hooks_dir(tmp_path, capsys):
+    repo = make_repo(tmp_path)
+    hooks = repo / "scripts" / "git-hooks"
+    hooks.mkdir(parents=True)
+    (hooks / "pre-push").write_text(GITLEAKS_HOOK)
+    (hooks / "pre-push").chmod(0o755)
+    run_git(repo, "config", "core.hooksPath", "scripts/git-hooks")
+    before = {p.name: p.read_bytes() for p in hooks.iterdir()}
+    assert devops_cli.hook_install(str(repo)) == 2
+    err = capsys.readouterr().err
+    assert "core.hooksPath" in err and "scripts/git-hooks" in err and "gitleaks" in err
+    assert {p.name: p.read_bytes() for p in hooks.iterdir()} == before  # byte-identical, nothing added
+    assert not (hooks / "pre-push.gitleaks").exists()
+    with pytest.raises(devops_hooks.HooksPathError):
+        devops_hooks.install(repo)
+
+
+def test_install_in_linked_worktree_writes_to_common_hooks(tmp_path):
+    repo = make_repo(tmp_path)
+    wt = tmp_path / "wt-a"
+    run_git(repo, "worktree", "add", "-q", "-b", "feature/x", str(wt))
+    done = devops_hooks.install(wt)
+    common = Path(os.path.realpath(repo / ".git" / "hooks"))
+    assert {Path(os.path.realpath(p)).parent for p in done} == {common}
+    assert devops_cli.hook_install(str(wt)) == 0

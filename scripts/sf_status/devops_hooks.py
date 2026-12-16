@@ -4,6 +4,7 @@ Mode customer (default) checks; mode own-org (`.factory/devops.json`) skips the 
 
 The rules live in devops_guard.check_internals; the hook scripts only call `sf-status devops hook ...`.
 """
+import os
 import re
 import stat
 from pathlib import Path
@@ -125,9 +126,31 @@ def skipped(folder: Path) -> list[Path]:
     return [d / n for n in HOOK_NAMES if (d / n).exists() and not _is_ours(d / n) and not (n == "pre-push" and _chainable(d))]
 
 
+class HooksPathError(ValueError):
+    """The hooks folder lies outside the git directory (core.hooksPath): checked in or shared."""
+
+
+def _git_common_dir(folder: Path) -> Path:
+    import subprocess
+    out = subprocess.run(["git", "-C", str(folder), "rev-parse", "--git-common-dir"],
+                         capture_output=True, text=True, check=True).stdout.strip()
+    p = Path(out)
+    return Path(os.path.realpath(p if p.is_absolute() else Path(folder) / p))
+
+
 def install(folder: Path) -> list[Path]:
-    """Install the hooks into the clone; a foreign hook is left alone (see skipped). Repeatable."""
+    """Install the hooks into the clone; a foreign hook is left alone (see skipped). Repeatable.
+
+    Refuses (HooksPathError, nothing changed) a hooks folder outside the git directory.
+    """
     d = _hooks_dir(folder)
+    common = _git_common_dir(folder)
+    if common not in Path(os.path.realpath(d)).parents:
+        raise HooksPathError(
+            f"hooks folder {d} lies outside the git directory (core.hooksPath: checked in or shared); "
+            "nothing changed. Mode own-org needs only the existing gitleaks pre-push there. "
+            "Mode customer: add the devops check to that pre-push by hand "
+            "(sf-status devops hook pre-push with the same input) or remove core.hooksPath.")
     d.mkdir(parents=True, exist_ok=True)
     done = []
     if _chainable(d):  # the factory's secret scan keeps running: devops check first, then pre-push.gitleaks
