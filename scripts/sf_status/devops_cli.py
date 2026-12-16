@@ -63,6 +63,11 @@ def add_parser(sub) -> None:
     cm.add_argument("nr", help="ticket number T-<id>")
     cm.add_argument("file", help="Markdown file with the four sections")
     cm.add_argument("--project", required=True)
+    cx = ds.add_parser("context", help="print the context of a ticket or the tree of an epic (read-only; "
+                                       "runs in the clone, no server config needed)")
+    cx.add_argument("nr", nargs="?", default=None, help="ticket number T-<id>")
+    cx.add_argument("--epic", type=int, default=None, help="epic id: print the tree epic, features, stories")
+    cx.add_argument("--folder", default=".", help="repository with .factory/devops.json")
     hk = ds.add_parser("hook", help="git hooks of the customer clone (no server config needed)")
     hs = hk.add_subparsers(dest="hook_command", required=True)
     hc = hs.add_parser("commit-msg", help="check a commit message file for internals")
@@ -366,6 +371,35 @@ def hook_install(folder: str) -> int:
     return 0
 
 
+def context_client(settings):
+    return _client_for(settings)
+
+
+def context_command(args) -> int:
+    """0 printed, 1 network/API, 2 settings or usage."""
+    import re
+    from . import devops_context, devops_settings
+    from .devops_client import DevopsError
+    m = re.fullmatch(r"T-(\d+)", args.nr or "")
+    if (m is None) == (args.epic is None):
+        print("sf-status: give either a ticket number T-<id> or --epic <id>", file=sys.stderr)
+        return 2
+    try:
+        settings = devops_settings.load_repo(Path(args.folder))
+    except ValueError as e:
+        print(f"sf-status: {e}", file=sys.stderr)
+        return 2
+    try:
+        client = context_client(settings)
+        text = (devops_context.render_ticket(client, int(m.group(1)), settings) if m
+                else devops_context.render_epic(client, args.epic, settings))
+    except DevopsError as e:
+        print(f"sf-status: devops context failed: {e}", file=sys.stderr)
+        return 1
+    sys.stdout.write(text)
+    return 0
+
+
 def run(args) -> int:
     from . import devops_auth, devops_pull, effects
     from .devops_client import UrllibTransport
@@ -375,6 +409,8 @@ def run(args) -> int:
         if args.hook_command == "pre-push":
             return hook_pre_push(sys.stdin)
         return hook_install(args.folder)
+    if args.devops_command == "context":  # runs in the customer clone (role local), no server config
+        return context_command(args)
     try:
         cfg = _load_server()
     except ValueError as e:

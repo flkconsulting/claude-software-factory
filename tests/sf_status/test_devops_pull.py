@@ -28,10 +28,11 @@ def wi(i, **fields):
 
 
 class FakeClient:
-    def __init__(self, tagged, items, comments=None, iterations=None, fail_on=None):
+    def __init__(self, tagged, items, comments=None, iterations=None, fail_on=None, context_fail=()):
         self.tagged, self.items, self._comments = tagged, {w["id"]: w for w in items}, comments or {}
         self._iterations = iterations or []
         self.fail_on = fail_on
+        self.context_fail = set(context_fail)
         self.calls = []
 
     def wiql(self, query=None):
@@ -49,6 +50,11 @@ class FakeClient:
 
     def iterations(self):
         return self._iterations
+
+    def work_item(self, wid):
+        if wid in self.context_fail:
+            raise DevopsError("GET wit/workitems: HTTP 500")
+        return dict(self.items[wid], relations=[]) if wid in self.items else None
 
 
 @pytest.fixture
@@ -346,3 +352,26 @@ def test_customer_pull_bytegleich(tmp_path, proj):
     expected = devops_map.render_tickets(rows, "2026-12-12T10:00:00Z")
     assert (pdir / "TICKETS.md").read_text() == expected
     assert json.loads((state / "devops" / "proj-a.json").read_text()) == {"states": {}}
+
+
+def test_pull_writes_context_files(tmp_path, proj):
+    p, state, pdir = proj
+    s = settings(tmp_path)
+    c = FakeClient([1, 2], [wi(1), wi(2)])
+    devops_pull.pull(p, s, c, state, NOW)
+    f = state / "devops" / "proj-a" / "context" / "T-1.md"
+    assert f.exists() and "Ticket 1" in f.read_text()
+    assert (state / "devops" / "proj-a" / "context" / "T-2.md").exists()
+    stamp = f.stat().st_mtime_ns
+    devops_pull.pull(p, s, c, state, NOW.replace(hour=11))
+    assert f.stat().st_mtime_ns == stamp  # unchanged content: not rewritten
+
+
+def test_pull_context_failure_is_note(tmp_path, proj):
+    p, state, pdir = proj
+    c = FakeClient([1, 2], [wi(1), wi(2)], context_fail={2})
+    r = devops_pull.pull(p, settings(tmp_path), c, state, NOW)
+    assert "context-failed:T-2" in r.notes and "context-failed:T-1" not in r.notes
+    assert r.tickets == 2 and (pdir / "TICKETS.md").exists()
+    assert (state / "devops" / "proj-a" / "context" / "T-1.md").exists()
+    assert not (state / "devops" / "proj-a" / "context" / "T-2.md").exists()

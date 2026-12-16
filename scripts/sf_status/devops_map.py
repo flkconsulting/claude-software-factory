@@ -101,6 +101,13 @@ def assessment(comments: list[dict]) -> tuple[bool, str]:
     return has, effort
 
 
+def last_assessment(comments: list[dict]) -> str | None:
+    """ISO createdDate of the newest comment carrying the assessment MARKER, else None."""
+    dates = [str(c.get("createdDate") or "") for c in comments
+             if isinstance(c, dict) and MARKER in str(c.get("text") or "")]
+    return max(dates) if dates and max(dates) else None
+
+
 def to_ticket(item: dict, factory_state: str | None, settings) -> Ticket:
     """One work item (with optional item["comments"], attached by the pull) to a mirror row."""
     if settings.own_org:

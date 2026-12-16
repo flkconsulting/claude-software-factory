@@ -113,6 +113,14 @@ def _read(path: Path) -> str | None:
         return None
 
 
+def _write_context(state_dir: Path, project: str, wid: int, client, settings) -> None:
+    from . import devops_context
+    text = devops_context.render_ticket(client, wid, settings)
+    path = _store(state_dir, project).with_suffix("") / "context" / f"T-{wid}.md"
+    if _read(path) != text:
+        _atomic(path, text)
+
+
 def pull(project, settings, client, state_dir: Path, now: datetime, force: bool = False) -> PullResult:
     """Mirror once. Raises DevopsError on a failed call (nothing written then)."""
     pdir = planning.planning_dir(project)
@@ -170,4 +178,9 @@ def pull(project, settings, client, state_dir: Path, now: datetime, force: bool 
     if new_rel != rel_text:
         _atomic(releases_path, new_rel)
         changed = True
+    for item in items:
+        try:
+            _write_context(state_dir, project.name, item["id"], client, settings)
+        except Exception:  # the context of one ticket must not break the mirror
+            notes.append(f"context-failed:T-{item['id']}")
     return PullResult(changed, len(rows), notes)
