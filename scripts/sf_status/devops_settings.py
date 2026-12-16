@@ -119,6 +119,7 @@ def parse(d: dict, home: Path, folder: Path | None = None, today: date | None = 
             raise ValueError(f"devops.type_map keys must be {', '.join(DEFAULT_TYPE_MAP)}")
         if not isinstance(value, str) or not value.strip():
             raise ValueError(f"devops.type_map.{key} must be a non-empty string")
+    type_map = {**DEFAULT_TYPE_MAP, **type_map}
     interval = d.get("interval_minutes", 10)
     if not isinstance(interval, int) or isinstance(interval, bool) or interval < 1:
         raise ValueError("devops.interval_minutes must be a whole number of at least 1")
@@ -161,12 +162,20 @@ def parse(d: dict, home: Path, folder: Path | None = None, today: date | None = 
         mode=mode_name, type_map=type_map, criteria_field=criteria_field)
 
 
-def read_repo_data(folder: Path) -> dict:
+def read_repo_data(folder: Path, missing_ok: bool = False) -> dict:
     """Content of .factory/devops.json (read once) with repo defaulting to project; ValueError names the file."""
     try:
-        data = json.loads((Path(folder) / REPO_FILE).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        raise ValueError(f"{REPO_FILE} is missing or not valid JSON") from None
+        text = (Path(folder) / REPO_FILE).read_text(encoding="utf-8")
+    except FileNotFoundError:
+        if missing_ok:
+            return {}
+        raise ValueError(f"{REPO_FILE} is missing") from None
+    except OSError:
+        raise ValueError(f"{REPO_FILE} cannot be read") from None
+    try:
+        data = json.loads(text)
+    except ValueError:
+        raise ValueError(f"{REPO_FILE} is not valid JSON") from None
     if not isinstance(data, dict):
         raise ValueError(f"{REPO_FILE} must contain an object")
     if "repo" not in data and isinstance(data.get("project"), str):

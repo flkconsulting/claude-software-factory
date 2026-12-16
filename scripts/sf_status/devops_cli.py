@@ -111,8 +111,7 @@ def _settings_of(project):
     """DevopsSettings of a project, parsed now. ValueError names the field."""
     from pathlib import Path
     from . import devops_settings
-    base = devops_settings.read_repo_data(project.folder) if (
-        Path(project.folder) / devops_settings.REPO_FILE).is_file() else {}
+    base = devops_settings.read_repo_data(project.folder, missing_ok=True)
     return devops_settings.parse({**base, **project.devops}, Path.home(), folder=Path(project.folder))
 
 

@@ -225,7 +225,31 @@ def test_type_map_keys_validated(cred, tmp_path, tm):
 
 
 def test_type_map_partial_valid(cred, tmp_path):
-    assert devops_settings.parse(good(cred, type_map={"story": "Story"}), tmp_path / "home").type_map == {"story": "Story"}
+    assert devops_settings.parse(good(cred, type_map={"story": "Story"}), tmp_path / "home").type_map == {
+        "epic": "Epic", "feature": "Feature", "story": "Story"}
+
+
+def test_partial_type_map_plans_without_keyerror(cred, tmp_path):
+    from sf_status.devops_plan import compute
+    from sf_status.devops_zerlegung import parse as parse_decomp
+    import sys
+    sys.path.insert(0, str(__import__("pathlib").Path(__file__).parent))
+    from test_devops_plan import FakeClient, NEW, REL
+    s = devops_settings.parse(good(cred, type_map={"story": "Story"}), tmp_path / "home")
+    plan = compute(REL, parse_decomp(NEW), {"files": {}}, FakeClient(), s)
+    assert {a.type_name for a in plan.actions if a.kind == "create"} <= {"Epic", "Feature", "Story"}
+
+
+def test_read_repo_data_missing_vs_broken(tmp_path):
+    with pytest.raises(ValueError, match="missing"):
+        devops_settings.read_repo_data(tmp_path)
+    assert devops_settings.read_repo_data(tmp_path, missing_ok=True) == {}
+    (tmp_path / ".factory").mkdir()
+    (tmp_path / ".factory" / "devops.json").write_text("{nope", encoding="utf-8")
+    for kw in ({}, {"missing_ok": True}):
+        with pytest.raises(ValueError, match="not valid JSON") as e:
+            devops_settings.read_repo_data(tmp_path, **kw)
+        assert "missing" not in str(e.value)
 
 
 def test_read_repo_data_defaults_repo(tmp_path):
