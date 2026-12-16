@@ -1,3 +1,4 @@
+import json
 from types import SimpleNamespace
 
 import pytest
@@ -166,3 +167,28 @@ def test_state_own_org_ungueltige_einstellungen_exit_2(tmp_path, monkeypatch, ca
     assert state_cmd("T-5", "in-progress") == 2
     assert "credential" in capsys.readouterr().err
     assert client.calls == [] and not (state / "devops").exists()
+
+
+def _mode_project(tmp_path, repo_mode, register_mode):
+    folder = tmp_path / "repo"
+    (folder / ".factory").mkdir(parents=True)
+    data = {"org": "own-a", "project": "proj-a", "repo": "repo-a", "owner_id": "u-1"}
+    if repo_mode:
+        data["mode"] = repo_mode
+    (folder / ".factory" / "devops.json").write_text(json.dumps(data), encoding="utf-8")
+    register = {"auth": "azure-cli", **({"mode": register_mode} if register_mode else {})}
+    return projects.Project(name="proj-a", title="A", folder=str(folder), ticket_source="azure-devops",
+                            devops=register)
+
+
+@pytest.mark.parametrize("repo_mode,register_mode", [("own-org", "customer"), ("customer", "own-org")])
+def test_settings_of_mode_conflict(tmp_path, repo_mode, register_mode):
+    with pytest.raises(ValueError, match="devops.mode differs"):
+        devops_cli._settings_of(_mode_project(tmp_path, repo_mode, register_mode))
+
+
+@pytest.mark.parametrize("repo_mode,register_mode,expected", [
+    ("own-org", None, "own-org"), (None, "own-org", "own-org"), ("own-org", "own-org", "own-org"),
+    ("customer", "customer", "customer"), (None, None, "customer")])
+def test_settings_of_mode_sources(tmp_path, repo_mode, register_mode, expected):
+    assert devops_cli._settings_of(_mode_project(tmp_path, repo_mode, register_mode)).mode == expected

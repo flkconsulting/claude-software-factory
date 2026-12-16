@@ -112,6 +112,10 @@ def _settings_of(project):
     from pathlib import Path
     from . import devops_settings
     base = devops_settings.read_repo_data(project.folder, missing_ok=True)
+    repo_mode, register_mode = base.get("mode"), (project.devops or {}).get("mode")
+    if repo_mode is not None and register_mode is not None and repo_mode != register_mode:
+        # the hooks see only the repo file: both sources must agree on what the customer may see
+        raise ValueError("devops.mode differs between .factory/devops.json and the project register")
     return devops_settings.parse({**base, **project.devops}, Path.home(), folder=Path(project.folder))
 
 
