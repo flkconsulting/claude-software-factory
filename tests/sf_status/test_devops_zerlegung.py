@@ -209,3 +209,10 @@ def test_set_id_file_is_atomic(tmp_path, monkeypatch):
         set_id_file(p, 2, 9)
     assert p.read_text(encoding="utf-8") == original
     assert list(tmp_path.iterdir()) == [p]
+
+
+def test_set_id_file_keeps_crlf(tmp_path):
+    p = tmp_path / "z.md"
+    p.write_bytes(b"# Zerlegung: x\r\n## Feature: f\r\nbody\r\n")
+    set_id_file(p, 2, 7)
+    assert p.read_bytes() == b"# Zerlegung: x\r\n## Feature: f  <!-- id: 7 -->\r\nbody\r\n"

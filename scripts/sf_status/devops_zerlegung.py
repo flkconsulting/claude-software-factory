@@ -208,12 +208,15 @@ def known_ids(evidence: dict) -> "set[int]":
 
 
 def set_id_file(path: Path, line: int, wid: int) -> None:
-    """Atomic variant for files: write next to the target, then `os.replace`."""
+    """Atomic variant for files: write next to the target, then `os.replace`.
+
+    The file is read and written as UTF-8 with its line endings unchanged.
+    """
     path = Path(path)
-    new = set_id(path.read_text(encoding="utf-8"), line, wid)
+    new = set_id(path.read_bytes().decode("utf-8"), line, wid)
     tmp = path.with_name(path.name + ".tmp")
     try:
-        tmp.write_text(new, encoding="utf-8")
+        tmp.write_bytes(new.encode("utf-8"))
         os.replace(tmp, path)
     except BaseException:
         tmp.unlink(missing_ok=True)
