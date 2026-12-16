@@ -216,3 +216,33 @@ def test_criteria_field_must_be_acceptance_criteria_or_custom(cred, tmp_path, fi
 @pytest.mark.parametrize("field", ["Microsoft.VSTS.Common.AcceptanceCriteria", "Custom.Kriterien_2", ""])
 def test_criteria_field_allowed_values(cred, tmp_path, field):
     assert devops_settings.parse(good(cred, criteria_field=field), tmp_path / "home").criteria_field == field
+
+
+@pytest.mark.parametrize("tm", [{"epik": "Epic"}, {"epic": ""}, {"epic": "  "}, {"story": 3}, {"epic": "Epic", "bug": "Bug"}])
+def test_type_map_keys_validated(cred, tmp_path, tm):
+    with pytest.raises(ValueError, match="devops.type_map"):
+        devops_settings.parse(good(cred, type_map=tm), tmp_path / "home")
+
+
+def test_type_map_partial_valid(cred, tmp_path):
+    assert devops_settings.parse(good(cred, type_map={"story": "Story"}), tmp_path / "home").type_map == {"story": "Story"}
+
+
+def test_read_repo_data_defaults_repo(tmp_path):
+    _repo_file(tmp_path, {"org": "kunde-a", "project": "proj-a"})
+    assert devops_settings.read_repo_data(tmp_path)["repo"] == "proj-a"
+
+
+def test_repo_file_read_once(cred, tmp_path, monkeypatch):
+    folder = tmp_path / "repo"
+    folder.mkdir()
+    _repo_file(folder, {"org": "kunde-a", "project": "proj-a", "owner_id": "u-1", "auth": "azure-cli"})
+    reads = []
+    orig = devops_settings.Path.read_text
+    monkeypatch.setattr(devops_settings.Path, "read_text",
+                        lambda self, *a, **k: (reads.append(self), orig(self, *a, **k))[1])
+    devops_cli._settings_of(_project(tmp_path, "planning/wave-plan.md", devops={}))
+    assert len(reads) == 1
+    reads.clear()
+    devops_settings.load_repo(folder)
+    assert len(reads) == 1

@@ -6,6 +6,7 @@ Errors name method, path and HTTP status only; no header, token or body ever lan
 """
 import base64
 import json
+import re
 import time
 import urllib.error
 import urllib.parse
@@ -244,15 +245,30 @@ class DevopsClient:
         if self.s.criteria_field:
             fields.add(f"/fields/{self.s.criteria_field}")
         for op in ops:
+            if not isinstance(op, dict):
+                raise DevopsError("patch operation not allowed: not an object")
             path, kind = op.get("path"), op.get("op")
+            if not isinstance(path, str) or not isinstance(kind, str):
+                raise DevopsError("patch operation not allowed: path and op must be text")
             if kind == "add" and path in fields:
                 continue
-            if kind == "add" and path == "/relations/-" and \
-                    (op.get("value") or {}).get("rel") == "System.LinkTypes.Hierarchy-Reverse":
-                continue
+            if kind == "add" and path == "/relations/-":
+                if self._is_parent_link(op.get("value")):
+                    continue
+                raise DevopsError("patch operation not allowed: relation is not a parent link in this organization")
             if kind == "test" and path == "/rev":
                 continue
             raise DevopsError(f"patch operation not allowed: {kind} {path}")
+
+    def _is_parent_link(self, value) -> bool:
+        """True only for exactly what parent_op builds for this organization (tail = digits at the end of the URL)."""
+        if not isinstance(value, dict) or value.get("rel") != "System.LinkTypes.Hierarchy-Reverse":
+            return False
+        url = value.get("url")
+        match = re.search(r"(\d+)$", url) if isinstance(url, str) else None
+        if not match:
+            return False
+        return url == parent_op(self.s.org, int(match.group(1)))["value"]["url"]
 
     def create_item(self, type_name: str, ops: list[dict], validate_only: bool = False) -> dict:
         """POST is never repeated: after a timeout the item may exist."""

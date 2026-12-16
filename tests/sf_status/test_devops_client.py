@@ -459,3 +459,48 @@ def test_write_needs_azure_cli_but_dry_run_does_not(tmp_path, auth):
     c.create_item("Epic", [TITLE_OP], validate_only=True)
     c.update_item(5, [TITLE_OP], 3, validate_only=True)
     assert len(t.calls) == 2
+
+
+# --- write guard, hardened (follow-up task 5) ---
+@pytest.mark.parametrize("bad", [["x"], [None], [3], [[]]])
+def test_guard_rejects_non_dict_op(tmp_path, bad):
+    t = FakeTransport()
+    c = client(tmp_path, t, auth="azure-cli")
+    with pytest.raises(DevopsError, match="not allowed"):
+        c.create_item("Epic", bad)
+    with pytest.raises(DevopsError, match="not allowed"):
+        c.update_item(5, bad, 3, validate_only=True)
+    assert t.calls == []
+
+
+@pytest.mark.parametrize("url", [
+    "https://dev.azure.com/kunde-b/_apis/wit/workItems/7",
+    "https://dev.azure.com/kunde-a/_apis/wit/workItems/",
+    "https://dev.azure.com/kunde-a/_apis/wit/workItems/abc",
+    "https://evil.example/kunde-a/_apis/wit/workItems/7",
+    "",
+    None,
+    7,
+])
+def test_guard_rejects_foreign_relation_url(tmp_path, url):
+    t = FakeTransport()
+    op = {"op": "add", "path": "/relations/-", "value": {"rel": "System.LinkTypes.Hierarchy-Reverse", "url": url}}
+    c = client(tmp_path, t, auth="azure-cli")
+    with pytest.raises(DevopsError) as e:
+        c.update_item(5, [op], 3)
+    assert "not allowed" in str(e.value) and "kunde" not in str(e.value) and "evil" not in str(e.value)
+    assert t.calls == []
+
+
+def test_guard_accepts_parent_op_output(tmp_path):
+    t = FakeTransport()
+    client(tmp_path, t, auth="azure-cli").update_item(5, [parent_op("kunde-a", 7)], 3)
+    assert len(t.calls) == 1
+
+
+def test_guard_with_empty_criteria_field(tmp_path):
+    t = FakeTransport()
+    op = {"op": "add", "path": "/fields/Microsoft.VSTS.Common.AcceptanceCriteria", "value": "c"}
+    with pytest.raises(DevopsError, match="not allowed"):
+        client(tmp_path, t, auth="azure-cli", criteria_field="").create_item("Epic", [op])
+    assert t.calls == []

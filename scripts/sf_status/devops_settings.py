@@ -114,6 +114,11 @@ def parse(d: dict, home: Path, folder: Path | None = None, today: date | None = 
     type_map = d["type_map"] if "type_map" in d else dict(DEFAULT_TYPE_MAP)
     if not isinstance(type_map, dict):
         raise ValueError("devops.type_map must be an object")
+    for key, value in type_map.items():
+        if key not in DEFAULT_TYPE_MAP:
+            raise ValueError(f"devops.type_map keys must be {', '.join(DEFAULT_TYPE_MAP)}")
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError(f"devops.type_map.{key} must be a non-empty string")
     interval = d.get("interval_minutes", 10)
     if not isinstance(interval, int) or isinstance(interval, bool) or interval < 1:
         raise ValueError("devops.interval_minutes must be a whole number of at least 1")
@@ -156,17 +161,22 @@ def parse(d: dict, home: Path, folder: Path | None = None, today: date | None = 
         mode=mode_name, type_map=type_map, criteria_field=criteria_field)
 
 
-def load_repo(folder: Path) -> DevopsSettings:
-    """Project settings from .factory/devops.json in the repository; sign-in is always the Azure CLI."""
+def read_repo_data(folder: Path) -> dict:
+    """Content of .factory/devops.json (read once) with repo defaulting to project; ValueError names the file."""
     try:
         data = json.loads((Path(folder) / REPO_FILE).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         raise ValueError(f"{REPO_FILE} is missing or not valid JSON") from None
     if not isinstance(data, dict):
         raise ValueError(f"{REPO_FILE} must contain an object")
+    if "repo" not in data and isinstance(data.get("project"), str):
+        data = {**data, "repo": data["project"]}
+    return data
+
+
+def load_repo(folder: Path) -> DevopsSettings:
+    """Project settings from .factory/devops.json in the repository; sign-in is always the Azure CLI."""
+    data = read_repo_data(folder)
     if data.get("auth", "azure-cli") != "azure-cli":
         raise ValueError("devops.auth in .factory/devops.json must be azure-cli")
-    data = {**data, "auth": "azure-cli"}
-    if "repo" not in data and isinstance(data.get("project"), str):
-        data["repo"] = data["project"]
-    return parse(data, Path.home(), folder=Path(folder))
+    return parse({**data, "auth": "azure-cli"}, Path.home(), folder=Path(folder))

@@ -111,17 +111,8 @@ def _settings_of(project):
     """DevopsSettings of a project, parsed now. ValueError names the field."""
     from pathlib import Path
     from . import devops_settings
-    repo_file = Path(project.folder) / devops_settings.REPO_FILE
-    base = {}
-    if repo_file.is_file():
-        try:
-            base = json.loads(repo_file.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            raise ValueError(f"{devops_settings.REPO_FILE} is not valid JSON") from None
-        if not isinstance(base, dict):
-            raise ValueError(f"{devops_settings.REPO_FILE} must contain an object")
-        if "repo" not in base and isinstance(base.get("project"), str):
-            base["repo"] = base["project"]
+    base = devops_settings.read_repo_data(project.folder) if (
+        Path(project.folder) / devops_settings.REPO_FILE).is_file() else {}
     return devops_settings.parse({**base, **project.devops}, Path.home(), folder=Path(project.folder))
 
 
