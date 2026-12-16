@@ -3,7 +3,7 @@ import hashlib
 import json
 from dataclasses import asdict, dataclass, field
 
-from . import devops_map, devops_zerlegung
+from . import devops_context, devops_map, devops_zerlegung
 from .devops_client import DevopsError, parent_op
 from .devops_text import text_to_html
 
@@ -189,9 +189,9 @@ def compute(rel_path: str, decomp, evidence: dict, client, settings) -> Plan:
     present = {e.id for e in entries if e.id is not None}
     plan.gone = sorted(int(i) for i in evidence.get("files", {}).get(rel_path, {}) if int(i) not in present)
 
-    for a in plan.actions:  # one dry run per action; a new entry under a new parent has no parent link yet
+    for a in plan.actions:  # one dry run per action; only a create carries a parent link (an update never re-adds it, like the real write); a new entry under a new parent has none yet
         item = client.work_item(a.wid) if a.wid else None
-        ops = ops_for(a, settings, item, with_parent=isinstance(a.parent, int))
+        ops = ops_for(a, settings, item, with_parent=a.kind == "create" and isinstance(a.parent, int))
         try:
             if a.kind == "create":
                 client.create_item(a.type_name, ops, validate_only=True)
@@ -211,7 +211,7 @@ def checksum(plan: Plan) -> str:
 
 
 def render(plan: Plan) -> str:
-    out: "list[str]" = []
+    out: "list[str]" = [devops_context.NOTICE, ""]  # the plan shows customer text
     creates = [a for a in plan.actions if a.kind == "create"]
     updates = [a for a in plan.actions if a.kind == "update"]
     if creates:

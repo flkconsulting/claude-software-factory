@@ -110,3 +110,22 @@ def test_evidence_missing_is_empty(tmp_path):
     assert load_evidence(tmp_path) == {"files": {}}
     assert known_ids({"files": {}}) == set()
     assert known_ids({}) == set()
+
+
+@pytest.mark.parametrize("text,line", [
+    ("# Zerlegung: x\n## Feature: f <!-- versteckt -->\n", 2),
+    ("# Zerlegung: x\n## Feature: f <!-- x --> <!-- id: 7 -->\n", 2),
+    ("# Zerlegung: x\n## Feature: f\nText <!-- versteckt -->\n", 3),
+    ("# Zerlegung: x\n## Feature: f\n<!--\nmehrzeilig\n-->\n", 3),
+    ("# Zerlegung: x\n## Feature: f\nAkzeptanzkriterien:\n- a <!-- x -->\n", 4),
+    ("# Zerlegung: x\n## Feature: f\nAkzeptanzkriterien: a <!-- x -->\n", 3),
+])
+def test_other_html_comments_refused(text, line):
+    with pytest.raises(ZerlegungError) as ei:
+        parse(text)
+    assert ei.value.line == line and "comment" in ei.value.reason
+
+
+def test_id_comment_and_comments_in_fence_or_control_lines_stay_allowed():
+    d = parse("# Zerlegung: x\n## Feature: f  <!-- id: 7 -->\nBewerten: ja <!-- setzt Tag -->\n```\n<!-- code -->\n```\n")
+    assert d.roots[0].id == 7 and d.roots[0].assess

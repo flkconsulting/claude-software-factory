@@ -338,7 +338,7 @@ def test_create_item_validate_only_query(tmp_path):
     assert c["headers"]["Content-Type"] == "application/json-patch+json"
     assert json.loads(c["body"]) == ops
     t = FakeTransport({"id": 9})
-    client(tmp_path, t).create_item("User Story", ops)
+    client(tmp_path, t, auth="azure-cli").create_item("User Story", ops)
     assert "/wit/workitems/$User%20Story?" in t.calls[0]["url"] and "validateOnly" not in t.calls[0]["url"]
 
 
@@ -351,18 +351,18 @@ def test_update_item_prepends_rev_test(tmp_path):
     assert c["headers"]["Content-Type"] == "application/json-patch+json"
     assert json.loads(c["body"]) == [{"op": "test", "path": "/rev", "value": 3}] + ops
     t = FakeTransport({"id": 5})
-    client(tmp_path, t).update_item(5, ops, rev=None)
+    client(tmp_path, t, auth="azure-cli").update_item(5, ops, rev=None)
     assert json.loads(t.calls[0]["body"]) == ops
 
 
 def test_update_item_conflict_raises_revision_conflict(tmp_path):
     t = FakeTransport((412, b'{"message":"TestPatchOperationFailedException: VS403351 value 2 was not equal"}'))
     with pytest.raises(RevisionConflict) as e:
-        client(tmp_path, t).update_item(5, [], rev=1)
+        client(tmp_path, t, auth="azure-cli").update_item(5, [], rev=1)
     assert isinstance(e.value, DevopsError) and "VS403351" not in str(e.value) and SECRET not in str(e.value)
     t = FakeTransport((412, b"other"))
     with pytest.raises(DevopsError) as e:
-        client(tmp_path, t).update_item(5, [], rev=1)
+        client(tmp_path, t, auth="azure-cli").update_item(5, [], rev=1)
     assert not isinstance(e.value, RevisionConflict)
 
 
@@ -387,7 +387,7 @@ def test_work_item_not_visible_is_none(tmp_path):
 def test_create_item_timeout_not_retried(tmp_path):
     t = FakeTransport(TimeoutError(), (200, b'{"id": 1}'))
     with pytest.raises(DevopsError, match="timed out"):
-        client(tmp_path, t).create_item("Epic", [])
+        client(tmp_path, t, auth="azure-cli").create_item("Epic", [])
     assert len(t.calls) == 1
 
 
@@ -405,3 +405,57 @@ def test_urllib_transport_returns_body_only_for_412(monkeypatch):
             raise urllib.error.HTTPError("https://x/", code, "m", {}, io.BytesIO(b"VS403351"))
         monkeypatch.setattr(t._opener, "open", boom)
         assert t.request("PATCH", "https://x/", {}, None, 1) == (code, want)
+
+
+# --- write guard (final review I2) ---
+TITLE_OP = {"op": "add", "path": "/fields/System.Title", "value": "X"}
+
+
+@pytest.mark.parametrize("op", [
+    {"op": "add", "path": "/fields/System.State", "value": "Closed"},
+    {"op": "add", "path": "/fields/System.IterationPath", "value": "x"},
+    {"op": "remove", "path": "/fields/System.Title"},
+    {"op": "replace", "path": "/fields/System.Title", "value": "X"},
+    {"op": "add", "path": "/relations/-", "value": {"rel": "System.LinkTypes.Hierarchy-Forward", "url": "u"}},
+    {"op": "remove", "path": "/relations/0"},
+    {"op": "add", "path": "/fields/Custom.Other", "value": "x"},
+])
+def test_write_guard_refuses_other_operations(tmp_path, op):
+    t = FakeTransport()
+    c = client(tmp_path, t, auth="azure-cli")
+    for call in (lambda: c.create_item("Epic", [TITLE_OP, op]), lambda: c.update_item(5, [op], 3),
+                 lambda: c.update_item(5, [op], 3, validate_only=True)):
+        with pytest.raises(DevopsError, match="not allowed"):
+            call()
+    assert t.calls == []
+
+
+def test_write_guard_allows_managed_operations(tmp_path):
+    t = FakeTransport()
+    ops = [TITLE_OP, {"op": "add", "path": "/fields/System.Description", "value": "d"},
+           {"op": "add", "path": "/fields/System.Tags", "value": "a"},
+           {"op": "add", "path": "/fields/Microsoft.VSTS.Common.AcceptanceCriteria", "value": "c"},
+           parent_op("kunde-a", 3)]
+    client(tmp_path, t, auth="azure-cli").update_item(5, ops, 3)
+    assert len(t.calls) == 1
+
+
+def test_write_guard_uses_configured_criteria_field(tmp_path):
+    t = FakeTransport()
+    op = {"op": "add", "path": "/fields/Custom.Kriterien", "value": "c"}
+    client(tmp_path, t, auth="azure-cli", criteria_field="Custom.Kriterien").create_item("Epic", [op])
+    assert len(t.calls) == 1
+
+
+@pytest.mark.parametrize("auth", ["pat", "service-principal"])
+def test_write_needs_azure_cli_but_dry_run_does_not(tmp_path, auth):
+    t = FakeTransport()
+    c = client(tmp_path, t, auth=auth)
+    with pytest.raises(DevopsError, match="azure-cli"):
+        c.create_item("Epic", [TITLE_OP])
+    with pytest.raises(DevopsError, match="azure-cli"):
+        c.update_item(5, [TITLE_OP], 3)
+    assert t.calls == []
+    c.create_item("Epic", [TITLE_OP], validate_only=True)
+    c.update_item(5, [TITLE_OP], 3, validate_only=True)
+    assert len(t.calls) == 2

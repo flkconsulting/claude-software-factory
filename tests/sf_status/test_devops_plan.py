@@ -321,3 +321,20 @@ def test_cli_plan_evidence_errors_are_told_apart(tmp_path, monkeypatch, capsys):
     err = capsys.readouterr().err
     ev.chmod(0o644)
     assert "cannot read" in err and "not valid JSON" not in err
+
+
+def test_update_dry_run_has_no_parent_link(tmp_path):
+    c = FakeClient({5012: item(5012)})
+    ev = evidence(written={"System.Title": "Export nach DATEV", "System.Description": text_to_html("Alt.")})
+    ev["files"][REL]["5012"]["parent"] = 4711
+    plan = compute(REL, one_feature(), ev, c, settings(tmp_path))
+    assert plan.actions[0].kind == "update" and plan.actions[0].parent == 4711
+    ops = [call for call in c.calls if call[0] == "update_item"][0][2]
+    assert ops and not any(op["path"] == "/relations/-" for op in ops)
+
+
+def test_render_starts_with_notice(tmp_path):
+    from sf_status import devops_context
+    assert render(Plan()).startswith(devops_context.NOTICE + "\n")
+    plan = compute(REL, parse(NEW), {"files": {}}, FakeClient(), settings(tmp_path))
+    assert render(plan).startswith(devops_context.NOTICE + "\n")

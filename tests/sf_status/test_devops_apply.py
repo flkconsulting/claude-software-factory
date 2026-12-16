@@ -256,3 +256,50 @@ def test_run_dispatches_apply_without_server_config(tmp_path, monkeypatch, capsy
     monkeypatch.setattr(devops_cli, "_load_server", lambda: pytest.fail("server config must not be read"))
     assert devops_cli.run(_cli_args(tmp_path)) == 2  # pytest has no terminal
     assert "own terminal" in capsys.readouterr().err
+
+
+class Tty(io.StringIO):
+    def __init__(self, text="", tty=True):
+        super().__init__(text)
+        self.tty = tty
+        self.reads = 0
+
+    def isatty(self):
+        return self.tty
+
+    def readline(self, *a):
+        self.reads += 1
+        return super().readline(*a)
+
+
+def test_confirm_ja_on_terminal():
+    out = Tty(tty=True)
+    assert devops_apply.confirm(Tty("ja\n"), out, "Q? ") is True
+    assert out.getvalue() == "Q? "
+
+
+@pytest.mark.parametrize("answer", ["nein\n", "\n", "JA\n", "j\n", ""])
+def test_confirm_other_answer_is_false(answer):
+    assert devops_apply.confirm(Tty(answer), Tty(), "Q? ") is False
+
+
+@pytest.mark.parametrize("stdin_tty,stdout_tty", [(False, True), (True, False), (False, False)])
+def test_confirm_without_terminal_does_not_read(stdin_tty, stdout_tty):
+    stdin, stdout = Tty("ja\n", stdin_tty), Tty(tty=stdout_tty)
+    assert devops_apply.confirm(stdin, stdout, "Q? ") is False
+    assert stdin.reads == 0 and stdout.getvalue() == ""
+
+
+def test_create_with_missing_parent_key_raises_and_writes_no_orphan(tmp_path, monkeypatch):
+    setup(tmp_path)
+    st, c = settings(tmp_path), Fake()
+    real = devops_plan.compute
+
+    def child_first(*a, **kw):
+        plan = real(*a, **kw)
+        plan.actions.reverse()
+        return plan
+    monkeypatch.setattr(devops_plan, "compute", child_first)
+    with pytest.raises(ApplyError, match="parent was not created"):
+        apply(tmp_path, REL, checksum_of(tmp_path, c, st), c, st, set(), yes)
+    assert c.calls == []

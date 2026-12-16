@@ -236,13 +236,33 @@ class DevopsClient:
             "ids": int(wid), "$expand": "relations", "errorPolicy": "omit"})).get("value", [])
         return got[0] if got else None
 
+    def _guard_patch(self, ops: list[dict], validate_only: bool) -> None:
+        """Only the managed fields, the parent link and the revision test may be written, and only with azure-cli."""
+        if not validate_only and self.s.auth != "azure-cli":
+            raise DevopsError("work items are written only with the owner's own sign-in (auth azure-cli)")
+        fields = {f"/fields/{r}" for r in ("System.Title", "System.Description", "System.Tags")}
+        if self.s.criteria_field:
+            fields.add(f"/fields/{self.s.criteria_field}")
+        for op in ops:
+            path, kind = op.get("path"), op.get("op")
+            if kind == "add" and path in fields:
+                continue
+            if kind == "add" and path == "/relations/-" and \
+                    (op.get("value") or {}).get("rel") == "System.LinkTypes.Hierarchy-Reverse":
+                continue
+            if kind == "test" and path == "/rev":
+                continue
+            raise DevopsError(f"patch operation not allowed: {kind} {path}")
+
     def create_item(self, type_name: str, ops: list[dict], validate_only: bool = False) -> dict:
         """POST is never repeated: after a timeout the item may exist."""
+        self._guard_patch(ops, validate_only)
         query = {"validateOnly": "true"} if validate_only else None
         return self._call("POST", self._url(f"wit/workitems/${_quote(type_name)}", query=query), ops,
                           retry_timeout=False, content_type="application/json-patch+json")
 
     def update_item(self, wid: int, ops: list[dict], rev: int | None, validate_only: bool = False) -> dict:
+        self._guard_patch(ops, validate_only)
         if rev is not None:
             ops = [{"op": "test", "path": "/rev", "value": rev}] + list(ops)
         query = {"validateOnly": "true"} if validate_only else None

@@ -178,12 +178,21 @@ def test_cert_expires_rejects_unknown_month(tmp_path, monkeypatch):
     assert devops_auth.cert_expires(tmp_path / "c.pem") is None
 
 
+def az_out(token="tok", **kw):
+    return json.dumps({"accessToken": token, **kw})
+
+
+@pytest.fixture(autouse=True)
+def _clear_az_cache():
+    devops_auth._AZ_CACHE.clear()
+
+
 def test_token_azure_cli_passes_tenant(tmp_path):
     calls = []
 
     def runner(cmd, **kw):
         calls.append(cmd)
-        return subprocess.CompletedProcess(cmd, 0, "tok\n", "")
+        return subprocess.CompletedProcess(cmd, 0, az_out(), "")
     s = settings(tmp_path, auth="azure-cli", tenant="t-1")
     assert devops_auth.token_azure_cli(s, runner=runner) == "tok"
     cmd = calls[0]
@@ -197,3 +206,46 @@ def test_token_azure_cli_failure_hides_output(tmp_path):
     with pytest.raises(DevopsError) as e:
         devops_auth.token_azure_cli(settings(tmp_path, auth="azure-cli"), runner=runner)
     assert "SECRET-DETAIL" not in str(e.value) and "az login" in str(e.value)
+
+
+def test_token_azure_cli_asks_az_once_per_process(tmp_path):
+    calls = []
+
+    def runner(cmd, **kw):
+        calls.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0, az_out("tok-1", expires_on=2000), "")
+    s = settings(tmp_path, auth="azure-cli", tenant="t-1")
+    assert devops_auth.token_azure_cli(s, runner=runner, now=lambda: 1000.0) == "tok-1"
+    assert devops_auth.token_azure_cli(s, runner=runner, now=lambda: 1500.0) == "tok-1"
+    assert len(calls) == 1
+    assert devops_auth.token_azure_cli(s, runner=runner, now=lambda: 1950.0) == "tok-1"  # inside the margin: asks again
+    assert len(calls) == 2
+
+
+def test_token_azure_cli_default_lifetime_without_expiry(tmp_path):
+    calls = []
+
+    def runner(cmd, **kw):
+        calls.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0, az_out("tok-2"), "")
+    s = settings(tmp_path, auth="azure-cli")
+    devops_auth.token_azure_cli(s, runner=runner, now=lambda: 0.0)
+    devops_auth.token_azure_cli(s, runner=runner, now=lambda: 100.0)
+    assert len(calls) == 1
+    devops_auth.token_azure_cli(s, runner=runner, now=lambda: 290.0)  # 300 s default minus the safety margin
+    assert len(calls) == 2
+
+
+def test_token_azure_cli_expireson_text(tmp_path):
+    s = settings(tmp_path, auth="azure-cli")
+    runner = lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, az_out(expiresOn="2999-01-01 10:00:00.000000"), "")
+    assert devops_auth.token_azure_cli(s, runner=runner) == "tok"
+    assert devops_auth._AZ_CACHE[s.tenant][1] > 3e10
+
+
+def test_token_azure_cli_garbage_hides_output_and_is_not_cached(tmp_path):
+    s = settings(tmp_path, auth="azure-cli")
+    runner = lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, "not json tok-SECRET", "")
+    with pytest.raises(DevopsError) as e:
+        devops_auth.token_azure_cli(s, runner=runner)
+    assert "tok-SECRET" not in str(e.value) and devops_auth._AZ_CACHE == {}

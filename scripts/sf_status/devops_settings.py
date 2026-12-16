@@ -1,6 +1,7 @@
 """Azure DevOps settings of a project (Project.devops): parsing and validation, no network."""
 import json
 import os
+import re
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 from pathlib import Path
@@ -9,6 +10,7 @@ AUTHS = ("service-principal", "pat", "azure-cli")
 REPO_FILE = ".factory/devops.json"
 DEFAULT_TYPE_MAP = {"epic": "Epic", "feature": "Feature", "story": "User Story"}
 DEFAULT_CRITERIA_FIELD = "Microsoft.VSTS.Common.AcceptanceCriteria"
+_CRITERIA_FIELD = re.compile(r"Microsoft\.VSTS\.Common\.AcceptanceCriteria|Custom\.[A-Za-z0-9_]+")
 PAT_MAX_DAYS = 90
 
 # Boards priority (1-4) -> rank, per work item kind (spec section 5)
@@ -141,6 +143,9 @@ def parse(d: dict, home: Path, folder: Path | None = None, today: date | None = 
         for name, value in (("tenant", tenant), ("client_id", client_id)):
             if not value.strip():
                 raise ValueError(f"devops.{name} is required with auth service-principal")
+    criteria_field = _text(d, "criteria_field", DEFAULT_CRITERIA_FIELD)
+    if criteria_field and not _CRITERIA_FIELD.fullmatch(criteria_field):
+        raise ValueError("devops.criteria_field must be Microsoft.VSTS.Common.AcceptanceCriteria or Custom.<name>")
     return DevopsSettings(
         org=_text(d, "org"), project=_text(d, "project"), repo=_text(d, "repo"), auth=auth,
         credential=cred, tenant=tenant, client_id=client_id,
@@ -148,7 +153,7 @@ def parse(d: dict, home: Path, folder: Path | None = None, today: date | None = 
         language=_text(d, "language", "de"), tag=_text(d, "tag", "FLK-bewerten"),
         interval_minutes=interval, pat_expires=pat_expires, rank_map=rank_map, state_map=state_map,
         iteration_root=_text(d, "iteration_root", ""), source_label=_text(d, "source_label", "Kunde A, Boards"),
-        mode=mode_name, type_map=type_map, criteria_field=_text(d, "criteria_field", DEFAULT_CRITERIA_FIELD))
+        mode=mode_name, type_map=type_map, criteria_field=criteria_field)
 
 
 def load_repo(folder: Path) -> DevopsSettings:

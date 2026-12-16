@@ -13,6 +13,12 @@ _COMMENT = re.compile(r"<!--.*?-->")
 _FENCE = re.compile(r"^\s*(```|~~~)")
 
 
+def _no_comment(line_no: int, text: str) -> None:
+    """A hidden HTML comment would travel to Boards unseen by the owner; only `<!-- id: N -->` is allowed."""
+    if "<!--" in text:
+        raise ZerlegungError(line_no, "HTML comment not allowed here (only '<!-- id: N -->' after a heading)")
+
+
 class ZerlegungError(Exception):
     def __init__(self, line: int, reason: str):
         super().__init__(f"line {line}: {reason}")
@@ -56,6 +62,7 @@ def _heading_parts(line_no: int, text: str):
     title = title.strip()
     if not title:
         raise ZerlegungError(line_no, "empty title")
+    _no_comment(line_no, title)
     return LEVELS[word], title, wid
 
 
@@ -122,6 +129,8 @@ def parse(text: str) -> Decomposition:
             body, crit, in_crit = [], [], False
             continue
         if in_crit:
+            if not (in_fence or _FENCE.match(raw)):
+                _no_comment(no, raw)
             crit.append(raw)
             continue
         if cur is None:
@@ -141,9 +150,12 @@ def parse(text: str) -> Decomposition:
             continue
         am = re.match(r"^Akzeptanzkriterien:\s*(.*?)\s*$", raw)
         if am:
+            _no_comment(no, am.group(1))
             in_crit, crit_line = True, no
             crit = [am.group(1)] if am.group(1) else []
             continue
+        if not (in_fence or _FENCE.match(raw)):
+            _no_comment(no, raw)
         body.append(raw)
     finish()
     return Decomposition(title, parent, roots)

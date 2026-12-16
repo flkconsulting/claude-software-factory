@@ -115,6 +115,8 @@ def apply(repo: Path, rel_path: str, expected: str, client, settings, overwrite:
     for a in actions:
         if a.kind == "create":
             parent = ids.get(a.parent) if isinstance(a.parent, str) else a.parent
+            if isinstance(a.parent, str) and not parent:
+                raise ApplyError(f"{a.key}: its parent was not created; nothing more was written, run plan again")
             ops = devops_plan.ops_for(a, settings, None, with_parent=False)
             if parent:
                 ops.append(parent_op(settings.org, parent))

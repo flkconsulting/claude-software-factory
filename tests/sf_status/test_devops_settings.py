@@ -204,3 +204,15 @@ def test_settings_of_merges_repo_file(cred, tmp_path):
 def test_check_layout_refuses_planning_in_repo(tmp_path):
     assert "absolute path outside the repository" in devops_cli.check_layout(_project(tmp_path, "planning/wave-plan.md"))
     assert devops_cli.check_layout(_project(tmp_path, str(tmp_path / "state" / "wave-plan.md"))) is None
+
+
+@pytest.mark.parametrize("field", ["System.Title", "System.State", "System.History", "Microsoft.VSTS.Common.Priority",
+                                   "Custom.", "Custom.a-b", "custom.x", "Custom.x/y"])
+def test_criteria_field_must_be_acceptance_criteria_or_custom(cred, tmp_path, field):
+    with pytest.raises(ValueError, match="criteria_field"):
+        devops_settings.parse(good(cred, criteria_field=field), tmp_path / "home")
+
+
+@pytest.mark.parametrize("field", ["Microsoft.VSTS.Common.AcceptanceCriteria", "Custom.Kriterien_2", ""])
+def test_criteria_field_allowed_values(cred, tmp_path, field):
+    assert devops_settings.parse(good(cred, criteria_field=field), tmp_path / "home").criteria_field == field
