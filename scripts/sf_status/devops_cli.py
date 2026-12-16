@@ -72,6 +72,13 @@ def add_parser(sub) -> None:
                                     "(read-only; runs in the clone, no server config needed)")
     pn.add_argument("file", help="decomposition file (Markdown) inside the repository")
     pn.add_argument("--folder", default=".", help="repository with .factory/devops.json")
+    ap = ds.add_parser("apply", help="create and change work items from a shown plan (own terminal only; "
+                                     "runs in the clone, no server config needed)")
+    ap.add_argument("file", help="decomposition file (Markdown) inside the repository")
+    ap.add_argument("--plan", required=True, help="plan checksum shown by `plan`")
+    ap.add_argument("--overwrite", action="append", default=[], metavar="ID:FIELDREF",
+                    help="write a field although the customer changed it (asked again)")
+    ap.add_argument("--folder", default=".", help="repository with .factory/devops.json")
     hk = ds.add_parser("hook", help="git hooks of the customer clone (no server config needed)")
     hs = hk.add_subparsers(dest="hook_command", required=True)
     hc = hs.add_parser("commit-msg", help="check a commit message file for internals")
@@ -404,30 +411,37 @@ def context_command(args) -> int:
     return 0
 
 
+def _plan_inputs(args):
+    """(folder, settings, rel_path, decomposition, evidence); ValueError carries the message for the user."""
+    from . import devops_settings, devops_zerlegung
+    folder = Path(args.folder).resolve()
+    settings = devops_settings.load_repo(folder)
+    path = (folder / args.file).resolve()  # relative to --folder; absolute paths stay as given
+    try:
+        rel_path = path.relative_to(folder).as_posix()
+    except ValueError:
+        raise ValueError("the decomposition file must lie inside the repository") from None
+    try:
+        decomp = devops_zerlegung.parse(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError) as e:
+        raise ValueError(f"cannot read {args.file}: {type(e).__name__}") from None
+    except devops_zerlegung.ZerlegungError as e:
+        raise ValueError(f"{args.file}: {e}") from None
+    try:
+        evidence = devops_zerlegung.load_evidence(folder)
+    except OSError as e:
+        raise ValueError(f"cannot read {devops_zerlegung.EVIDENCE}: {type(e).__name__}") from None
+    except ValueError:
+        raise ValueError(f"{devops_zerlegung.EVIDENCE} is not valid JSON") from None
+    return folder, settings, rel_path, decomp, evidence
+
+
 def plan_command(args) -> int:
     """0 plan shown, 1 network/API, 2 file or settings."""
-    from . import devops_plan, devops_settings, devops_zerlegung
+    from . import devops_plan
     from .devops_client import DevopsError
-    folder = Path(args.folder).resolve()
     try:
-        settings = devops_settings.load_repo(folder)
-        path = (folder / args.file).resolve()  # relative to --folder; absolute paths stay as given
-        try:
-            rel_path = path.relative_to(folder).as_posix()
-        except ValueError:
-            raise ValueError("the decomposition file must lie inside the repository") from None
-        try:
-            decomp = devops_zerlegung.parse(path.read_text(encoding="utf-8"))
-        except (OSError, UnicodeDecodeError) as e:
-            raise ValueError(f"cannot read {args.file}: {type(e).__name__}") from None
-        except devops_zerlegung.ZerlegungError as e:
-            raise ValueError(f"{args.file}: {e}") from None
-        try:
-            evidence = devops_zerlegung.load_evidence(folder)
-        except OSError as e:
-            raise ValueError(f"cannot read {devops_zerlegung.EVIDENCE}: {type(e).__name__}") from None
-        except ValueError:
-            raise ValueError(f"{devops_zerlegung.EVIDENCE} is not valid JSON") from None
+        _, settings, rel_path, decomp, evidence = _plan_inputs(args)
         client = context_client(settings)
         plan = devops_plan.compute(rel_path, decomp, evidence, client, settings)
     except ValueError as e:
@@ -437,6 +451,46 @@ def plan_command(args) -> int:
         print(f"sf-status: devops plan failed: {e}", file=sys.stderr)
         return 1
     sys.stdout.write(devops_plan.render(plan))
+    return 0
+
+
+def apply_command(args, stdin=None, stdout=None) -> int:
+    """0 done (also when declined), 1 network/API, 2 usage, terminal, file, settings or changed plan."""
+    from . import devops_apply
+    from .devops_client import DevopsError
+    stdin, stdout = stdin or sys.stdin, stdout or sys.stdout
+    try:
+        tty = stdin.isatty() and stdout.isatty()
+    except (AttributeError, ValueError):
+        tty = False
+    if not tty:
+        print("sf-status: apply needs your own terminal; run it there yourself", file=sys.stderr)
+        return 2
+    overwrite = set()
+    for raw in args.overwrite:
+        wid, sep, ref = raw.partition(":")
+        if not (sep and wid.isdigit() and ref):
+            print(f"sf-status: --overwrite needs <id>:<fieldref>, got {raw!r}", file=sys.stderr)
+            return 2
+        overwrite.add((int(wid), ref))
+    result = None
+    try:
+        folder, settings, rel_path, _, _ = _plan_inputs(args)
+        client = context_client(settings)
+        result = devops_apply.apply(folder, rel_path, args.plan, client, settings, overwrite,
+                                    lambda q: devops_apply.confirm(stdin, stdout, q))
+    except (ValueError, devops_apply.ApplyError) as e:
+        print(f"sf-status: {e}", file=sys.stderr)
+        return 2
+    except DevopsError as e:
+        print(f"sf-status: devops apply failed: {e}; ids written so far are in the file and in "
+              f"{'.factory/devops-zerlegung.json'}", file=sys.stderr)
+        return 1
+    print(f"created {len(result.created)}, updated {len(result.updated)}, skipped {len(result.skipped)}")
+    for line in result.skipped:
+        print(f"skipped {line}")
+    for wid in result.reassess:
+        print(f"#{wid}: assessed \u2013 reassessment needed (the server shows a notice after the next pull)")
     return 0
 
 
@@ -453,6 +507,8 @@ def run(args) -> int:
         return context_command(args)
     if args.devops_command == "plan":  # same: runs in the clone
         return plan_command(args)
+    if args.devops_command == "apply":  # same: runs in the clone, own terminal
+        return apply_command(args)
     try:
         cfg = _load_server()
     except ValueError as e:

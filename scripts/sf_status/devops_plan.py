@@ -73,13 +73,26 @@ def _evidence_record(evidence: dict, rel_path: str, wid: int) -> "dict | None":
     return None
 
 
+def wanted_fields(e, settings) -> "dict[str, str]":
+    wanted = {TITLE: e.title}
+    if e.description:
+        wanted[DESCRIPTION] = text_to_html(e.description)
+    if e.criteria and settings.criteria_field:
+        wanted[settings.criteria_field] = text_to_html(e.criteria)
+    return wanted
+
+
+def walk(entries):
+    yield from _walk(entries)
+
+
 def _walk(entries):
     for e in entries:
         yield e
         yield from _walk(e.children)
 
 
-def _conflicts(client, wid: int, record: dict, managed) -> "list[Conflict]":
+def find_conflicts(client, wid: int, record: dict, managed) -> "list[Conflict]":
     seen = set(record.get("revs", []))
     base = int(record.get("rev", 0))
     merged: "dict[str, Conflict]" = {}
@@ -139,11 +152,7 @@ def compute(rel_path: str, decomp, evidence: dict, client, settings) -> Plan:
 
     def visit(e, parent_key: "str | None", parent_ref: "int | str | None") -> None:
         key = (parent_key + "/" if parent_key else "") + f"{WORDS[e.level]}:{e.title}"
-        wanted = {TITLE: e.title}
-        if e.description:
-            wanted[DESCRIPTION] = text_to_html(e.description)
-        if e.criteria and settings.criteria_field:
-            wanted[settings.criteria_field] = text_to_html(e.criteria)
+        wanted = wanted_fields(e, settings)
         type_name = settings.type_map[e.level]
         if e.id is None:
             if isinstance(parent_ref, int):
@@ -160,7 +169,7 @@ def compute(rel_path: str, decomp, evidence: dict, client, settings) -> Plan:
             if item is None:  # not visible: no history call (it would fail), but never silent
                 plan.warnings.append(f"not visible (#{e.id})")
             else:
-                found = _conflicts(client, e.id, record, managed)
+                found = find_conflicts(client, e.id, record, managed)
                 plan.conflicts += found
                 blocked = {c.field for c in found}
                 changed = {r: v for r, v in wanted.items() if v != written.get(r) and r not in blocked}

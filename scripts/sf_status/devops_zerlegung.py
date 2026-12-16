@@ -173,7 +173,8 @@ def load_evidence(repo: Path) -> dict:
     if not path.is_file():
         return {"files": {}}
     data = json.loads(path.read_text(encoding="utf-8"))
-    data.setdefault("files", {})
+    if not isinstance(data, dict) or not isinstance(data.setdefault("files", {}), dict):
+        raise ValueError("evidence is not a JSON object")
     return data
 
 

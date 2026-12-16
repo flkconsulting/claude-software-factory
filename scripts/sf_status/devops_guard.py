@@ -78,6 +78,20 @@ def check_internals(text: str) -> list[str]:
     return reasons
 
 
+_FILE_RULES = ("time estimate (number with hours or minutes)", "time estimate (days or weeks in estimate wording)",
+               "cost information", "token information")
+
+
+def check_file_internals(text: str) -> list[str]:
+    """Estimates, costs and tokens only (decomposition fields); no D/Q/F, model or path rule."""
+    norm = normalize(text).casefold()
+    reasons = [f"internal information: {name}" for name, rx in _INTERNAL_RULES
+               if name in _FILE_RULES and rx.search(norm)]
+    if _hour_table_cells(norm):
+        reasons.append("internal information: hours in a table column")
+    return reasons
+
+
 def _split(text: str):
     """(text before first heading, [(heading, body)])."""
     found = list(_HEADING.finditer(text))

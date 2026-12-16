@@ -83,3 +83,11 @@ def test_render_normalizes_like_check():
     assert devops_guard.check_assessment(full, "de") == []
     has, effort = devops_map.assessment([{"text": devops_guard.render_comment(full, "de")}])
     assert has and effort == "M"
+
+
+def test_check_file_internals():
+    from sf_status.devops_guard import check_file_internals
+    for bad in ("3,5 PT", "1.200 €", "40 USD", "| Task | Std |\n| - | - |\n| a | 4 |"):
+        assert check_file_internals(bad), bad
+    for ok in ("D-12", "Sonnet", "docs/plan.md"):
+        assert check_file_internals(ok) == [], ok
