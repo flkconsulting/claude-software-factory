@@ -12,6 +12,7 @@ This folder holds the planning, independent of the code branch: what is planned,
 | `TICKETS.md` | **T-x** tickets (bugs, ideas, requests) with kind, rank, state and target version |
 | `RELEASES.md` | versions (line, state) and which customer gets which version |
 | `TODO.md` | next steps, only with references to numbers and plans |
+| `docs/zerlegung/` (in the repo) | decomposition files of an Azure DevOps project (skill `devops-zerlegung`); operational files (ticket mirror, wave plan, context files) stay outside the repo |
 | `ERRORS.jsonl` | one JSON line per solved error cause (date, symptom, cause, fix, ref); search it first, append after the fix (skill `error-index`); no secrets, tokens or names |
 
 ## Rules for agents

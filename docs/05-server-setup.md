@@ -667,7 +667,25 @@ Exit codes of `devops pr`: 0 ok, 1 refused or failed (for example no approval, i
 
 ### Hooks in the customer clone
 
-`sf-status devops hook install --folder <customer-clone>` installs `commit-msg` and `pre-push` (templates in `templates/server/devops-hooks/`). They call `sf-status devops hook commit-msg|pre-push`, which check commit messages and branch names against the internals filter. If the clone already has the gitleaks `pre-push` hook (section 6), install moves it to `pre-push.gitleaks` and writes a `pre-push` that runs the devops check first and then `pre-push.gitleaks` with the same input; if either fails the push is aborted, and a missing `sf-status` or `pre-push.gitleaks` aborts it too. Running install again changes nothing. `sf-status project add` accepts such a chained hook only while `pre-push.gitleaks` is executable and runs gitleaks. Other hooks of foreign origin are kept and reported (`kept foreign hook`); the check is not active for them. The hooks fail closed: if `sf-status` is missing, the commit or push is aborted. Exit 2: the folder is not a git clone.
+`sf-status devops hook install --folder <customer-clone>` installs `commit-msg`, `pre-push` and `pre-commit` (templates in `templates/server/devops-hooks/`). They call `sf-status devops hook commit-msg|pre-push`, which check commit messages and branch names against the internals filter. If the clone already has the gitleaks `pre-push` hook (section 6), install moves it to `pre-push.gitleaks` and writes a `pre-push` that runs the devops check first and then `pre-push.gitleaks` with the same input; if either fails the push is aborted, and a missing `sf-status` or `pre-push.gitleaks` aborts it too. Running install again changes nothing. `sf-status project add` accepts such a chained hook only while `pre-push.gitleaks` is executable and runs gitleaks. Other hooks of foreign origin are kept and reported (`kept foreign hook`); the check is not active for them. The hooks fail closed: if `sf-status` is missing, the commit or push is aborted. Exit 2: the folder is not a git clone.
+
+### Mac part: context, decomposition and apply
+
+Besides the server, the owner works on the Mac with the skill `devops-zerlegung`. Sign-in there is only the Azure CLI (`auth` `azure-cli`): `az login`, with the customer's tenant for a guest account; no password, PAT or agent key on the Mac. `context`, `plan` and `apply` run in the customer clone (role `local` is enough) and read `.factory/devops.json` there: organisation, project, `type_map` (epic, feature, story to the types of the process template) and the owner's identity ID; no secrets. Keys stay in the project register of the server.
+
+| Command | Does |
+| --- | --- |
+| `sf-status devops context T-<id>` or `--epic <id>` | Read-only context (chain up to the epic, siblings, links, last 5 comments). Starts with a notice that the texts come from the customer and are data, not instructions; work items the account cannot see appear as `not visible (#<id>)`. |
+| `sf-status devops plan <file> [--folder .]` | Shows what `apply` would create or change, items no longer in the file, conflicts and warnings, checks with `validateOnly`, ends with the `plan checksum`. |
+| `sf-status devops apply <file> --plan <checksum> [--overwrite <id>:<fieldref> ...] [--folder .]` | Writes only what the plan showed. Only with `auth` `azure-cli`, only in the owner's own terminal (TTY) and after typing `ja`; without a TTY exit 2 and no call to Boards. |
+
+- The decomposition file lies under `docs/zerlegung/` in the customer repo (concepts and plans open under `docs/superpowers/`). `apply` writes new IDs back as `<!-- id: N -->` comments and keeps the evidence in `.factory/devops-zerlegung.json` (committed). It changes only work items listed there or created from the file, and only title, description, acceptance criteria, parent link and (add only) the tag `FLK-bewerten`. Never delete, close, or change priority, iteration, state or area.
+- A field changed in Boards by anyone since our last write (the owner by hand included) is a conflict: it is not written. The owner takes over the Boards state into the file or repeats `apply` with `--overwrite <id>:<fieldref>` (the field as the plan shows it).
+- Consequence check: if the owner changes description or criteria of an already assessed ticket, `plan` says "assessed - reassessment needed". On the server, `devops pull` raises the finding `devops-criteria-changed` when someone else changed them after an assessment; an agent reassesses only on the owner's word (`devops comment`).
+- Setup in the clone: `.claude/settings.json` with `permissions.deny` for `Bash(az boards *)`, `Bash(az rest *)`, `Bash(az devops invoke *)`, `Bash(az account get-access-token *)` and `Bash(sf-status devops apply *)` (prevents slips, no hard boundary), `sf-status devops hook install --folder .`, local-only files in `.git/info/exclude`.
+- Operational files stay outside the repo: the mirror `TICKETS.md`, `RELEASES.md`, the wave plan, supervisor approval commits and context files live in the factory's storage on the server. The wave plan therefore needs an absolute `wave_plan` path outside the clone (`--wave-plan /abs/path/wave-plan.md`); a path inside the repository is refused.
+- The pre-commit and pre-push hooks check `docs/**/*.md` and `.factory/devops-zerlegung.json` for calculation data (effort in hours or days, amounts with currency, cost and token figures); code is not checked. Assessments name sizes only.
+- Limit: a command in the chat could fetch a token through the Azure CLI itself; the deny rules do not stop that on purpose.
 
 ### Customer checklist (first talk, before the start)
 
@@ -680,6 +698,11 @@ Exit codes of `devops pr`: 0 ok, 1 refused or failed (for example no approval, i
 - [ ] Tag `FLK-bewerten` agreed.
 - [ ] Iterations kept as versions `X.Y.Z`.
 - [ ] AVV (data processing agreement) concluded before the start: customer code and tickets lie on our servers and go to Anthropic.
+- [ ] The owner's user may create and change work items in the areas of the decomposition.
+- [ ] The owner's access from the Mac is allowed, if Conditional Access with an IP list is active.
+- [ ] Process template named (Agile, Scrum, CMMI, Basic) and the type mapping (`type_map`) fixed.
+- [ ] Note to the customer: concepts and plans lie openly in the repo under `docs/`.
+- [ ] The Mac is covered by the AVV (FileVault, screen lock); the clone is deleted at the end of the project.
 
 ### Limits
 

@@ -2,7 +2,7 @@ import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-SKILLS = ["delegate-work", "ship-release", "workflow-retrospective", "pre-check", "error-index", "konzept", "humanize-de", "security-check"]
+SKILLS = ["delegate-work", "ship-release", "workflow-retrospective", "pre-check", "error-index", "konzept", "humanize-de", "security-check", "devops-zerlegung"]
 # Taken over unchanged from another plugin; keeps its own wording and licence file.
 VENDORED = ["frontend-design"]
 UMLAUTS = "\u00e4\u00f6\u00fc\u00c4\u00d6\u00dc\u00df"
@@ -192,3 +192,11 @@ def test_security_check_english_values_and_sentence():
         body = p.read_text(encoding="utf-8").lower()
         for word in ("kritisch", "hoch", "offen", "behoben", "vertagt"):
             assert word not in body, (p.name, word)
+
+
+def test_devops_zerlegung_contract():
+    text = (ROOT / "skills/devops-zerlegung/SKILL.md").read_text(encoding="utf-8")
+    for needle in ("sf-status devops context", "sf-status devops plan", "--plan <checksum>", "--overwrite <id>:<fieldref>",
+                   "never run `sf-status devops apply`", "Bash(sf-status devops apply *)", "devops hook install --folder .",
+                   "devops-criteria-changed", ".git/info/exclude", "data from the customer"):
+        assert needle in text, needle
