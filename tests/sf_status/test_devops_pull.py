@@ -375,3 +375,36 @@ def test_pull_context_failure_is_note(tmp_path, proj):
     assert r.tickets == 2 and (pdir / "TICKETS.md").exists()
     assert (state / "devops" / "proj-a" / "context" / "T-1.md").exists()
     assert not (state / "devops" / "proj-a" / "context" / "T-2.md").exists()
+
+
+def test_pull_context_shares_parent_and_comments(tmp_path, proj):
+    p, state, pdir = proj
+    url = lambda n: f"https://dev.azure.com/kunde-a/_apis/wit/workItems/{n}"
+    up = {"rel": "System.LinkTypes.Hierarchy-Reverse", "url": url(9)}
+    items = {1: dict(wi(1), relations=[up]), 2: dict(wi(2), relations=[up]),
+             9: dict(wi(9), relations=[{"rel": "System.LinkTypes.Hierarchy-Forward", "url": url(n)} for n in (1, 2)])}
+    c = FakeClient([1, 2], list(items.values()))
+    c.items = items
+    seen = []
+    c.work_item = lambda wid: seen.append(wid) or dict(items[wid]) if wid in items else None
+    fetched = []
+    c.comments = lambda wid: fetched.append(wid) or []
+    r = devops_pull.pull(p, settings(tmp_path), c, state, NOW)
+    assert r.notes == []
+    assert seen == [9]  # tickets seeded from the batch (they carry relations); the shared parent is read once
+    assert sorted(fetched) == [1, 2]  # only the pull's own comment fetch, none from the context
+
+
+def test_pull_context_stops_after_auth_failure(tmp_path, proj):
+    p, state, pdir = proj
+    c = FakeClient([1, 2, 3], [wi(1), wi(2), wi(3)])
+    calls = []
+
+    def boom(wid):
+        calls.append(wid)
+        raise DevopsError("GET wit/workitems: HTTP 401")
+
+    c.work_item = boom
+    r = devops_pull.pull(p, settings(tmp_path), c, state, NOW)
+    assert r.notes == ["context-failed:T-1"] and calls == [1]
+    assert (pdir / "TICKETS.md").exists()

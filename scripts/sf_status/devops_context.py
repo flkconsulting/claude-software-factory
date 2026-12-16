@@ -61,8 +61,21 @@ def _block(text: str) -> str:
     return text if text else "(none)"
 
 
-def render_ticket(client, wid: int, settings) -> str:
-    item = client.work_item(wid)
+def _cached(client, cache: dict | None):
+    """work_item lookup that remembers every answer (None = not visible) in `cache` when one is given."""
+    def get(wid: int):
+        if cache is None:
+            return client.work_item(wid)
+        if wid not in cache:
+            cache[wid] = client.work_item(wid)
+        return cache[wid]
+    return get
+
+
+def render_ticket(client, wid: int, settings, cache: dict | None = None, comments: list | None = None) -> str:
+    """`cache` (id to item) is shared across tickets of one pull; `comments` skips the comments call."""
+    get = _cached(client, cache)
+    item = get(wid)
     if item is None:
         raise DevopsError(f"work item {int(wid)} is not visible")
     out = [NOTICE, "", f"# T-{wid} {_f(item, 'System.WorkItemType')}: {_f(item, 'System.Title')}", "",
@@ -77,7 +90,7 @@ def render_ticket(client, wid: int, settings) -> str:
             break
         parent_id = ids[0]
         seen.add(parent_id)
-        parent = client.work_item(parent_id)
+        parent = get(parent_id)
         if parent is None:
             chain.append(f"- not visible (#{parent_id})")
             break
@@ -88,22 +101,23 @@ def render_ticket(client, wid: int, settings) -> str:
     out += ["", "## Siblings", ""]
     sibs = []
     first_parent = (_ids(item, PARENT) or [None])[0]
-    parent_item = client.work_item(first_parent) if first_parent else None
+    parent_item = get(first_parent) if first_parent else None
     for sid in (_ids(parent_item, CHILD) if parent_item else []):
         if sid == int(wid):
             continue
-        sib = client.work_item(sid)
+        sib = get(sid)
         sibs.append(f"- not visible (#{sid})" if sib is None else f"- {_line(sib)} [{_f(sib, 'System.State')}]")
     out += sibs or ["(none)"]
     out += ["", "## Links", ""]
     links = []
     for lid, kind in _link_ids(item):
-        other = client.work_item(lid)
+        other = get(lid)
         links.append(f"- {kind}: not visible (#{lid})" if other is None
                      else f"- {kind}: {_line(other)} [{_f(other, 'System.State')}]")
     out += links or ["(none)"]
     out += ["", "## Comments", ""]
-    comments = sorted((c for c in client.comments(wid) if isinstance(c, dict)),
+    fetched = comments if comments is not None else client.comments(wid)
+    comments = sorted((c for c in fetched if isinstance(c, dict)),
                       key=lambda c: str(c.get("createdDate") or ""))[-COMMENTS:]
     rows = []
     for c in comments:
