@@ -68,6 +68,10 @@ def add_parser(sub) -> None:
     cx.add_argument("nr", nargs="?", default=None, help="ticket number T-<id>")
     cx.add_argument("--epic", type=int, default=None, help="epic id: print the tree epic, features, stories")
     cx.add_argument("--folder", default=".", help="repository with .factory/devops.json")
+    pn = ds.add_parser("plan", help="show what apply would create or change for a decomposition file "
+                                    "(read-only; runs in the clone, no server config needed)")
+    pn.add_argument("file", help="decomposition file (Markdown) inside the repository")
+    pn.add_argument("--folder", default=".", help="repository with .factory/devops.json")
     hk = ds.add_parser("hook", help="git hooks of the customer clone (no server config needed)")
     hs = hk.add_subparsers(dest="hook_command", required=True)
     hc = hs.add_parser("commit-msg", help="check a commit message file for internals")
@@ -400,6 +404,40 @@ def context_command(args) -> int:
     return 0
 
 
+def plan_command(args) -> int:
+    """0 plan shown, 1 network/API, 2 file or settings."""
+    from . import devops_plan, devops_settings, devops_zerlegung
+    from .devops_client import DevopsError
+    folder = Path(args.folder).resolve()
+    try:
+        settings = devops_settings.load_repo(folder)
+        path = (folder / args.file).resolve()  # relative to --folder; absolute paths stay as given
+        try:
+            rel_path = path.relative_to(folder).as_posix()
+        except ValueError:
+            raise ValueError("the decomposition file must lie inside the repository") from None
+        try:
+            decomp = devops_zerlegung.parse(path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError) as e:
+            raise ValueError(f"cannot read {args.file}: {type(e).__name__}") from None
+        except devops_zerlegung.ZerlegungError as e:
+            raise ValueError(f"{args.file}: {e}") from None
+        try:
+            evidence = devops_zerlegung.load_evidence(folder)
+        except (OSError, ValueError):
+            raise ValueError(f"{devops_zerlegung.EVIDENCE} is not valid JSON") from None
+        client = context_client(settings)
+        plan = devops_plan.compute(rel_path, decomp, evidence, client, settings)
+    except ValueError as e:
+        print(f"sf-status: {e}", file=sys.stderr)
+        return 2
+    except DevopsError as e:
+        print(f"sf-status: devops plan failed: {e}", file=sys.stderr)
+        return 1
+    sys.stdout.write(devops_plan.render(plan))
+    return 0
+
+
 def run(args) -> int:
     from . import devops_auth, devops_pull, effects
     from .devops_client import UrllibTransport
@@ -411,6 +449,8 @@ def run(args) -> int:
         return hook_install(args.folder)
     if args.devops_command == "context":  # runs in the customer clone (role local), no server config
         return context_command(args)
+    if args.devops_command == "plan":  # same: runs in the clone
+        return plan_command(args)
     try:
         cfg = _load_server()
     except ValueError as e:
