@@ -30,6 +30,7 @@ class Action:
     rev: "int | None"
     reassess: bool
     old: "dict[str, str]" = field(default_factory=dict)  # last written values (display only, not in the checksum)
+    title: str = ""  # the entry's title for display; part of the checksum
 
 
 @dataclass
@@ -55,7 +56,7 @@ def ops_for(action: Action, settings, item: "dict | None" = None, with_parent: b
     ops = [{"op": "add", "path": f"/fields/{ref}", "value": value} for ref, value in action.fields.items()]
     if action.add_tag:
         tags = [t.strip() for t in str((item or {}).get("fields", {}).get(TAGS, "")).split(";") if t.strip()]
-        if settings.tag not in tags:
+        if settings.tag.lower() not in {t.lower() for t in tags}:
             tags.append(settings.tag)
         ops.append({"op": "add", "path": f"/fields/{TAGS}", "value": "; ".join(tags)})
     if with_parent and isinstance(action.parent, int):
@@ -83,13 +84,9 @@ def wanted_fields(e, settings) -> "dict[str, str]":
 
 
 def walk(entries):
-    yield from _walk(entries)
-
-
-def _walk(entries):
     for e in entries:
         yield e
-        yield from _walk(e.children)
+        yield from walk(e.children)
 
 
 def find_conflicts(client, wid: int, record: dict, managed) -> "list[Conflict]":
@@ -125,7 +122,7 @@ def _child_ids(item: dict) -> "list[int]":
 
 def compute(rel_path: str, decomp, evidence: dict, client, settings) -> Plan:
     managed = managed_fields(settings)
-    entries = list(_walk(decomp.roots))
+    entries = list(walk(decomp.roots))
     # checks that need no network
     known = devops_zerlegung.known_ids(evidence)
     for e in entries:
@@ -138,13 +135,19 @@ def compute(rel_path: str, decomp, evidence: dict, client, settings) -> Plan:
 
     plan = Plan()
     children_cache: "dict[int, dict[str, int]]" = {}
+    items: "dict[int, dict | None]" = {}  # one fetch per work item in this run
+
+    def get_item(wid: int) -> "dict | None":
+        if wid not in items:
+            items[wid] = client.work_item(wid)
+        return items[wid]
 
     def titles_under(parent_id: int) -> "dict[str, int]":
         if parent_id not in children_cache:
             titles: "dict[str, int]" = {}
-            item = client.work_item(parent_id)
+            item = get_item(parent_id)
             for cid in _child_ids(item or {}):
-                child = client.work_item(cid)
+                child = get_item(cid)
                 if child:
                     titles.setdefault(str(child.get("fields", {}).get(TITLE, "")), cid)
             children_cache[parent_id] = titles
@@ -159,28 +162,33 @@ def compute(rel_path: str, decomp, evidence: dict, client, settings) -> Plan:
                 dup = titles_under(parent_ref).get(e.title)
                 if dup is not None:
                     plan.warnings.append(f'possible duplicate: "{e.title}" under #{parent_ref} is #{dup}')
-            plan.actions.append(Action("create", key, None, type_name, wanted, parent_ref, e.assess, None, False))
+            plan.actions.append(Action("create", key, None, type_name, wanted, parent_ref, e.assess, None, False,
+                                       title=e.title))
             ref: "int | str | None" = key
         else:
             ref = e.id
             record = _evidence_record(evidence, rel_path, e.id) or {}
             written = record.get("written", {})
-            item = client.work_item(e.id)
+            item = get_item(e.id)
             if item is None:  # not visible: no history call (it would fail), but never silent
                 plan.warnings.append(f"not visible (#{e.id})")
             else:
-                found = find_conflicts(client, e.id, record, managed)
+                # a foreign edit only matters for a field the file changes, and not if it already says what the file says
+                wanted_changed = {r: v for r, v in wanted.items() if v != written.get(r)}
+                found = [c for c in find_conflicts(client, e.id, record, managed)
+                         if c.field in wanted_changed and c.new != wanted_changed[c.field]]
                 plan.conflicts += found
                 blocked = {c.field for c in found}
-                changed = {r: v for r, v in wanted.items() if v != written.get(r) and r not in blocked}
-                tags = [t.strip() for t in str(item.get("fields", {}).get(TAGS, "")).split(";")]
-                tag = e.assess and settings.tag not in tags
+                current = item.get("fields", {})
+                changed = {r: v for r, v in wanted_changed.items() if r not in blocked and v != current.get(r)}
+                tags = {t.strip().lower() for t in str(current.get(TAGS, "")).split(";")}
+                tag = e.assess and settings.tag.lower() not in tags
                 if changed or tag:
                     reassess = bool({DESCRIPTION, settings.criteria_field} & set(changed)) and \
                         devops_map.last_assessment(client.comments(e.id)) is not None
                     plan.actions.append(Action("update", key, e.id, type_name, changed, record.get("parent"), tag,
                                                item.get("rev"), reassess,
-                                               {r: str(written.get(r, "")) for r in changed}))
+                                               {r: str(written.get(r, "")) for r in changed}, e.title))
         for c in e.children:
             visit(c, key, ref)
 
@@ -190,7 +198,7 @@ def compute(rel_path: str, decomp, evidence: dict, client, settings) -> Plan:
     plan.gone = sorted(int(i) for i in evidence.get("files", {}).get(rel_path, {}) if int(i) not in present)
 
     for a in plan.actions:  # one dry run per action; only a create carries a parent link (an update never re-adds it, like the real write); a new entry under a new parent has none yet
-        item = client.work_item(a.wid) if a.wid else None
+        item = get_item(a.wid) if a.wid else None
         ops = ops_for(a, settings, item, with_parent=a.kind == "create" and isinstance(a.parent, int))
         try:
             if a.kind == "create":
@@ -214,17 +222,19 @@ def render(plan: Plan) -> str:
     out: "list[str]" = [devops_context.NOTICE, ""]  # the plan shows customer text
     creates = [a for a in plan.actions if a.kind == "create"]
     updates = [a for a in plan.actions if a.kind == "update"]
+    titles = {a.key: a.title for a in creates if a.title}
     if creates:
         out.append("create:")
         for a in creates:
-            under = f" under {'#' + str(a.parent) if isinstance(a.parent, int) else a.parent}" if a.parent else ""
+            parent = titles.get(a.parent, a.parent)
+            under = f" under {'#' + str(parent) if isinstance(parent, int) else parent}" if parent else ""
             tag = " (+tag)" if a.add_tag else ""
-            out.append(f"  {a.type_name}: {a.key}{under}{tag}")
+            out.append(f"  {a.type_name}: {a.title or a.key}{under}{tag}")
     if updates:
         out.append("update:")
         for a in updates:
             note = "  assessed – reassessment needed" if a.reassess else ""
-            out.append(f"  #{a.wid} {a.key}{note}")
+            out.append(f"  #{a.wid} {a.title or a.key}{note}")
             for ref, new in a.fields.items():
                 out.append(f"    {ref}: {a.old.get(ref, '')} → {new}")
             if a.add_tag:

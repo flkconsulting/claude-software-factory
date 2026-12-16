@@ -175,11 +175,58 @@ def test_conflict_only_action_is_dropped(tmp_path):
     assert plan.actions == [] and len(plan.conflicts) == 1
 
 
-def test_franks_own_hand_edit_is_conflict(tmp_path):
+def test_conflict_when_file_changes_and_boards_differs(tmp_path):
     edit = upd(8, {"System.Title": {"oldValue": "Export nach DATEV", "newValue": "Von Hand"}}, by="FLK Agent")
-    c = FakeClient({5012: item(5012, rev=8)}, {5012: [edit]})
-    plan = compute(REL, one_feature(), evidence(), c, settings(tmp_path))
+    c = FakeClient({5012: item(5012, "Von Hand", rev=8)}, {5012: [edit]})
+    d = one_feature("# Zerlegung: Demo\n\n## Feature: Neuer Titel  <!-- id: 5012 -->\nNeue Beschreibung.\n")
+    plan = compute(REL, d, evidence(), c, settings(tmp_path))
     assert [(x.field, x.by) for x in plan.conflicts] == [("System.Title", "FLK Agent")]
+
+
+def test_no_conflict_when_file_does_not_change_field(tmp_path):
+    # acceptance case of 0.19.0: Boards title changed by hand, file unchanged
+    edit = upd(8, {"System.Title": {"oldValue": "Export nach DATEV", "newValue": "Von Hand"}}, by="FLK Agent")
+    c = FakeClient({5012: item(5012, "Von Hand", rev=8)}, {5012: [edit]})
+    d = one_feature("# Zerlegung: Demo\n\n## Feature: Export nach DATEV  <!-- id: 5012 -->\nNeue Beschreibung.\n")
+    plan = compute(REL, d, evidence(), c, settings(tmp_path))
+    assert plan.conflicts == [] and plan.actions == []
+    assert "no changes" in render(plan)
+
+
+def test_no_conflict_when_boards_value_equals_file(tmp_path):
+    edit = upd(8, {"System.Title": {"oldValue": "Export nach DATEV", "newValue": "Neuer Titel"}})
+    c = FakeClient({5012: item(5012, "Neuer Titel", rev=8)}, {5012: [edit]})
+    d = one_feature("# Zerlegung: Demo\n\n## Feature: Neuer Titel  <!-- id: 5012 -->\nNeue Beschreibung.\n")
+    plan = compute(REL, d, evidence(), c, settings(tmp_path))
+    assert plan.conflicts == [] and plan.actions == []
+
+
+def test_render_shows_titles_not_keys(tmp_path):
+    d = parse("# Zerlegung: Demo\n\n## Feature: Abnahme Export\n\n### Story: Datei pruefen\n")
+    out = render(compute(REL, d, {"files": {}}, FakeClient(), settings(tmp_path)))
+    assert "Feature: Abnahme Export" in out and "under Abnahme Export" in out
+    assert "Feature:Abnahme Export" not in out
+
+
+def test_plan_checksum_stable_across_runs(tmp_path):
+    runs = [checksum(compute(REL, parse(NEW), {"files": {}}, FakeClient(), settings(tmp_path))) for _ in range(2)]
+    assert runs[0] == runs[1]
+
+
+def test_tag_compare_ignores_case(tmp_path):
+    c = FakeClient({5012: item(5012, tags="flk-BEWERTEN")})
+    d = one_feature("# Zerlegung: Demo\n\n## Feature: Export nach DATEV  <!-- id: 5012 -->\nNeue Beschreibung.\nBewerten: ja\n")
+    assert compute(REL, d, evidence(), c, settings(tmp_path)).actions == []
+    act = Action("update", "k", 5012, "Feature", {}, None, True, 7, False)
+    assert devops_plan.ops_for(act, settings(tmp_path), c.items[5012]) == [
+        {"op": "add", "path": "/fields/System.Tags", "value": "flk-BEWERTEN"}]
+
+
+def test_work_item_fetched_once_per_updated_entry(tmp_path):
+    c = FakeClient({5012: item(5012)})
+    plan = compute(REL, one_feature(), evidence(), c, settings(tmp_path))
+    assert len(plan.actions) == 1
+    assert [x for x in c.calls if x == ("work_item", 5012)] == [("work_item", 5012)]
 
 
 def test_own_apply_revision_is_no_conflict(tmp_path):
@@ -275,7 +322,7 @@ def test_cli_plan_runs_without_server_config(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(devops_cli, "context_client", lambda s: FakeClient())
     assert devops_cli.run(_args(tmp_path)) == 0
     out = capsys.readouterr().out
-    assert "Epic:Buchhaltung" in out and out.splitlines()[-1].startswith("plan checksum: ")
+    assert "Epic: Buchhaltung" in out and out.splitlines()[-1].startswith("plan checksum: ")
     assert devops_cli.run(_args(tmp_path, str(tmp_path / "docs" / "x.md"))) == 0
 
 

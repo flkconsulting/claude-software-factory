@@ -44,7 +44,7 @@ def _record_write(repo: Path, rel_path: str, wid: int, rev, written: dict, paren
 
 
 def apply(repo: Path, rel_path: str, expected: str, client, settings, overwrite: "set[tuple[int, str]]",
-          confirm) -> ApplyResult:
+          ask) -> ApplyResult:
     repo = Path(repo)
     if settings.auth != "azure-cli":
         raise ApplyError("apply needs the owner's own sign-in (auth azure-cli)")
@@ -103,10 +103,10 @@ def apply(repo: Path, rel_path: str, expected: str, client, settings, overwrite:
             if reasons:
                 raise ApplyError(f"{a.key or '#' + str(a.wid)}: {reasons[0]}; nothing was written")
 
-    if not confirm(devops_plan.render(plan) + "Apply this plan? Type ja: "):
+    if not ask(devops_plan.render(plan) + "Apply this plan? Type ja: "):
         return ApplyResult()
     for wid, ref in sorted(overwrite):
-        if not confirm(f"Overwrite #{wid} {ref} with the file's text (the customer's change is lost)? Type ja: "):
+        if not ask(f"Overwrite #{wid} {ref} with the file's text (the customer's change is lost)? Type ja: "):
             return ApplyResult()
 
     result = ApplyResult()
@@ -124,8 +124,7 @@ def apply(repo: Path, rel_path: str, expected: str, client, settings, overwrite:
             wid = int(made["id"])
             ids[a.key] = wid
             e = new_by_action[id(a)]
-            path.write_text(devops_zerlegung.set_id(path.read_text(encoding="utf-8"), e.line, wid),
-                            encoding="utf-8")
+            devops_zerlegung.set_id_file(path, e.line, wid)
             _record_write(repo, rel_path, wid, made.get("rev"), dict(a.fields), parent)
             result.created.append(wid)
             continue
