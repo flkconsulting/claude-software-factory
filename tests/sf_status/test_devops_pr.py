@@ -268,3 +268,40 @@ def test_pr_create_parser_ticket_optional_target_added():
     a = ap.parse_args(["devops", "pr", "create", "--source", "s", "--title", "t", "--body-file", "b",
                        "--project", "p", "--target", "feature/v1.0"])
     assert a.ticket is None and a.target == "feature/v1.0"
+
+
+def _pr_d(votes):
+    return {**pr_with(votes), "title": "AB#1 Fix D-12", "description": "see planning/TICKETS.md"}
+
+
+def test_publish_own_org_ignores_customer_reviewer_and_internals(tmp_path):
+    c, t = make(tmp_path, {("GET", "pullrequests/7?"): _pr_d({OWNER: 10})}, mode="own-org")
+    assert c.s.customer_reviewer == CUSTOMER  # set, and still not used
+    devops_pr.publish(project(tmp_path), c, 7)
+    assert [(x["method"], json.loads(x["body"])) for x in t.writes()] == [("PATCH", {"isDraft": False})]
+
+
+@pytest.mark.parametrize("votes", [{OWNER: 0}, {}])
+def test_publish_own_org_still_needs_owner_vote(tmp_path, votes):
+    c, t = make(tmp_path, {("GET", "pullrequests/7?"): _pr_d(votes)}, mode="own-org")
+    with pytest.raises(devops_pr.PrError) as e:
+        devops_pr.publish(project(tmp_path), c, 7)
+    assert e.value.code == 1 and t.writes() == []
+
+
+def test_publish_customer_still_refuses_internals(tmp_path):
+    c, t = make(tmp_path, {("GET", "pullrequests/7?"): _pr_d({OWNER: 10})})
+    with pytest.raises(devops_pr.PrError) as e:
+        devops_pr.publish(project(tmp_path), c, 7)
+    assert e.value.code == 1 and "internal" in str(e.value) and t.writes() == []
+
+
+def test_reply_own_org_passes_d_number_customer_refuses(tmp_path):
+    routes = {("GET", "/threads"): {"value": [{"id": 3}]}}
+    c, t = make(tmp_path, routes, mode="own-org")
+    devops_pr.reply(c, 7, 3, body_file(tmp_path, "see D-12 and Q-3"))
+    assert len(t.writes()) == 1
+    c, t = make(tmp_path, routes)
+    with pytest.raises(devops_pr.PrError) as e:
+        devops_pr.reply(c, 7, 3, body_file(tmp_path, "see D-12 and Q-3"))
+    assert e.value.code == 1 and t.writes() == []

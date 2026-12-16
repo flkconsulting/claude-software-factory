@@ -127,7 +127,7 @@ def status(client, pr_id: int) -> PrStatus:
 
 
 def publish(project, client, pr_id: int) -> dict:
-    """Take the PR out of draft and set the customer reviewer, only with the owner's current approval."""
+    """Take the PR out of draft, only with the owner's current approval; customer: also set the customer reviewer."""
     pr = client.pr(pr_id)
     if not pr.get("isDraft"):
         raise PrError(f"PR {pr_id} is not a draft", 1)
@@ -135,7 +135,7 @@ def publish(project, client, pr_id: int) -> dict:
     if not ok:
         raise PrError(f"publish refused: {why}", 1)
     _guard(client, pr.get("title") or "", pr.get("description") or "")
-    if client.s.customer_reviewer:
+    if not _own_org(client) and client.s.customer_reviewer:  # own-org: no customer to ask
         client.add_reviewer(pr_id, client.s.customer_reviewer)
     return client.publish_pr(pr_id)
 
