@@ -176,3 +176,24 @@ def test_cert_expires_rejects_unknown_month(tmp_path, monkeypatch):
     monkeypatch.setattr(subprocess, "run", lambda cmd, **kw: SimpleNamespace(
         returncode=0, stdout=b"notAfter=Xyz 11 12:00:00 2027 GMT\n", stderr=b""))
     assert devops_auth.cert_expires(tmp_path / "c.pem") is None
+
+
+def test_token_azure_cli_passes_tenant(tmp_path):
+    calls = []
+
+    def runner(cmd, **kw):
+        calls.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0, "tok\n", "")
+    s = settings(tmp_path, auth="azure-cli", tenant="t-1")
+    assert devops_auth.token_azure_cli(s, runner=runner) == "tok"
+    cmd = calls[0]
+    assert cmd[cmd.index("--resource") + 1] == "499b84ac-1321-427f-aa17-267ca6975798"
+    assert cmd[cmd.index("--tenant") + 1] == "t-1"
+
+
+def test_token_azure_cli_failure_hides_output(tmp_path):
+    def runner(cmd, **kw):
+        return subprocess.CompletedProcess(cmd, 1, "", "SECRET-DETAIL")
+    with pytest.raises(DevopsError) as e:
+        devops_auth.token_azure_cli(settings(tmp_path, auth="azure-cli"), runner=runner)
+    assert "SECRET-DETAIL" not in str(e.value) and "az login" in str(e.value)

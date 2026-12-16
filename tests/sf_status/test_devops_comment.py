@@ -39,11 +39,12 @@ def settings(tmp_path, language="de"):
 @pytest.fixture
 def env(tmp_path, monkeypatch):
     folder = tmp_path / "repo"
-    (folder / "planning").mkdir(parents=True)
-    (folder / "planning" / "TICKETS.md").write_text(TICKETS, encoding="utf-8")
+    (tmp_path / "plan").mkdir(parents=True)
+    (tmp_path / "plan" / "TICKETS.md").write_text(TICKETS, encoding="utf-8")
     state = tmp_path / "state"
     state.mkdir()
-    p = projects.Project(name="proj-a", title="A", folder=str(folder), ticket_source="azure-devops")
+    p = projects.Project(name="proj-a", title="A", folder=str(folder), ticket_source="azure-devops",
+                         wave_plan=str(tmp_path / "plan" / "wave-plan.md"))
     projects._save(state, [p])
     client = FakeClient()
     monkeypatch.setattr(devops_cli, "_load_server", lambda: SimpleNamespace(role="main", state_dir=state))

@@ -1,3 +1,4 @@
+import json
 from datetime import date
 from types import SimpleNamespace
 
@@ -149,3 +150,57 @@ def test_own_org_vorlage_parst(cred, tmp_path):
     d["credential"] = str(cred)
     s = devops_settings.parse(d, tmp_path / "home")
     assert s.own_org and s.auth == "service-principal"
+
+
+def test_parse_azure_cli_needs_no_credential(tmp_path):
+    s = devops_settings.parse({"org": "kunde-a", "project": "proj-a", "repo": "proj-a", "auth": "azure-cli",
+                               "owner_id": "u-1"}, tmp_path)
+    assert s.auth == "azure-cli" and s.type_map["story"] == "User Story"
+    assert s.criteria_field == "Microsoft.VSTS.Common.AcceptanceCriteria"
+
+
+def _repo_file(folder, data):
+    (folder / ".factory").mkdir(parents=True, exist_ok=True)
+    (folder / ".factory" / "devops.json").write_text(json.dumps(data), encoding="utf-8")
+
+
+def test_load_repo_reads_file_and_defaults_repo(tmp_path):
+    _repo_file(tmp_path, {"org": "kunde-a", "project": "proj-a", "owner_id": "u-1"})
+    s = devops_settings.load_repo(tmp_path)
+    assert s.auth == "azure-cli" and s.repo == "proj-a"
+
+
+def test_load_repo_rejects_other_auth(tmp_path):
+    _repo_file(tmp_path, {"org": "kunde-a", "project": "proj-a", "owner_id": "u-1", "auth": "pat"})
+    with pytest.raises(ValueError, match="azure-cli"):
+        devops_settings.load_repo(tmp_path)
+
+
+def test_load_repo_missing_file(tmp_path):
+    with pytest.raises(ValueError, match=r"\.factory/devops\.json"):
+        devops_settings.load_repo(tmp_path)
+
+
+def _project(tmp_path, wave_plan, **kw):
+    from sf_status import projects
+    return projects.Project(name="proj-a", title="A", folder=str(tmp_path / "repo"), ticket_source="azure-devops",
+                            wave_plan=wave_plan, **kw)
+
+
+def test_settings_of_merges_repo_file(cred, tmp_path):
+    folder = tmp_path / "repo"
+    folder.mkdir()
+    _repo_file(folder, {"org": "kunde-a", "project": "proj-a", "repo": "proj-a", "auth": "azure-cli",
+                        "owner_id": "u-1", "type_map": {"epic": "Epic", "feature": "Feature", "story": "Story"}})
+    p = _project(tmp_path, "planning/wave-plan.md", devops=good(cred, auth="pat", pat_expires="2999-01-01"))
+    import unittest.mock as m
+    with m.patch("sf_status.devops_settings.date") as d:
+        d.today.return_value = date(2999, 1, 1)
+        d.fromisoformat = date.fromisoformat
+        s = devops_cli._settings_of(p)
+    assert s.auth == "pat" and s.type_map["story"] == "Story"
+
+
+def test_check_layout_refuses_planning_in_repo(tmp_path):
+    assert "absolute path outside the repository" in devops_cli.check_layout(_project(tmp_path, "planning/wave-plan.md"))
+    assert devops_cli.check_layout(_project(tmp_path, str(tmp_path / "state" / "wave-plan.md"))) is None

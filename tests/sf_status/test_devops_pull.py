@@ -54,11 +54,12 @@ class FakeClient:
 @pytest.fixture
 def proj(tmp_path):
     folder = tmp_path / "repo"
-    (folder / "planning").mkdir(parents=True)
+    (tmp_path / "plan").mkdir(parents=True)
     state = tmp_path / "state"
     state.mkdir()
-    p = projects.Project(name="proj-a", title="A", folder=str(folder), ticket_source="azure-devops")
-    return p, state, folder / "planning"
+    p = projects.Project(name="proj-a", title="A", folder=str(folder), ticket_source="azure-devops",
+                         wave_plan=str(tmp_path / "plan" / "wave-plan.md"))
+    return p, state, tmp_path / "plan"
 
 
 def test_first_run_creates_files(tmp_path, proj):
@@ -296,19 +297,19 @@ def test_customer_ohne_unknown_state_hinweis(tmp_path, proj):
 
 def test_spiegel_nach_plandir(tmp_path):
     folder = tmp_path / "repo2"
-    (folder / ".plan-docs").mkdir(parents=True)
+    (tmp_path / "plan").mkdir(parents=True)
     state = tmp_path / "state"
     state.mkdir()
     p = projects.Project(name="proj-a", title="A", folder=str(folder), ticket_source="azure-devops",
-                         wave_plan=".plan-docs/wave-plan.md")
-    (folder / ".plan-docs" / "RELEASES.md").write_text(
+                         wave_plan=str(tmp_path / "plan" / "wave-plan.md"))
+    (tmp_path / "plan" / "RELEASES.md").write_text(
         "# Releases\n\n## Versions\n\n| version | line | state | train | notes |\n| --- | --- | --- | --- | --- |\n"
         "| 1.3.0 | main | released | 2026-11-01 |  |\n\n## Deliveries\n\n| customer | version | planned | done | notes |\n"
         "| --- | --- | --- | --- | --- |\n| customer A | 1.3.0 | 2026-11-02 | 2026-11-03 | ok |\n")
     its = [{"name": "1.3.0", "path": "\\proj-a\\Iteration\\1.3.0"}]
     devops_pull.pull(p, own(tmp_path), FakeClient([5], [own_wi(5)], iterations=its), state, NOW)
-    assert (folder / ".plan-docs" / "TICKETS.md").exists() and not (folder / "planning").exists()
-    rel = planning.parse_releases((folder / ".plan-docs" / "RELEASES.md").read_text())
+    assert (tmp_path / "plan" / "TICKETS.md").exists() and not (folder / "planning").exists()
+    rel = planning.parse_releases((tmp_path / "plan" / "RELEASES.md").read_text())
     assert rel.versions[0].state == "released" and rel.deliveries[0].customer == "customer A"
 
 

@@ -166,7 +166,8 @@ class CliClient:
 def test_cli_pr_create_and_exit_codes(tmp_path, monkeypatch, capsys):
     state = tmp_path / "state"
     state.mkdir()
-    projects._save(state, [projects.Project(name="proj-a", title="A", folder=str(tmp_path), ticket_source="azure-devops")])
+    projects._save(state, [projects.Project(name="proj-a", title="A", folder=str(tmp_path / "repo"), ticket_source="azure-devops",
+                      wave_plan=str(tmp_path / "plan" / "wave-plan.md"))])
     cl = CliClient()
     monkeypatch.setattr(devops_cli, "_load_server", lambda: SimpleNamespace(role="main", state_dir=state))
     monkeypatch.setattr(devops_cli, "_settings_of", lambda p: settings(tmp_path))

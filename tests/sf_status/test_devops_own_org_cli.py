@@ -49,11 +49,12 @@ def make_settings(tmp_path, mode):
 
 def setup(tmp_path, monkeypatch, mode="own-org", role="main"):
     folder = tmp_path / "repo"
-    (folder / "planning").mkdir(parents=True)
-    (folder / "planning" / "TICKETS.md").write_text(TICKETS, encoding="utf-8")
+    (tmp_path / "plan").mkdir(parents=True)
+    (tmp_path / "plan" / "TICKETS.md").write_text(TICKETS, encoding="utf-8")
     state = tmp_path / "state"
     state.mkdir()
-    projects._save(state, [projects.Project(name="proj-a", title="A", folder=str(folder), ticket_source="azure-devops")])
+    projects._save(state, [projects.Project(name="proj-a", title="A", folder=str(folder), ticket_source="azure-devops",
+                         wave_plan=str(tmp_path / "plan" / "wave-plan.md"))])
     client = FakeClient()
     monkeypatch.setattr(devops_cli, "_load_server", lambda: SimpleNamespace(role=role, state_dir=state))
     monkeypatch.setattr(devops_cli, "_settings_of", lambda project: make_settings(tmp_path, mode))

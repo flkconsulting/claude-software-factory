@@ -1,10 +1,14 @@
 """Azure DevOps settings of a project (Project.devops): parsing and validation, no network."""
+import json
 import os
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 from pathlib import Path
 
-AUTHS = ("service-principal", "pat")
+AUTHS = ("service-principal", "pat", "azure-cli")
+REPO_FILE = ".factory/devops.json"
+DEFAULT_TYPE_MAP = {"epic": "Epic", "feature": "Feature", "story": "User Story"}
+DEFAULT_CRITERIA_FIELD = "Microsoft.VSTS.Common.AcceptanceCriteria"
 PAT_MAX_DAYS = 90
 
 # Boards priority (1-4) -> rank, per work item kind (spec section 5)
@@ -53,6 +57,8 @@ class DevopsSettings:
     iteration_root: str = ""
     source_label: str = "Kunde A, Boards"
     mode: str = "customer"
+    type_map: dict = field(default_factory=lambda: dict(DEFAULT_TYPE_MAP))
+    criteria_field: str = DEFAULT_CRITERIA_FIELD
 
     @property
     def own_org(self) -> bool:
@@ -86,20 +92,26 @@ def parse(d: dict, home: Path, folder: Path | None = None, today: date | None = 
     auth = d.get("auth", "service-principal")
     if auth not in AUTHS:
         raise ValueError(f"devops.auth must be one of {', '.join(AUTHS)}")
-    cred_text = _text(d, "credential")
-    cred = Path(cred_text)
-    if cred_text == "~" or cred_text.startswith("~/"):
-        cred = Path(home) / cred_text[2:]
-    if not cred.is_absolute():
-        raise ValueError("devops.credential must be an absolute path (or start with ~/)")
-    if folder is not None and _inside(cred, Path(folder)):
-        raise ValueError("devops.credential must lie outside the project folder (the repository)")
-    try:
-        mode = cred.stat().st_mode & 0o777
-    except OSError:
-        raise ValueError(f"devops.credential {cred} is not readable") from None
-    if mode != 0o600:
-        raise ValueError(f"devops.credential {cred} must have mode 600, not {mode:o}")
+    if auth == "azure-cli":
+        cred = Path()
+    else:
+        cred_text = _text(d, "credential")
+        cred = Path(cred_text)
+        if cred_text == "~" or cred_text.startswith("~/"):
+            cred = Path(home) / cred_text[2:]
+        if not cred.is_absolute():
+            raise ValueError("devops.credential must be an absolute path (or start with ~/)")
+        if folder is not None and _inside(cred, Path(folder)):
+            raise ValueError("devops.credential must lie outside the project folder (the repository)")
+        try:
+            mode = cred.stat().st_mode & 0o777
+        except OSError:
+            raise ValueError(f"devops.credential {cred} is not readable") from None
+        if mode != 0o600:
+            raise ValueError(f"devops.credential {cred} must have mode 600, not {mode:o}")
+    type_map = d["type_map"] if "type_map" in d else dict(DEFAULT_TYPE_MAP)
+    if not isinstance(type_map, dict):
+        raise ValueError("devops.type_map must be an object")
     interval = d.get("interval_minutes", 10)
     if not isinstance(interval, int) or isinstance(interval, bool) or interval < 1:
         raise ValueError("devops.interval_minutes must be a whole number of at least 1")
@@ -136,4 +148,20 @@ def parse(d: dict, home: Path, folder: Path | None = None, today: date | None = 
         language=_text(d, "language", "de"), tag=_text(d, "tag", "FLK-bewerten"),
         interval_minutes=interval, pat_expires=pat_expires, rank_map=rank_map, state_map=state_map,
         iteration_root=_text(d, "iteration_root", ""), source_label=_text(d, "source_label", "Kunde A, Boards"),
-        mode=mode_name)
+        mode=mode_name, type_map=type_map, criteria_field=_text(d, "criteria_field", DEFAULT_CRITERIA_FIELD))
+
+
+def load_repo(folder: Path) -> DevopsSettings:
+    """Project settings from .factory/devops.json in the repository; sign-in is always the Azure CLI."""
+    try:
+        data = json.loads((Path(folder) / REPO_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raise ValueError(f"{REPO_FILE} is missing or not valid JSON") from None
+    if not isinstance(data, dict):
+        raise ValueError(f"{REPO_FILE} must contain an object")
+    if data.get("auth", "azure-cli") != "azure-cli":
+        raise ValueError("devops.auth in .factory/devops.json must be azure-cli")
+    data = {**data, "auth": "azure-cli"}
+    if "repo" not in data and isinstance(data.get("project"), str):
+        data["repo"] = data["project"]
+    return parse(data, Path.home(), folder=Path(folder))

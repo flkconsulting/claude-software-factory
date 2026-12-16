@@ -1,4 +1,5 @@
 """Shared pieces of the `sf-status devops ...` commands (extended by later tasks)."""
+import json
 import sys
 from pathlib import Path
 
@@ -93,7 +94,30 @@ def _settings_of(project):
     """DevopsSettings of a project, parsed now. ValueError names the field."""
     from pathlib import Path
     from . import devops_settings
-    return devops_settings.parse(project.devops, Path.home(), folder=Path(project.folder))
+    repo_file = Path(project.folder) / devops_settings.REPO_FILE
+    base = {}
+    if repo_file.is_file():
+        try:
+            base = json.loads(repo_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            raise ValueError(f"{devops_settings.REPO_FILE} is not valid JSON") from None
+        if not isinstance(base, dict):
+            raise ValueError(f"{devops_settings.REPO_FILE} must contain an object")
+        if "repo" not in base and isinstance(base.get("project"), str):
+            base["repo"] = base["project"]
+    return devops_settings.parse({**base, **project.devops}, Path.home(), folder=Path(project.folder))
+
+
+def check_layout(project) -> str | None:
+    """Reason if the planning folder lies inside the repository (operational files stay outside), else None."""
+    import os
+    from pathlib import Path
+    from . import planning
+    pdir = Path(os.path.realpath(planning.planning_dir(project)))
+    folder = Path(os.path.realpath(project.folder))
+    if pdir == folder or folder in pdir.parents:
+        return "wave_plan must be an absolute path outside the repository"
+    return None
 
 
 def _client_for(settings):
@@ -118,6 +142,10 @@ def _find_mirror_project(cfg, name: str):
     if project.ticket_source != "azure-devops":
         print(f"sf-status: project {name!r} has ticket source {project.ticket_source!r}; "
               "devops commands only work with azure-devops", file=sys.stderr)
+        return None
+    reason = check_layout(project)
+    if reason:
+        print(f"sf-status: project {name!r}: {reason}", file=sys.stderr)
         return None
     return project
 

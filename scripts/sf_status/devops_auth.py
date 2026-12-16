@@ -13,6 +13,7 @@ from .devops_client import DevopsError, TIMEOUT_SECONDS, Transport
 from .devops_settings import DevopsSettings
 
 ADO_SCOPE = "499b84ac-1321-427f-aa17-267ca6975798/.default"  # Azure DevOps resource id (probed)
+ADO_RESOURCE = "499b84ac-1321-427f-aa17-267ca6975798"
 ASSERTION_TYPE = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer"
 SAFETY_MARGIN = 120.0  # seconds before expiry at which a cached token is no longer used
 _CACHE: dict[tuple, tuple[str, float]] = {}
@@ -102,9 +103,27 @@ def auth_header_pat(path: Path) -> str:
     return "Basic " + base64.b64encode(f":{read_pat(path)}".encode()).decode()
 
 
+def token_azure_cli(settings: DevopsSettings, runner=subprocess.run) -> str:
+    """Access token of the signed-in Azure CLI user; az output is never passed on."""
+    cmd = ["az", "account", "get-access-token", "--resource", ADO_RESOURCE]
+    if settings.tenant:
+        cmd += ["--tenant", settings.tenant]
+    cmd += ["--query", "accessToken", "-o", "tsv"]
+    try:
+        done = runner(cmd, capture_output=True, text=True, timeout=TIMEOUT_SECONDS)
+        token = (done.stdout or "").strip() if done.returncode == 0 else ""
+    except (OSError, subprocess.SubprocessError):
+        token = ""
+    if not token:
+        raise DevopsError("az login needed: no Azure DevOps token from the Azure CLI")
+    return token
+
+
 def make_token(settings: DevopsSettings, transport: Transport) -> Callable[[], str]:
     """Callable returning the bare secret (Entra access token, or the PAT) for the client and git-credential."""
     import time
     if settings.auth == "pat":
         return lambda: read_pat(settings.credential)
+    if settings.auth == "azure-cli":
+        return lambda: token_azure_cli(settings)
     return lambda: token_service_principal(settings, transport, time.time())

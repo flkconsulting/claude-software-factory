@@ -153,7 +153,8 @@ def test_cli_create_records_pr(tmp_path, monkeypatch):
     from sf_status import projects
     state = tmp_path / "state"
     state.mkdir()
-    projects._save(state, [Project(name="proj-a", title="A", folder=str(tmp_path), ticket_source="azure-devops")])
+    projects._save(state, [Project(name="proj-a", title="A", folder=str(tmp_path / "repo"), ticket_source="azure-devops",
+                      wave_plan=str(tmp_path / "plan" / "wave-plan.md"))])
 
     class C(FakeClient):
         def create_pr(self, source, title, body, draft, target="main", work_item_ids=None):
