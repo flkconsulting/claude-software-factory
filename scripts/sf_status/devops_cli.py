@@ -83,8 +83,9 @@ def add_parser(sub) -> None:
     hs = hk.add_subparsers(dest="hook_command", required=True)
     hc = hs.add_parser("commit-msg", help="check a commit message file for internals")
     hc.add_argument("file")
+    hs.add_parser("pre-commit", help="check staged planning files (docs/**/*.md, decomposition file) for calculation data")
     hs.add_parser("pre-push", help="check branch names and messages of the commits to push (stdin: git pre-push lines)")
-    hi = hs.add_parser("install", help="install commit-msg and pre-push hooks into a clone")
+    hi = hs.add_parser("install", help="install commit-msg, pre-commit and pre-push hooks into a clone")
     hi.add_argument("--folder", required=True)
     pr = ds.add_parser("pr", help="pull requests: draft first, publish only after the owner's approval")
     ps = pr.add_subparsers(dest="pr_command", required=True)
@@ -339,6 +340,27 @@ def hook_commit_msg(path: str) -> int:
     return 0
 
 
+def hook_pre_commit(git=None) -> int:
+    """0 clean, 1 blocked or git failed (fail closed)."""
+    import subprocess
+    from . import devops_hooks
+
+    def run_git(args):
+        return subprocess.run(["git", *args], capture_output=True, text=True, check=True).stdout
+
+    git = git or run_git
+    try:
+        paths = git(["diff", "--cached", "--name-only", "--diff-filter=ACMR"]).splitlines()
+        reasons = devops_hooks.check_files(paths, lambda p: git(["show", f":{p}"]))
+    except (OSError, UnicodeDecodeError, subprocess.CalledProcessError) as e:
+        print(f"sf-status: pre-commit check failed: {type(e).__name__}", file=sys.stderr)
+        return 1
+    if reasons:
+        _print_reasons("commit", reasons)
+        return 1
+    return 0
+
+
 def hook_pre_push(stdin, git=None) -> int:
     """0 clean, 1 blocked or git failed (fail closed)."""
     import subprocess
@@ -500,6 +522,8 @@ def run(args) -> int:
     if args.devops_command == "hook":  # runs in the customer clone, independent of the server config
         if args.hook_command == "commit-msg":
             return hook_commit_msg(args.file)
+        if args.hook_command == "pre-commit":
+            return hook_pre_commit()
         if args.hook_command == "pre-push":
             return hook_pre_push(sys.stdin)
         return hook_install(args.folder)

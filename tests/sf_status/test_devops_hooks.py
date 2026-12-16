@@ -210,13 +210,13 @@ def test_cli_hook_install_reports_foreign(tmp_path, capsys):
 
 
 def test_templates_only_call_sf_status():
-    for name in ("commit-msg", "pre-push"):
+    for name in ("commit-msg", "pre-commit", "pre-push"):
         text = (TEMPLATES / name).read_text()
         assert "devops hook" in text
         assert "D-" not in text and "planning" not in text
 
 
-@pytest.mark.parametrize("name,args,stdin", [("commit-msg", ["MSG"], ""), ("pre-push", ["origin", "u"], "")])
+@pytest.mark.parametrize("name,args,stdin", [("commit-msg", ["MSG"], ""), ("pre-commit", [], ""), ("pre-push", ["origin", "u"], "")])
 def test_hook_fail_closed(tmp_path, name, args, stdin):
     env = dict(os.environ, SF_STATUS=str(tmp_path / "no-such-sf-status"))
     r = subprocess.run([str(TEMPLATES / name), *args], input=stdin, capture_output=True, text=True, env=env, cwd=tmp_path)
@@ -233,3 +233,68 @@ def test_hook_passes_through_exit_code(tmp_path):
     fake.write_text("#!/bin/sh\nexit 0\n")
     r = subprocess.run([str(TEMPLATES / "pre-push"), "o", "u"], input="", capture_output=True, text=True, env=env)
     assert r.returncode == 0
+
+
+def _stage(repo, rel, text):
+    f = repo / rel
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(text, encoding="utf-8")
+    run_git(repo, "add", rel)
+
+
+def _pre_commit(repo, monkeypatch):
+    monkeypatch.chdir(repo)
+    return devops_cli.hook_pre_commit()
+
+
+def test_pre_commit_blocks_amount_in_docs(tmp_path, monkeypatch, capsys):
+    repo = make_repo(tmp_path)
+    _stage(repo, "docs/plan/angebot.md", "Total: 1.200 EUR\n")
+    assert _pre_commit(repo, monkeypatch) == 1
+    assert "docs/plan/angebot.md" in capsys.readouterr().err
+    _stage(repo, "docs/plan/angebot.md", "Total: 1.200 \u20ac\n")
+    assert _pre_commit(repo, monkeypatch) == 1
+    _stage(repo, ".factory/devops-zerlegung.json", '{"cost": "1.200 \u20ac"}')
+    assert any(r.startswith(".factory/devops-zerlegung.json:") for r in devops_hooks.check_files(
+        [".factory/devops-zerlegung.json"], lambda p: '{"cost": "1.200 \u20ac"}'))
+
+
+def test_pre_commit_ignores_code(tmp_path, monkeypatch):
+    repo = make_repo(tmp_path)
+    _stage(repo, "src/preis.py", 'PRICE = "1.200 \u20ac"\n')
+    assert _pre_commit(repo, monkeypatch) == 0
+
+
+def test_pre_commit_allows_decision_numbers(tmp_path, monkeypatch):
+    repo = make_repo(tmp_path)
+    _stage(repo, "docs/plan/notes.md", "See D-12 and F-3 for the decision.\n")
+    assert _pre_commit(repo, monkeypatch) == 0
+
+
+def test_check_files_unreadable_blocks_with_path():
+    def read(p):
+        raise UnicodeDecodeError("utf-8", b"\xff", 0, 1, "bad")
+    r = devops_hooks.check_files(["docs/a.md", "src/x.py"], read)
+    assert len(r) == 1 and r[0].startswith("docs/a.md:")
+
+
+def test_pre_push_checks_docs_content(tmp_path):
+    repo = make_repo(tmp_path)
+    run_git(repo, "update-ref", "refs/remotes/origin/main", head(repo))
+    _stage(repo, "docs/plan/angebot.md", "Total: 1.200 \u20ac\n")
+    run_git(repo, "commit", "-qm", "docs: plan")
+    reasons = devops_hooks.check_push([("refs/heads/feature/ok", head(repo))], git_of(repo))
+    assert any("docs/plan/angebot.md" in r for r in reasons)
+    # only commits not yet on the remote are checked
+    run_git(repo, "update-ref", "refs/remotes/origin/main", head(repo))
+    assert devops_hooks.check_push([("refs/heads/feature/ok", head(repo))], git_of(repo)) == []
+
+
+def test_install_adds_pre_commit(tmp_path):
+    repo = make_repo(tmp_path)
+    devops_hooks.install(repo)
+    hook = repo / ".git" / "hooks" / "pre-commit"
+    assert hook.read_text() == (TEMPLATES / "pre-commit").read_text() and os.access(hook, os.X_OK)
+    hook.write_text("#!/bin/sh\necho foreign\n")
+    devops_hooks.install(repo)
+    assert hook.read_text() == "#!/bin/sh\necho foreign\n" and hook in devops_hooks.skipped(repo)

@@ -10,7 +10,9 @@ from typing import Callable
 from . import devops_guard
 
 NULL = "0" * 40
-HOOK_NAMES = ("commit-msg", "pre-push")
+HOOK_NAMES = ("commit-msg", "pre-commit", "pre-push")
+FILE_GLOB = "docs/**/*.md and .factory/devops-zerlegung.json"  # planning files checked for calculation data
+DECOMPOSITION_FILE = ".factory/devops-zerlegung.json"
 TEMPLATE_DIR = Path(__file__).resolve().parents[2] / "templates" / "server" / "devops-hooks"
 _OURS = "devops hook"  # marker of our own hook scripts
 
@@ -23,6 +25,28 @@ def strip_git_comments(text: str) -> str:
 def check_commit_message(text: str) -> list[str]:
     """Reasons why a commit message must not be pushed to the customer; checks every line."""
     return devops_guard.check_internals(text or "")
+
+
+def is_checked_file(path: str) -> bool:
+    """docs/**/*.md and the decomposition file; code and everything else is not checked."""
+    p = path.replace("\\", "/")
+    return p == DECOMPOSITION_FILE or (p.startswith("docs/") and p.lower().endswith(".md"))
+
+
+def check_files(paths: list[str], read: Callable[[str], str]) -> list[str]:
+    """Reasons ("<path>: <reason>") for the matching files; an unreadable file blocks (fail closed)."""
+    import subprocess
+    reasons = []
+    for path in paths:
+        if not is_checked_file(path):
+            continue
+        try:
+            text = read(path)
+        except (OSError, UnicodeDecodeError, subprocess.CalledProcessError) as e:
+            reasons.append(f"{path}: cannot be read ({type(e).__name__})")
+            continue
+        reasons += [f"{path}: {r}" for r in devops_guard.check_file_internals(text)]
+    return reasons
 
 
 def check_push(refs: list[tuple[str, ...]], git: Callable[[list[str]], str]) -> list[str]:
@@ -41,6 +65,8 @@ def check_push(refs: list[tuple[str, ...]], git: Callable[[list[str]], str]) -> 
         for c in git(["rev-list", sha, "--not", "--remotes"]).split():
             msg = git(["log", "-1", "--format=%B", c])
             reasons += [f"commit {c[:8]}: {r}" for r in check_commit_message(msg)]
+            changed = git(["diff-tree", "--no-commit-id", "--name-only", "-r", "--diff-filter=ACMR", c]).splitlines()
+            reasons += [f"commit {c[:8]}: {r}" for r in check_files(changed, lambda p, c=c: git(["show", f"{c}:{p}"]))]
     return reasons
 
 
