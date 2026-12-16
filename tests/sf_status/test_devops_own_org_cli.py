@@ -27,7 +27,7 @@ class FakeClient:
         self.calls = []
         self.fail = None
 
-    def create_item(self, kind, title, source):
+    def create_own_item(self, kind, title, source):
         self.calls.append(("create", kind, title, source))
         if self.fail:
             raise self.fail

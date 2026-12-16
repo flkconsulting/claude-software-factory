@@ -26,6 +26,14 @@ class DevopsError(Exception):
     """Failed call; text holds only the call and the HTTP status."""
 
 
+class RevisionConflict(DevopsError):
+    """PATCH with `test /rev` failed: the work item changed since it was read (HTTP 412, VS403351)."""
+
+
+REV_CONFLICT_STATUS = 412
+REV_CONFLICT_MARKER = b"VS403351"
+
+
 class Transport(Protocol):
     def request(self, method: str, url: str, headers: dict[str, str], body: bytes | None,
                 timeout: float) -> tuple[int, bytes]:
@@ -51,6 +59,8 @@ class UrllibTransport:
         except urllib.error.HTTPError as e:
             if e.code == 429:
                 return 429, (e.headers.get("Retry-After") or "").encode()
+            if e.code == REV_CONFLICT_STATUS:  # body is needed to tell a stale revision from other 412s
+                return e.code, e.read()
             return e.code, b""
         except urllib.error.URLError as e:
             if isinstance(e.reason, TimeoutError):
@@ -68,6 +78,13 @@ def _quote(value: str) -> str:
 
 def _wiql_text(value: str) -> str:
     return value.replace("'", "''")
+
+
+def parent_op(org: str, wid: int) -> dict:
+    """JSON-patch op linking the item being written to parent `wid`."""
+    return {"op": "add", "path": "/relations/-", "value": {
+        "rel": "System.LinkTypes.Hierarchy-Reverse",
+        "url": f"https://dev.azure.com/{org}/_apis/wit/workItems/{int(wid)}"}}
 
 
 class DevopsClient:
@@ -124,6 +141,8 @@ class DevopsClient:
                 attempt += 1
                 continue
             break
+        if status == REV_CONFLICT_STATUS and REV_CONFLICT_MARKER in (data or b""):
+            raise RevisionConflict(f"{what}: HTTP {status} (revision changed)")
         if status >= 300 or status < 200:  # 3xx is never followed, so it is an error
             raise DevopsError(f"{what}: HTTP {status}")
         try:
@@ -170,10 +189,10 @@ class DevopsClient:
             walk(root)
         return flat
 
-    def create_item(self, kind: str, title: str, source: str | None) -> int:
+    def create_own_item(self, kind: str, title: str, source: str | None) -> int:
         """Own-org only. POST is never repeated: after a timeout the item may exist."""
         if not self.s.own_org:
-            raise DevopsError("create_item is only allowed in own-org mode")
+            raise DevopsError("create_own_item is only allowed in own-org mode")
         wtype = {"bug": "$Bug", "feature": "$User Story"}.get(kind)
         if wtype is None:
             raise ValueError("kind must be bug or feature")
@@ -198,6 +217,37 @@ class DevopsClient:
         self._call("PATCH", self._url(f"wit/workitems/{int(item_id)}"),
                    [{"op": "add", "path": "/fields/System.State", "value": state}],
                    retry_timeout=False, content_type="application/json-patch+json")
+
+    # --- history and JSON-patch writes (no delete, no System.State here) ---
+    def updates(self, wid: int) -> list[dict]:
+        out: list[dict] = []
+        skip = 0
+        while True:
+            page = self._call("GET", self._url(f"wit/workItems/{int(wid)}/updates",
+                                               query={"$top": BATCH, "$skip": skip})).get("value", [])
+            out += page
+            if len(page) < BATCH:
+                return out
+            skip += BATCH
+
+    def work_item(self, wid: int) -> dict | None:
+        """None when the item is not visible to this account (errorPolicy=omit answers null)."""
+        got = self._call("GET", self._url("wit/workitems", query={
+            "ids": int(wid), "$expand": "relations", "errorPolicy": "omit"})).get("value", [])
+        return got[0] if got else None
+
+    def create_item(self, type_name: str, ops: list[dict], validate_only: bool = False) -> dict:
+        """POST is never repeated: after a timeout the item may exist."""
+        query = {"validateOnly": "true"} if validate_only else None
+        return self._call("POST", self._url(f"wit/workitems/${_quote(type_name)}", query=query), ops,
+                          retry_timeout=False, content_type="application/json-patch+json")
+
+    def update_item(self, wid: int, ops: list[dict], rev: int | None, validate_only: bool = False) -> dict:
+        if rev is not None:
+            ops = [{"op": "test", "path": "/rev", "value": rev}] + list(ops)
+        query = {"validateOnly": "true"} if validate_only else None
+        return self._call("PATCH", self._url(f"wit/workitems/{int(wid)}", query=query), ops,
+                          retry_timeout=False, content_type="application/json-patch+json")
 
     def add_comment(self, wid: int, html: str) -> int:
         got = self._call("POST", self._url(f"wit/workItems/{int(wid)}/comments", COMMENTS_API_VERSION), {"text": html})

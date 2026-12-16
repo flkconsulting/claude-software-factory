@@ -231,7 +231,7 @@ def create_project(cfg, project, args, client_factory=None) -> int:
         print("sf-status: devops create works only with mode own-org", file=sys.stderr)
         return 2
     try:
-        new_id = (client_factory or _client_for)(settings).create_item(args.kind, args.title, args.source)
+        new_id = (client_factory or _client_for)(settings).create_own_item(args.kind, args.title, args.source)
     except DevopsError as e:
         print(f"sf-status: devops create failed: {e}", file=sys.stderr)
         return 1

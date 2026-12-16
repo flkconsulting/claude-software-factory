@@ -3,7 +3,7 @@ import json
 import pytest
 
 from sf_status import devops_client
-from sf_status.devops_client import DevopsClient, DevopsError
+from sf_status.devops_client import DevopsClient, DevopsError, RevisionConflict, parent_op
 from sf_status.devops_settings import DevopsSettings
 
 SECRET = "tok-SECRET-123"
@@ -101,7 +101,7 @@ def test_no_field_write_anywhere(tmp_path):
         if "/wit/workitems" in call["url"].lower():
             assert call["method"] == "GET" or (call["method"] == "POST" and "/comments?" in call["url"])
     assert not [m for m in dir(DevopsClient) if not m.startswith("_") and ("field" in m or "set_" in m or "update" in m)
-                    and m not in ("set_state",)]  # own-org only, covered by test_set_state_*
+                    and m not in ("set_state", "update_item", "updates")]  # own-org only, covered by test_set_state_*
 
 
 def test_publish_pr_patches_pr_only_draft_false(tmp_path):
@@ -271,34 +271,34 @@ def test_customer_query_unveraendert(tmp_path):
     assert c.item_query() == c.tag_query()
 
 
-def test_create_item_bug_pfad_und_patch(tmp_path):
+def test_create_own_item_bug_pfad_und_patch(tmp_path):
     t = FakeTransport({"id": 77})
-    assert own(tmp_path, t).create_item("bug", "Titel A", "Kunde A") == 77
+    assert own(tmp_path, t).create_own_item("bug", "Titel A", "Kunde A") == 77
     c = t.calls[0]
     assert c["method"] == "POST" and "/wit/workitems/$Bug?" in c["url"]
     assert c["headers"]["Content-Type"] == "application/json-patch+json"
     assert json.loads(c["body"]) == [{"op": "add", "path": "/fields/System.Title", "value": "Titel A"},
                                      {"op": "add", "path": "/fields/Custom.Quelle", "value": "Kunde A"}]
     t = FakeTransport({"id": 78})
-    assert own(tmp_path, t).create_item("feature", "T", None) == 78
+    assert own(tmp_path, t).create_own_item("feature", "T", None) == 78
     assert "/wit/workitems/$User%20Story?" in t.calls[0]["url"]
     body = json.loads(t.calls[0]["body"])
     assert [o["path"] for o in body] == ["/fields/System.Title"]
     with pytest.raises(ValueError):
-        own(tmp_path, FakeTransport()).create_item("epic", "T", None)
+        own(tmp_path, FakeTransport()).create_own_item("epic", "T", None)
 
 
-def test_create_item_customer_verweigert(tmp_path):
+def test_create_own_item_customer_verweigert(tmp_path):
     t = FakeTransport()
     with pytest.raises(DevopsError):
-        client(tmp_path, t).create_item("bug", "T", None)
+        client(tmp_path, t).create_own_item("bug", "T", None)
     assert t.calls == []
 
 
 def test_create_kein_wiederholen_bei_timeout(tmp_path):
     t = FakeTransport(TimeoutError(), (200, b'{"id": 1}'))
     with pytest.raises(DevopsError, match="Anlegen unklar, Board pr\u00fcfen"):
-        own(tmp_path, t).create_item("bug", "T", None)
+        own(tmp_path, t).create_own_item("bug", "T", None)
     assert len(t.calls) == 1
 
 
@@ -326,3 +326,82 @@ def test_set_state_patch_nur_state(tmp_path):
     assert c["headers"]["Content-Type"] == "application/json-patch+json"
     assert json.loads(c["body"]) == [{"op": "add", "path": "/fields/System.State", "value": "In Train"}]
     assert b"IterationPath" not in c["body"]
+
+
+# --- history and JSON-patch writes (Task 3) ---
+def test_create_item_validate_only_query(tmp_path):
+    t = FakeTransport({"id": 0})
+    ops = [{"op": "add", "path": "/fields/System.Title", "value": "X"}]
+    client(tmp_path, t).create_item("Epic", ops, validate_only=True)
+    c = t.calls[0]
+    assert c["method"] == "POST" and "/wit/workitems/$Epic?" in c["url"] and "validateOnly=true" in c["url"]
+    assert c["headers"]["Content-Type"] == "application/json-patch+json"
+    assert json.loads(c["body"]) == ops
+    t = FakeTransport({"id": 9})
+    client(tmp_path, t).create_item("User Story", ops)
+    assert "/wit/workitems/$User%20Story?" in t.calls[0]["url"] and "validateOnly" not in t.calls[0]["url"]
+
+
+def test_update_item_prepends_rev_test(tmp_path):
+    t = FakeTransport({"id": 5})
+    ops = [{"op": "add", "path": "/fields/System.Title", "value": "X"}]
+    client(tmp_path, t).update_item(5, ops, rev=3, validate_only=True)
+    c = t.calls[0]
+    assert c["method"] == "PATCH" and "/wit/workitems/5?" in c["url"] and "validateOnly=true" in c["url"]
+    assert c["headers"]["Content-Type"] == "application/json-patch+json"
+    assert json.loads(c["body"]) == [{"op": "test", "path": "/rev", "value": 3}] + ops
+    t = FakeTransport({"id": 5})
+    client(tmp_path, t).update_item(5, ops, rev=None)
+    assert json.loads(t.calls[0]["body"]) == ops
+
+
+def test_update_item_conflict_raises_revision_conflict(tmp_path):
+    t = FakeTransport((412, b'{"message":"TestPatchOperationFailedException: VS403351 value 2 was not equal"}'))
+    with pytest.raises(RevisionConflict) as e:
+        client(tmp_path, t).update_item(5, [], rev=1)
+    assert isinstance(e.value, DevopsError) and "VS403351" not in str(e.value) and SECRET not in str(e.value)
+    t = FakeTransport((412, b"other"))
+    with pytest.raises(DevopsError) as e:
+        client(tmp_path, t).update_item(5, [], rev=1)
+    assert not isinstance(e.value, RevisionConflict)
+
+
+def test_updates_pages(tmp_path):
+    page1 = {"value": [{"id": i} for i in range(200)]}
+    page2 = {"value": [{"id": i} for i in range(200, 203)]}
+    t = FakeTransport(page1, page2)
+    got = client(tmp_path, t).updates(7)
+    assert len(got) == 203 and len(t.calls) == 2
+    assert "/wit/workItems/7/updates?" in t.calls[0]["url"]
+    assert "$top=200" in t.calls[0]["url"] and "$skip=0" in t.calls[0]["url"] and "$skip=200" in t.calls[1]["url"]
+
+
+def test_work_item_not_visible_is_none(tmp_path):
+    t = FakeTransport({"value": [None]})
+    assert client(tmp_path, t).work_item(9) is None
+    assert "errorPolicy=omit" in t.calls[0]["url"] and "$expand=relations" in t.calls[0]["url"]
+    t = FakeTransport({"value": [{"id": 9}]})
+    assert client(tmp_path, t).work_item(9) == {"id": 9}
+
+
+def test_create_item_timeout_not_retried(tmp_path):
+    t = FakeTransport(TimeoutError(), (200, b'{"id": 1}'))
+    with pytest.raises(DevopsError, match="timed out"):
+        client(tmp_path, t).create_item("Epic", [])
+    assert len(t.calls) == 1
+
+
+def test_parent_op():
+    assert parent_op("kunde-a", 12) == {"op": "add", "path": "/relations/-", "value": {
+        "rel": "System.LinkTypes.Hierarchy-Reverse", "url": "https://dev.azure.com/kunde-a/_apis/wit/workItems/12"}}
+
+
+def test_urllib_transport_returns_body_only_for_412(monkeypatch):
+    import io
+    import urllib.error
+    t = devops_client.UrllibTransport()
+    for code, want in ((412, b"VS403351"), (500, b"")):
+        def boom(*a, **k):
+            raise urllib.error.HTTPError("https://x/", code, "m", {}, io.BytesIO(b"VS403351"))
+        monkeypatch.setattr(t._opener, "open", boom)
+        assert t.request("PATCH", "https://x/", {}, None, 1) == (code, want)
