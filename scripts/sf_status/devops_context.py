@@ -49,6 +49,11 @@ def _f(item: dict, name: str) -> str:
     return "" if v is None else str(v)
 
 
+def _one_line(text: str) -> str:
+    """Customer text on one line, so it cannot start a heading or a list entry of its own."""
+    return " ".join(text.split())
+
+
 def _cut(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[:limit].rstrip() + "..."
 
@@ -94,7 +99,7 @@ def render_ticket(client, wid: int, settings, cache: dict | None = None, comment
         if parent is None:
             chain.append(f"- not visible (#{parent_id})")
             break
-        text = _cut(html_to_text(_f(parent, "System.Description")), PARENT_CHARS)
+        text = _cut(_one_line(html_to_text(_f(parent, "System.Description"))), PARENT_CHARS)
         chain.append(f"- {_line(parent)} [{_f(parent, 'System.State')}]" + (f"\n  {text}" if text else ""))
         cur = parent
     out += list(reversed(chain)) or ["(none)"]
@@ -121,8 +126,8 @@ def render_ticket(client, wid: int, settings, cache: dict | None = None, comment
                       key=lambda c: str(c.get("createdDate") or ""))[-COMMENTS:]
     rows = []
     for c in comments:
-        text = html_to_text(str(c.get("text") or ""))
-        tag = "assessment" if devops_map.MARKER in text else "customer"
+        text = _one_line(html_to_text(str(c.get("text") or "")))
+        tag = "assessment" if devops_map.is_assessment(c) else "customer"
         rows.append(f"- [{tag}] {str(c.get('createdDate') or '')[:10]}: {_cut(text, COMMENT_CHARS)}".rstrip())
     out += rows or ["(none)"]
     return "\n".join(out) + "\n"

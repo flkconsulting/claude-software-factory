@@ -403,6 +403,29 @@ def test_pull_context_shares_parent_and_comments(tmp_path, proj):
     assert sorted(fetched) == [1, 2]  # only the pull's own comment fetch, none from the context
 
 
+def test_pull_context_covers_chain_siblings_links(tmp_path, proj):
+    p, state, pdir = proj
+    url = lambda n: f"https://dev.azure.com/kunde-a/_apis/wit/workItems/{n}"
+    items = {
+        1: dict(wi(1), relations=[{"rel": "System.LinkTypes.Hierarchy-Reverse", "url": url(9)},
+                                  {"rel": "System.LinkTypes.Related", "url": url(20)}]),
+        3: wi(3),
+        9: dict(wi(9, **{"System.WorkItemType": "Feature"}),
+                relations=[{"rel": "System.LinkTypes.Hierarchy-Forward", "url": url(n)} for n in (1, 3)]),
+        20: wi(20),
+    }
+    c = FakeClient([1], [items[1]])
+    c.work_item = lambda wid: dict(items[wid]) if wid in items else None
+    r = devops_pull.pull(p, settings(tmp_path), c, state, NOW)
+    assert r.notes == []
+    text = (state / "devops" / "proj-a" / "context" / "T-1.md").read_text()
+    chain = text.split("## Chain")[1].split("## Siblings")[0]
+    sib = text.split("## Siblings")[1].split("## Links")[0]
+    links = text.split("## Links")[1].split("## Comments")[0]
+    assert "#9 Feature" in chain and "#3 " in sib and "#1 " not in sib
+    assert "related" in links and "#20 " in links
+
+
 def test_pull_context_stops_after_auth_failure(tmp_path, proj):
     p, state, pdir = proj
     c = FakeClient([1, 2, 3], [wi(1), wi(2), wi(3)])

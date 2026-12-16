@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from sf_status import devops_cli, devops_context, devops_map
+from sf_status import devops_cli, devops_context, devops_guard, devops_map
 from sf_status.devops_client import DevopsError
 from sf_status.devops_settings import DevopsSettings
 
@@ -81,7 +81,6 @@ def test_render_ticket_full(tmp_path):
 def test_render_ticket_hidden_parent(tmp_path):
     items = tree()
     del items[12]
-    items[13]["relations"][0] = rel("System.LinkTypes.Hierarchy-Reverse", 12)
     text = devops_context.render_ticket(FakeClient(items), 13, settings(tmp_path))
     chain = text.split("## Chain")[1].split("## Siblings")[0]
     assert "not visible (#12)" in chain and "#11" not in chain
@@ -96,6 +95,30 @@ def test_comment_is_truncated(tmp_path):
     long = [{"text": "<p>" + "y" * 900 + "</p>", "createdDate": "2026-12-01T00:00:00Z"}]
     text = devops_context.render_ticket(FakeClient(tree(), {13: long}), 13, settings(tmp_path))
     assert "y" * 500 in text and "y" * 501 not in text
+
+
+def test_multiline_customer_text_makes_no_heading(tmp_path):
+    items = tree()
+    items[12]["fields"]["System.Description"] = "a\n# Big\nb"
+    note = [{"text": "x\n## Y", "createdDate": "2026-12-01T00:00:00Z"}]
+    text = devops_context.render_ticket(FakeClient(items, {13: note}), 13, settings(tmp_path))
+    fixed = ("# T-13", "## Description", "## Acceptance criteria", "## Chain", "## Siblings", "## Links", "## Comments")
+    heads = [ln for ln in text.splitlines() if ln.lstrip().startswith("#")]
+    assert all(ln.startswith(fixed) for ln in heads)
+    chain = text.split("## Chain")[1].split("## Siblings")[0]
+    assert "a # Big b" in chain
+    assert "x ## Y" in text.split("## Comments")[1]
+
+
+def test_quoted_marker_is_customer(tmp_path):
+    quoted = {"text": f"<p>They wrote {devops_map.MARKER} in passing.</p><p>Thanks</p>",
+              "createdDate": "2026-12-01T00:00:00Z"}
+    real = {"text": devops_guard.render_comment("## Understanding\nThe scope is clear.", "en"),
+            "createdDate": "2026-12-02T00:00:00Z"}
+    text = devops_context.render_ticket(FakeClient(tree(), {13: [quoted, real]}), 13, settings(tmp_path))
+    rows = text.split("## Comments")[1].strip().splitlines()
+    assert len(rows) == 2
+    assert rows[0].startswith("- [customer]") and rows[1].startswith("- [assessment]")
 
 
 def test_render_epic_tree(tmp_path):
