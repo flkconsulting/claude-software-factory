@@ -542,7 +542,7 @@ def test_context_file_removed_when_ticket_leaves_mirror(tmp_path, proj):
     (_ctx(state, 1).parent / "notes.md").write_text("mine")
     (_ctx(state, 1).parent / "T-x.md").write_text("mine")
     assert _ctx(state, 2).exists()
-    # the second pull no longer selects T-2; its known row is dropped by hand-free rewrite
+    # Without TICKETS.md the second pull has no known rows to merge in; otherwise T-2 would stay selected.
     (pdir / "TICKETS.md").unlink()
     devops_pull.pull(p, s, FakeClient([1], [wi(1), wi(2)]), state, NOW)
     assert _ctx(state, 1).exists() and not _ctx(state, 2).exists()

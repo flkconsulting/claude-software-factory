@@ -130,6 +130,7 @@ def test_criteria_check_failed_finding():
     fs = checks.devops_findings(proj(), st(None), ["criteria-check-failed:T-12:DevopsError", "context-failed:T-3:X"], TODAY)
     assert [(f.key, f.code, f.level) for f in fs] == [("devops/criteria-check-failed/T-12",
                                                        "devops-criteria-check-failed", "info")]
+    assert "(DevopsError)" in fs[0].text and "run.log" not in fs[0].text
 
 
 def test_own_org_keine_speicher_hinweise():
