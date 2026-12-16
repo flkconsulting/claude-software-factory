@@ -4,6 +4,17 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+## [0.19.1]
+
+### Fixed
+- Azure DevOps assessments: a comment counts as an assessment only when the marker is in its last non-empty line (a quoted marker no longer counts); dates with offsets without a colon are read, unreadable dates fall back to the raw value, and the latest assessment is chosen by date and time.
+- `devops context`: customer texts in lists stay on one line; display names are collapsed and cut to 80 characters.
+- Decomposition files: parser edge cases (BOM, headings, empty sections) fixed; ids are written back atomically and keep the file's line endings (CRLF and other separators).
+- `devops plan` shows titles, reports conflicts only for fields that would change, and needs fewer calls to Boards.
+- Write guard in the DevOps client: stricter check of every patch operation (no foreign org or host, parent link only exactly as built by the client); `type_map` is validated and falls back to the defaults; a broken or unreadable `.factory/devops.json` gives a clear error instead of "missing".
+- `devops pull` removes stale context files, aborts on HTTP status instead of message text, and raises the new info finding `devops-criteria-check-failed` (with the error type) when the check for changed criteria fails for a ticket; it is retried with the next pull.
+- Customer clone `pre-push` hook also checks files brought in by merge commits. No reinstall needed: the installed hooks call `sf-status devops hook`.
+
 ## [0.19.0]
 
 ### Added
