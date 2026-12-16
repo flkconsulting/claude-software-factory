@@ -10,7 +10,7 @@ All notable changes to this project are documented in this file.
 ### Changed
 - Azure DevOps hooks and `devops pr` follow the mode: in `own-org` the internals filter is skipped (commit messages, branch names, planning files, PR title, description and replies) and `pr publish` sets no reviewer; the owner's vote stays required. The secret scan (`pre-push.gitleaks`) runs in both modes. The hooks read the mode from `.factory/devops.json` in the clone; a broken file blocks.
 - `devops hook install` refuses a hooks folder outside the git directory (`core.hooksPath`), exit 2, nothing changed.
-- A `mode` that differs between `.factory/devops.json` and the project register is a settings error.
+- A `mode` that differs between `.factory/devops.json` and the project register is a settings error, and so is `own-org` in `.factory/devops.json` without a mode in the register.
 
 ## [0.19.1]
 

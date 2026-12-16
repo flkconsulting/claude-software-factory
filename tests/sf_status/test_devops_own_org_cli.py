@@ -188,7 +188,13 @@ def test_settings_of_mode_conflict(tmp_path, repo_mode, register_mode):
 
 
 @pytest.mark.parametrize("repo_mode,register_mode,expected", [
-    ("own-org", None, "own-org"), (None, "own-org", "own-org"), ("own-org", "own-org", "own-org"),
+    (None, "own-org", "own-org"), ("own-org", "own-org", "own-org"),
     ("customer", "customer", "customer"), (None, None, "customer")])
 def test_settings_of_mode_sources(tmp_path, repo_mode, register_mode, expected):
     assert devops_cli._settings_of(_mode_project(tmp_path, repo_mode, register_mode)).mode == expected
+
+
+def test_settings_of_repo_own_org_needs_register_mode(tmp_path):
+    # a checked-in file alone must not switch a customer project to own-org (filter and reviewer off)
+    with pytest.raises(ValueError, match="project register"):
+        devops_cli._settings_of(_mode_project(tmp_path, "own-org", None))

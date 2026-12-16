@@ -117,6 +117,8 @@ def _settings_of(project):
     if repo_mode is not None and register_mode is not None and repo_mode != register_mode:
         # the hooks see only the repo file: both sources must agree on what the customer may see
         raise ValueError("devops.mode differs between .factory/devops.json and the project register")
+    if repo_mode == "own-org" and register_mode is None:  # a checked-in file alone must not lift the filter
+        raise ValueError("devops.mode own-org in .factory/devops.json needs the same mode in the project register")
     return devops_settings.parse({**base, **project.devops}, Path.home(), folder=Path(project.folder))
 
 
