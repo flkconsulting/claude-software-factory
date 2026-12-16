@@ -350,7 +350,7 @@ def hook_pre_commit(git=None) -> int:
 
     git = git or run_git
     try:
-        paths = git(["diff", "--cached", "--name-only", "--diff-filter=ACMR"]).splitlines()
+        paths = [x for x in git(["diff", "--cached", "-z", "--name-only", "--diff-filter=ACMR"]).split("\0") if x]
         reasons = devops_hooks.check_files(paths, lambda p: git(["show", f":{p}"]))
     except (OSError, UnicodeDecodeError, subprocess.CalledProcessError) as e:
         print(f"sf-status: pre-commit check failed: {type(e).__name__}", file=sys.stderr)

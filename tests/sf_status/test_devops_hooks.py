@@ -298,3 +298,27 @@ def test_install_adds_pre_commit(tmp_path):
     hook.write_text("#!/bin/sh\necho foreign\n")
     devops_hooks.install(repo)
     assert hook.read_text() == "#!/bin/sh\necho foreign\n" and hook in devops_hooks.skipped(repo)
+
+
+def test_pre_commit_checks_non_ascii_path(tmp_path, monkeypatch):
+    repo = make_repo(tmp_path)
+    _stage(repo, "docs/\u00dcbersicht.md", "Total: 1.200 \u20ac\n")
+    assert _pre_commit(repo, monkeypatch) == 1
+
+
+def test_pre_push_checks_non_ascii_path(tmp_path):
+    repo = make_repo(tmp_path)
+    run_git(repo, "update-ref", "refs/remotes/origin/main", head(repo))
+    _stage(repo, "docs/\u00dcbersicht.md", "Total: 1.200 \u20ac\n")
+    run_git(repo, "commit", "-qm", "docs: plan")
+    reasons = devops_hooks.check_push([("refs/heads/feature/ok", head(repo))], git_of(repo))
+    assert any("bersicht.md" in r for r in reasons)
+
+
+def test_pre_push_checks_root_commit(tmp_path):
+    repo = tmp_path / "proj-a"
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    _stage(repo, "docs/x.md", "Total: 1.200 \u20ac\n")
+    run_git(repo, "commit", "-qm", "docs: first")
+    reasons = devops_hooks.check_push([("refs/heads/feature/ok", head(repo))], git_of(repo))
+    assert any("docs/x.md" in r for r in reasons)

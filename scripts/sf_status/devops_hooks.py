@@ -65,7 +65,7 @@ def check_push(refs: list[tuple[str, ...]], git: Callable[[list[str]], str]) -> 
         for c in git(["rev-list", sha, "--not", "--remotes"]).split():
             msg = git(["log", "-1", "--format=%B", c])
             reasons += [f"commit {c[:8]}: {r}" for r in check_commit_message(msg)]
-            changed = git(["diff-tree", "--no-commit-id", "--name-only", "-r", "--diff-filter=ACMR", c]).splitlines()
+            changed = [x for x in git(["diff-tree", "--root", "-z", "--no-commit-id", "--name-only", "-r", "--diff-filter=ACMR", c]).split("\0") if x]
             reasons += [f"commit {c[:8]}: {r}" for r in check_files(changed, lambda p, c=c: git(["show", f"{c}:{p}"]))]
     return reasons
 
