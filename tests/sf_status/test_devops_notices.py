@@ -116,6 +116,16 @@ def test_waiting_notices_per_ticket():
     assert checks.devops_findings(proj("manual"), None, [], TODAY, waiting=("T-12",)) == []
 
 
+def test_finding_text():
+    fs = checks.devops_findings(proj(), st(None), ["criteria-changed:T-12:Kunde Eins (apply)"], TODAY)
+    assert len(fs) == 1
+    f = fs[0]
+    assert (f.key, f.code, f.level, f.title) == ("devops/criteria-changed/T-12", "devops-criteria-changed", "info",
+                                                 "proj-a: T-12 criteria changed")
+    assert f.text == ("proj-a: description or acceptance criteria of T-12 were changed by Kunde Eins (apply) after "
+                      "the assessment. Reassess when the owner says so (devops comment).")
+
+
 def test_own_org_keine_speicher_hinweise():
     own = SimpleNamespace(pat_expires=None, org="own-a", own_org=True)
     fs = checks.devops_findings(proj(), own, ["hand-edit"], TODAY, pull_failures=3, waiting=("T-12",))

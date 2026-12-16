@@ -263,6 +263,13 @@ def devops_findings(project: Project, settings, mirror_notes: list[str], today: 
                            f"{name}: {nr} waits for assessment",
                            f"{name}: {nr} {arrived} and has no assessment yet. "
                            "Start an assessment strand; it posts the result with sf-status devops comment."))
+    for note in mirror_notes:
+        if note.startswith("criteria-changed:T-"):
+            nr, _, who = note[len("criteria-changed:"):].partition(":")
+            out.append(Finding(f"devops/criteria-changed/{nr}", "devops-criteria-changed", "info",
+                               f"{name}: {nr} criteria changed",
+                               f"{name}: description or acceptance criteria of {nr} were changed by {who} after the "
+                               "assessment. Reassess when the owner says so (devops comment)."))
     return out
 
 

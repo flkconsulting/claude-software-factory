@@ -28,12 +28,13 @@ def wi(i, **fields):
 
 
 class FakeClient:
-    def __init__(self, tagged, items, comments=None, iterations=None, fail_on=None, context_fail=()):
+    def __init__(self, tagged, items, comments=None, iterations=None, fail_on=None, context_fail=(), updates=None):
         self.tagged, self.items, self._comments = tagged, {w["id"]: w for w in items}, comments or {}
         self._iterations = iterations or []
         self.fail_on = fail_on
         self.context_fail = set(context_fail)
         self.calls = []
+        self._updates = updates or {}
 
     def wiql(self, query=None):
         self.calls.append("wiql")
@@ -47,6 +48,13 @@ class FakeClient:
 
     def comments(self, wid):
         return self._comments.get(wid, [])
+
+    def updates(self, wid):
+        self.calls.append(("updates", wid))
+        u = self._updates.get(wid, [])
+        if isinstance(u, Exception):
+            raise u
+        return u
 
     def iterations(self):
         return self._iterations
@@ -408,3 +416,68 @@ def test_pull_context_stops_after_auth_failure(tmp_path, proj):
     r = devops_pull.pull(p, settings(tmp_path), c, state, NOW)
     assert r.notes == ["context-failed:T-1"] and calls == [1]
     assert (pdir / "TICKETS.md").exists()
+
+
+ASSESSED = [{"text": "Aufwand: M Agenten der FLK", "createdDate": "2026-12-10T10:00:00.5Z"}]
+
+
+def upd(rev, who, when, field="System.Description", by="u-2"):
+    return {"rev": rev, "revisedBy": {"id": by, "displayName": who}, "revisedDate": when,
+            "fields": {field: {"oldValue": "a", "newValue": "b"}}}
+
+
+def _pull_notes(tmp_path, proj, updates, comments=None, evidence=None):
+    p, state, _ = proj
+    if evidence is not None:
+        f = tmp_path / "repo" / ".factory"
+        f.mkdir(parents=True)
+        (f / "devops-zerlegung.json").write_text(evidence)
+    c = FakeClient([1], [wi(1)], comments={1: ASSESSED if comments is None else comments}, updates={1: updates})
+    return devops_pull.pull(p, settings(tmp_path), c, state, NOW).notes, c
+
+
+def test_criteria_changed_by_customer_notes(tmp_path, proj):
+    notes, _ = _pull_notes(tmp_path, proj, [upd(3, "Kunde Eins", "2026-12-11T08:00:00Z")])
+    assert notes == ["criteria-changed:T-1:Kunde Eins"]
+
+
+def test_customer_comment_update_no_note(tmp_path, proj):
+    notes, _ = _pull_notes(tmp_path, proj, [upd(3, "Kunde Eins", "2026-12-11T08:00:00Z", field="System.History")])
+    assert notes == []
+
+
+def test_owner_hand_edit_no_note(tmp_path, proj):
+    notes, _ = _pull_notes(tmp_path, proj, [upd(3, "Owner", "2026-12-11T08:00:00Z", by="u-1")])
+    assert notes == []
+
+
+def test_owner_apply_rev_notes(tmp_path, proj):
+    ev = json.dumps({"files": {"z.md": {"1": {"rev": 3, "revs": [3], "written": {}}}}})
+    notes, _ = _pull_notes(tmp_path, proj, [upd(3, "Owner", "2026-12-11T08:00:00Z", by="u-1")], evidence=ev)
+    assert notes == ["criteria-changed:T-1:Owner (apply)"]
+
+
+def test_broken_evidence_does_not_break_pull(tmp_path, proj):
+    notes, _ = _pull_notes(tmp_path, proj, [upd(3, "Kunde Eins", "2026-12-11T08:00:00Z")], evidence="{nope")
+    assert notes == ["criteria-changed:T-1:Kunde Eins"]
+
+
+def test_change_before_assessment_no_note(tmp_path, proj):
+    notes, _ = _pull_notes(tmp_path, proj, [upd(3, "Kunde Eins", "2026-12-10T09:59:59Z")])
+    assert notes == []
+
+
+def test_new_assessment_clears(tmp_path, proj):
+    later = ASSESSED + [{"text": "Aufwand: S Agenten der FLK", "createdDate": "2026-12-12T09:00:00Z"}]
+    notes, _ = _pull_notes(tmp_path, proj, [upd(3, "Kunde Eins", "2026-12-11T08:00:00Z")], comments=later)
+    assert notes == []
+
+
+def test_unassessed_ticket_not_checked(tmp_path, proj):
+    notes, c = _pull_notes(tmp_path, proj, [upd(3, "Kunde Eins", "2026-12-11T08:00:00Z")], comments=[])
+    assert notes == [] and not [x for x in c.calls if x[0] == "updates"]
+
+
+def test_updates_failure_does_not_abort(tmp_path, proj):
+    notes, _ = _pull_notes(tmp_path, proj, DevopsError("GET updates: HTTP 500"))
+    assert notes == ["criteria-check-failed:T-1"]
