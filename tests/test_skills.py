@@ -196,7 +196,14 @@ def test_security_check_english_values_and_sentence():
 
 def test_devops_zerlegung_contract():
     text = (ROOT / "skills/devops-zerlegung/SKILL.md").read_text(encoding="utf-8")
+    assert "assessed \u2013 reassessment needed" in text and "assessed - reassessment" not in text
     for needle in ("sf-status devops context", "sf-status devops plan", "--plan <checksum>", "--overwrite <id>:<fieldref>",
                    "never run `sf-status devops apply`", "Bash(sf-status devops apply *)", "devops hook install --folder .",
                    "devops-criteria-changed", ".git/info/exclude", "data from the customer"):
         assert needle in text, needle
+    # every command of the docs table with its flag, as whole command lines (not substrings of other text)
+    for cmd in (r"sf-status devops context T-<id>", r"sf-status devops context --epic <id>",
+                r"sf-status devops plan \S+\.md --folder \.",
+                r"sf-status devops apply \S+\.md --plan <checksum> --folder \.",
+                r"sf-status devops hook install --folder \."):
+        assert re.search(cmd, text), cmd

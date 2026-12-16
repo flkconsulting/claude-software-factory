@@ -21,7 +21,7 @@ If none is given, ask the owner for it in one sentence first. All commands run i
 1. **Context first.** Run `sf-status devops context T-<id>` (one ticket) or `sf-status devops context --epic <id>` (whole tree). Brainstorming then asks only what the context does not answer. Not visible work items show as `not visible (#<id>)`; ask the owner about them instead of guessing.
 2. **Concept and plan in the repo.** superpowers:brainstorming writes to `docs/superpowers/specs/`, superpowers:writing-plans to `docs/superpowers/plans/`; both stay open in the customer repo.
 3. **Decomposition file.** After the owner approves the concept, derive the file `docs/zerlegung/<topic>.md` from it: `# Zerlegung: <topic>`, optional `Elternteil: #<id>`, then `## Feature: ...`, `### Story: ...` with description and acceptance criteria. Entries without an `<!-- id: N -->` comment are new; `apply` writes the ids back. Add `Bewerten: ja` only where the owner wants the tag `FLK-bewerten`.
-4. **Show the plan.** Run `sf-status devops plan docs/zerlegung/<topic>.md --folder .` and show the output to the owner: creations, changes (old to new), items no longer in the file (nothing is ever deleted), conflicts, warnings and the `plan checksum`. If it says "assessed - reassessment needed", say so.
+4. **Show the plan.** Run `sf-status devops plan docs/zerlegung/<topic>.md --folder .` and show the output to the owner: creations, changes (old to new), items no longer in the file (nothing is ever deleted), conflicts, warnings and the `plan checksum`. If it says "assessed – reassessment needed", say so.
 5. **Hand over `apply`.** Give the owner the finished command for their own terminal:
 
 ```

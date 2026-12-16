@@ -1,3 +1,5 @@
+import os
+
 import pytest
 
 from sf_status import devops_cli, devops_map, devops_plan
@@ -363,6 +365,8 @@ def test_cli_plan_evidence_errors_are_told_apart(tmp_path, monkeypatch, capsys):
     ev.write_text("{not json")
     assert devops_cli.run(_args(tmp_path)) == 2
     assert "not valid JSON" in capsys.readouterr().err
+    if os.geteuid() == 0:
+        pytest.skip("root can still read a file with mode 0")
     ev.chmod(0)  # unreadable: OSError, not a JSON problem
     assert devops_cli.run(_args(tmp_path)) == 2
     err = capsys.readouterr().err

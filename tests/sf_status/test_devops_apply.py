@@ -254,7 +254,9 @@ def test_cli_non_object_evidence_is_exit_2(tmp_path, monkeypatch, capsys):
 def test_run_dispatches_apply_without_server_config(tmp_path, monkeypatch, capsys):
     _repo(tmp_path)
     monkeypatch.setattr(devops_cli, "_load_server", lambda: pytest.fail("server config must not be read"))
-    assert devops_cli.run(_cli_args(tmp_path)) == 2  # pytest has no terminal
+    monkeypatch.setattr("sys.stdin", io.StringIO())  # never a terminal, not even with pytest -s
+    monkeypatch.setattr("sys.stdout", io.StringIO())
+    assert devops_cli.run(_cli_args(tmp_path)) == 2
     assert "own terminal" in capsys.readouterr().err
 
 
