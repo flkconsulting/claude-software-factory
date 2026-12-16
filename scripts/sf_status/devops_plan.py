@@ -104,7 +104,7 @@ def find_conflicts(client, wid: int, record: dict, managed) -> "list[Conflict]":
             if ref not in managed:
                 continue
             by = str((u.get("revisedBy") or {}).get("displayName") or "")
-            when = str(u.get("revisedDate") or "")
+            when = devops_map.change_time(u)
             old, new = str(change.get("oldValue", "")), str(change.get("newValue", ""))
             if ref in merged:  # several foreign edits of one field: first old value, last new value
                 merged[ref].by, merged[ref].when, merged[ref].new = by, when, new

@@ -91,9 +91,9 @@ def one_feature(text=None):
 
 
 def upd(rev, fields=None, by="Kunde A"):
-    u = {"rev": rev, "revisedBy": {"id": "u1", "displayName": by}, "revisedDate": "2026-12-10T10:00:00Z"}
+    u = {"rev": rev, "revisedBy": {"id": "u1", "displayName": by}, "revisedDate": "9999-01-01T00:00:00Z"}
     if fields is not None:
-        u["fields"] = fields
+        u["fields"] = {**fields, "System.ChangedDate": {"newValue": "2026-12-10T10:00:00Z"}}
     return u
 
 

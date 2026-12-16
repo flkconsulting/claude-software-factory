@@ -422,8 +422,10 @@ ASSESSED = [{"text": "Aufwand: M Agenten der FLK", "createdDate": "2026-12-10T10
 
 
 def upd(rev, who, when, field="System.Description", by="u-2"):
-    return {"rev": rev, "revisedBy": {"id": by, "displayName": who}, "revisedDate": when,
-            "fields": {field: {"oldValue": "a", "newValue": "b"}}}
+    # real shape: revisedDate is the supersede time (9999 for the newest); the change time is ChangedDate
+    return {"rev": rev, "revisedBy": {"id": by, "displayName": who}, "revisedDate": "9999-01-01T00:00:00Z",
+            "fields": {field: {"oldValue": "a", "newValue": "b"},
+                       "System.ChangedDate": {"oldValue": "2026-01-01T00:00:00Z", "newValue": when}}}
 
 
 def _pull_notes(tmp_path, proj, updates, comments=None, evidence=None):
@@ -481,3 +483,21 @@ def test_unassessed_ticket_not_checked(tmp_path, proj):
 def test_updates_failure_does_not_abort(tmp_path, proj):
     notes, _ = _pull_notes(tmp_path, proj, DevopsError("GET updates: HTTP 500"))
     assert notes == ["criteria-check-failed:T-1"]
+
+
+def test_newest_update_9999_before_assessment_no_note(tmp_path, proj):
+    notes, _ = _pull_notes(tmp_path, proj, [upd(3, "Kunde Eins", "2026-12-09T08:00:00Z")])
+    assert notes == []
+
+
+def test_changed_date_after_assessment_notes(tmp_path, proj):
+    notes, _ = _pull_notes(tmp_path, proj, [upd(2, "Kunde Eins", "2026-12-09T08:00:00Z"),
+                                            upd(3, "Kunde Zwei", "2026-12-10T10:00:01Z")])
+    assert notes == ["criteria-changed:T-1:Kunde Zwei"]
+
+
+def test_assessment_time_is_datetime_max(tmp_path, proj):
+    two = [{"text": "Aufwand: M Agenten der FLK", "createdDate": "2026-12-10T10:00:00.5Z"},
+           {"text": "Aufwand: M Agenten der FLK", "createdDate": "2026-12-10T10:00:00Z"}]
+    notes, _ = _pull_notes(tmp_path, proj, [upd(3, "Kunde Eins", "2026-12-10T10:00:00.2Z")], comments=two)
+    assert notes == []

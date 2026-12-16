@@ -7,7 +7,7 @@ import json
 import os
 import re
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime
 from pathlib import Path
 
 from . import devops_map, devops_zerlegung, planning
@@ -121,20 +121,6 @@ def _write_context(state_dir: Path, project: str, wid: int, client, settings, ca
         _atomic(path, text)
 
 
-def _when(text) -> datetime | None:
-    """ISO timestamp (with Z or offset, any fraction length) as aware datetime; None when unreadable."""
-    m = re.match(r"^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d+))?(Z|[+-]\d\d:\d\d)?$", str(text or ""))
-    if not m:
-        return None
-    base, frac, zone = m.groups()
-    try:
-        d = datetime.fromisoformat(base + ("." + frac[:6].ljust(6, "0") if frac else "")
-                                   + ("+00:00" if zone in (None, "Z") else zone))
-    except ValueError:
-        return None
-    return d if d.tzinfo else d.replace(tzinfo=timezone.utc)
-
-
 def _evidence_revs(folder) -> dict[str, set]:
     """Revisions written by apply per work item id; empty when the evidence is missing or unreadable."""
     try:
@@ -152,13 +138,13 @@ def _evidence_revs(folder) -> dict[str, set]:
 
 def _criteria_note(item, settings, client, applied: dict[str, set]) -> str | None:
     """Note when someone else (or the owner's apply) changed description/criteria after the assessment."""
-    since = _when(devops_map.last_assessment(item.get("comments") or []))
+    since = devops_map.assessment_time(item.get("comments") or [])
     if since is None:
         return None
     watched = {"System.Description", settings.criteria_field}
     who = None
     for u in client.updates(item["id"]):
-        when = _when(u.get("revisedDate"))
+        when = devops_map.parse_time(devops_map.change_time(u))
         if when is None or when <= since or not watched & set((u.get("fields") or {})):
             continue
         by = u.get("revisedBy") or {}
@@ -237,7 +223,8 @@ def pull(project, settings, client, state_dir: Path, now: datetime, force: bool 
                 break  # sign-in problem: further tickets would fail the same way
     applied = _evidence_revs(project.folder) if project.folder else {}
     for item in items:
-        if devops_map.last_assessment(item.get("comments") or []) is None:
+        if not any(devops_map.MARKER in str(c.get("text") or "") for c in item.get("comments") or []
+                   if isinstance(c, dict)):
             continue
         try:
             note = _criteria_note(item, settings, client, applied)

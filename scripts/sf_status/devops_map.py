@@ -1,7 +1,7 @@
 """Pure mapping of Azure DevOps work items and iterations to the rows of TICKETS.md / RELEASES.md."""
 import hashlib
 import re
-from datetime import datetime
+from datetime import datetime, timezone
 
 from .planning import Releases, Ticket, Version
 
@@ -106,6 +106,39 @@ def last_assessment(comments: list[dict]) -> str | None:
     dates = [str(c.get("createdDate") or "") for c in comments
              if isinstance(c, dict) and MARKER in str(c.get("text") or "")]
     return max(dates) if dates and max(dates) else None
+
+
+def parse_time(text) -> datetime | None:
+    """ISO timestamp (Z or offset, any fraction length) as aware datetime; None when unreadable."""
+    m = re.match(r"^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d+))?(Z|[+-]\d\d:\d\d)?$", str(text or ""))
+    if not m:
+        return None
+    base, frac, zone = m.groups()
+    try:
+        d = datetime.fromisoformat(base + ("." + frac[:6].ljust(6, "0") if frac else "")
+                                   + ("+00:00" if zone in (None, "Z") else zone))
+    except ValueError:
+        return None
+    return d if d.tzinfo else d.replace(tzinfo=timezone.utc)
+
+
+def change_time(update: dict) -> str:
+    """When an update happened: System.ChangedDate.newValue. revisedDate is the time the revision was
+    superseded (9999 for the newest), so it is only a fallback when ChangedDate is missing and not 9999."""
+    f = update.get("fields") or {}
+    new = (f.get("System.ChangedDate") or {}).get("newValue") if isinstance(f, dict) else None
+    if parse_time(new):
+        return str(new)
+    revised = str(update.get("revisedDate") or "")
+    d = parse_time(revised)
+    return revised if d and d.year != 9999 else ""
+
+
+def assessment_time(comments: list[dict]) -> datetime | None:
+    """Newest assessment (MARKER) comment time, compared as datetimes."""
+    dates = [d for c in comments if isinstance(c, dict) and MARKER in str(c.get("text") or "")
+             and (d := parse_time(c.get("createdDate")))]
+    return max(dates) if dates else None
 
 
 def to_ticket(item: dict, factory_state: str | None, settings) -> Ticket:
