@@ -40,20 +40,44 @@ def _read(path) -> str:
         raise PrError(f"cannot read {path}: {type(e).__name__}", 2) from None
 
 
-def _guard(*texts: str) -> None:
+TARGET_RE = re.compile(r"feature/v\d+\.\d+")  # own-org: PRs go to a version branch (fullmatch)
+
+
+def _own_org(client) -> bool:
+    """Mode of the client's settings; missing settings count as customer (strict)."""
+    return bool(getattr(getattr(client, "s", None), "own_org", False))
+
+
+def _guard(client, *texts: str) -> None:
+    if _own_org(client):  # own-org: no customer in the loop, D-/Q-/F- numbers are fine
+        return
     reasons = [r for t in texts for r in devops_guard.check_internals(t)]
     if reasons:
         raise PrError("rejected, nothing sent: " + "; ".join(dict.fromkeys(reasons)), 1)
 
 
-def create(project, client, source: str, ticket: str, title: str, body_file: Path) -> dict:
-    """Draft PR to main, title 'AB#<id> <title>', no reviewer."""
+def create(project, client, source: str, ticket: str | None, title: str, body_file: Path,
+           target: str | None = None) -> dict:
+    """Draft PR, no reviewer. customer: to main, title 'AB#<id> <title>', ticket required, no target.
+
+    own-org: to the version branch `target` (feature/vX.Y, required), ticket optional (then AB#<id>).
+    """
+    own = _own_org(client)
+    if own:
+        if target is None or TARGET_RE.fullmatch(target) is None:
+            raise PrError(f"mode own-org needs --target feature/vX.Y, got {target!r}", 2)
+    elif target is not None:
+        raise PrError("--target is only allowed with mode own-org; customer PRs go to main", 2)
     m = re.fullmatch(r"(?:T-)?(\d+)", ticket or "")
-    if m is None:
+    if m is None and (ticket is not None or not own):
         raise PrError(f"ticket {ticket!r} must look like T-<id>", 2)
     body = _read(body_file)
-    _guard(title, body, source)
-    return client.create_pr(source, f"AB#{m.group(1)} {title}", body, True, work_item_ids=[int(m.group(1))])
+    _guard(client, title, body, source)
+    items = None
+    if m is not None:
+        title, items = f"AB#{m.group(1)} {title}", [int(m.group(1))]
+    extra = {"target": target} if own else {}  # customer: the client's default target main
+    return client.create_pr(source, title, body, True, work_item_ids=items, **extra)
 
 
 def franks_approval(pr: dict, owner_id: str) -> tuple[bool, str]:
@@ -110,7 +134,7 @@ def publish(project, client, pr_id: int) -> dict:
     ok, why = franks_approval(pr, client.s.owner_id)
     if not ok:
         raise PrError(f"publish refused: {why}", 1)
-    _guard(pr.get("title") or "", pr.get("description") or "")
+    _guard(client, pr.get("title") or "", pr.get("description") or "")
     if client.s.customer_reviewer:
         client.add_reviewer(pr_id, client.s.customer_reviewer)
     return client.publish_pr(pr_id)
@@ -118,7 +142,7 @@ def publish(project, client, pr_id: int) -> dict:
 
 def reply(client, pr_id: int, thread_id: int, text_file: Path) -> dict:
     text = _read(text_file)
-    _guard(text)
+    _guard(client, text)
     if int(thread_id) not in {int(t["id"]) for t in client.threads(pr_id)}:
         raise PrError(f"thread {thread_id} does not exist in PR {pr_id}", 2)
     return client.reply(pr_id, thread_id, text)

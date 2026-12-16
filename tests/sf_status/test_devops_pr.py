@@ -39,9 +39,9 @@ class RoutedTransport(FakeTransport):
         return [c for c in self.calls if c["method"] != "GET"]
 
 
-def make(tmp_path, routes):
+def make(tmp_path, routes, **kw):
     t = RoutedTransport(routes)
-    return DevopsClient(settings(tmp_path), lambda: "tok", t, sleep=lambda s: None), t
+    return DevopsClient(settings(tmp_path, **kw), lambda: "tok", t, sleep=lambda s: None), t
 
 
 def pr_with(votes, draft=True):
@@ -179,3 +179,92 @@ def test_cli_pr_create_and_exit_codes(tmp_path, monkeypatch, capsys):
     assert devops_cli.run(args) == 1 and len(cl.created) == 1
     args.body_file = str(tmp_path / "missing.md")
     assert devops_cli.run(args) == 2
+
+
+def test_create_own_org_passes_d_numbers_and_goes_to_version_branch(tmp_path):
+    c, t = make(tmp_path, {("POST", "pullrequests"): {"pullRequestId": 7}}, mode="own-org")
+    devops_pr.create(project(tmp_path), c, "feature/D-12-x", "T-123", "Fix D-12",
+                     body_file(tmp_path, "see planning/TICKETS.md and Q-3"), target="feature/v3.0")
+    sent = json.loads(t.writes()[0]["body"])
+    assert sent["targetRefName"] == "refs/heads/feature/v3.0" and sent["sourceRefName"] == "refs/heads/feature/D-12-x"
+    assert sent["title"] == "AB#123 Fix D-12" and sent["description"] == "see planning/TICKETS.md and Q-3"
+    assert sent["isDraft"] is True and "reviewers" not in sent and sent["workItemRefs"] == [{"id": "123"}]
+
+
+def test_create_own_org_without_ticket_has_plain_title_and_no_work_item(tmp_path):
+    c, t = make(tmp_path, {("POST", "pullrequests"): {"pullRequestId": 7}}, mode="own-org")
+    devops_pr.create(project(tmp_path), c, "feature/x", None, "Fix", body_file(tmp_path), target="feature/v3.0")
+    sent = json.loads(t.writes()[0]["body"])
+    assert sent["title"] == "Fix" and "workItemRefs" not in sent
+
+
+@pytest.mark.parametrize("target", [None, "main", "release/1.0", "feature/v3.0.1", "feature/v3", "feature/D-12",
+                                    "refs/heads/feature/v3.0", "feature/v3.0\n"])
+def test_create_own_org_target_required_and_pattern(tmp_path, target):
+    c, t = make(tmp_path, {}, mode="own-org")
+    with pytest.raises(devops_pr.PrError) as e:
+        devops_pr.create(project(tmp_path), c, "feature/x", "T-1", "Fix", body_file(tmp_path), target=target)
+    assert e.value.code == 2 and t.calls == []
+
+
+def test_create_own_org_bad_ticket_exit_2(tmp_path):
+    c, t = make(tmp_path, {}, mode="own-org")
+    with pytest.raises(devops_pr.PrError) as e:
+        devops_pr.create(project(tmp_path), c, "feature/x", "x1", "Fix", body_file(tmp_path), target="feature/v3.0")
+    assert e.value.code == 2 and t.calls == []
+
+
+@pytest.mark.parametrize("ticket,target", [("T-1", "feature/v3.0"), (None, None)])
+def test_create_customer_refuses_target_and_missing_ticket(tmp_path, ticket, target):
+    c, t = make(tmp_path, {})
+    with pytest.raises(devops_pr.PrError) as e:
+        devops_pr.create(project(tmp_path), c, "feature/x", ticket, "Fix", body_file(tmp_path), target=target)
+    assert e.value.code == 2 and t.calls == []
+
+
+class TargetClient(CliClient):
+    def create_pr(self, source, title, body, draft, target="main", work_item_ids=None):
+        self.created.append((source, title, target, work_item_ids))
+        return {"pullRequestId": 7}
+
+
+def _cli_pr_setup(tmp_path, monkeypatch, mode):
+    state = tmp_path / "state"
+    state.mkdir()
+    projects._save(state, [projects.Project(name="proj-a", title="A", folder=str(tmp_path / "repo"),
+                                            ticket_source="azure-devops",
+                                            wave_plan=str(tmp_path / "plan" / "wave-plan.md"))])
+    cl = TargetClient()
+    cl.s = settings(tmp_path, mode=mode)
+    monkeypatch.setattr(devops_cli, "_load_server", lambda: SimpleNamespace(role="main", state_dir=state))
+    monkeypatch.setattr(devops_cli, "_settings_of", lambda p: cl.s)
+    monkeypatch.setattr(devops_cli, "_client_for", lambda s: cl)
+    return cl
+
+
+def test_cli_pr_create_own_org_target_and_exit_codes(tmp_path, monkeypatch):
+    cl = _cli_pr_setup(tmp_path, monkeypatch, "own-org")
+    args = SimpleNamespace(devops_command="pr", pr_command="create", project="proj-a", source="feature/x",
+                           ticket=None, title="Fix D-12", body_file=str(body_file(tmp_path)), target="feature/v3.0")
+    assert devops_cli.run(args) == 0
+    assert cl.created == [("feature/x", "Fix D-12", "feature/v3.0", None)]
+    for bad in (None, "main"):
+        args.target = bad
+        assert devops_cli.run(args) == 2
+    assert len(cl.created) == 1
+
+
+def test_cli_pr_create_customer_target_exit_2(tmp_path, monkeypatch):
+    cl = _cli_pr_setup(tmp_path, monkeypatch, "customer")
+    args = SimpleNamespace(devops_command="pr", pr_command="create", project="proj-a", source="feature/x",
+                           ticket="T-5", title="Fix", body_file=str(body_file(tmp_path)), target="feature/v3.0")
+    assert devops_cli.run(args) == 2 and cl.created == []
+
+
+def test_pr_create_parser_ticket_optional_target_added():
+    import argparse
+    ap = argparse.ArgumentParser()
+    devops_cli.add_parser(ap.add_subparsers(dest="cmd"))
+    a = ap.parse_args(["devops", "pr", "create", "--source", "s", "--title", "t", "--body-file", "b",
+                       "--project", "p", "--target", "feature/v1.0"])
+    assert a.ticket is None and a.target == "feature/v1.0"

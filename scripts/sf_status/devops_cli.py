@@ -89,9 +89,10 @@ def add_parser(sub) -> None:
     hi.add_argument("--folder", required=True)
     pr = ds.add_parser("pr", help="pull requests: draft first, publish only after the owner's approval")
     ps = pr.add_subparsers(dest="pr_command", required=True)
-    c = ps.add_parser("create", help="create a draft PR to main with an AB# link")
+    c = ps.add_parser("create", help="create a draft PR (customer: to main with an AB# link; own-org: to --target)")
     c.add_argument("--source", required=True, help="source branch")
-    c.add_argument("--ticket", required=True, help="ticket number T-<id>")
+    c.add_argument("--ticket", default=None, help="ticket number T-<id> (customer: required; own-org: optional)")
+    c.add_argument("--target", default=None, help="own-org: version branch feature/vX.Y (required); customer: not allowed")
     c.add_argument("--title", required=True)
     c.add_argument("--body-file", required=True)
     c.add_argument("--project", required=True)
@@ -291,7 +292,8 @@ def pr_project(cfg, project, args, client_factory=None) -> int:
         client = (client_factory or _client_for)(settings)
         cmd = args.pr_command
         if cmd == "create":
-            got = devops_pr.create(project, client, args.source, args.ticket, args.title, Path(args.body_file))
+            got = devops_pr.create(project, client, args.source, args.ticket, args.title, Path(args.body_file),
+                                   target=getattr(args, "target", None))
             if isinstance(got.get("pullRequestId"), int):
                 devops_pr.record(cfg.state_dir, project.name, client, got["pullRequestId"], source=args.source)
             print(f"created draft PR {got.get('pullRequestId')}")
