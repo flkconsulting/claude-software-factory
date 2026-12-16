@@ -1,3 +1,5 @@
+import io
+import json
 import os
 import subprocess
 import sys
@@ -144,12 +146,12 @@ def test_install_does_not_overwrite_existing_chained(tmp_path):
     assert devops_hooks.skipped(repo) == [hooks / "pre-push"]
 
 
-def _push(repo, stdin="refs/heads/x %s refs/heads/x %s\n" % ("a" * 40, NULL), sf_status=None):
+def _push(repo, stdin="refs/heads/x %s refs/heads/x %s\n" % ("a" * 40, NULL), sf_status=None, cwd=None):
     env = dict(os.environ)
     if sf_status:
         env["SF_STATUS"] = sf_status
     return subprocess.run([str(repo / ".git" / "hooks" / "pre-push"), "origin", "u"], input=stdin, text=True,
-                          capture_output=True, env=env)
+                          capture_output=True, env=env, cwd=cwd)
 
 
 def _fake_sf(tmp_path, code):
@@ -367,3 +369,100 @@ def test_pre_commit_fails_closed_on_git_error(failing, capsys):
     err = capsys.readouterr().err
     assert "CalledProcessError" in err
     assert "SENTINEL-CONTENT-42" not in err  # never file content or git output
+
+
+def _mode_file(repo, text):
+    (repo / ".factory").mkdir(exist_ok=True)
+    (repo / ".factory" / "devops.json").write_text(text, encoding="utf-8")
+
+
+def _real_sf(tmp_path):
+    f = tmp_path / "real-sf"
+    f.write_text(f'#!/bin/sh\nPYTHONPATH="{ROOT / "scripts"}" exec "{sys.executable}" -m sf_status "$@"\n')
+    f.chmod(0o755)
+    return str(f)
+
+
+@pytest.mark.parametrize("text,expected", [
+    (None, "customer"), ("{}", "customer"), ('{"mode": "customer"}', "customer"), ('{"mode": "own-org"}', "own-org")])
+def test_repo_mode_values(tmp_path, text, expected):
+    repo = make_repo(tmp_path)
+    if text is not None:
+        _mode_file(repo, text)
+    assert devops_hooks.repo_mode(repo) == expected
+
+
+BROKEN = ["{kaputt", '{"mode": "x"}', "[]", '{"mode": 5}', '{"mode": ["own-org"]}']
+
+
+@pytest.mark.parametrize("text", BROKEN)
+def test_repo_mode_broken_raises(tmp_path, text):
+    repo = make_repo(tmp_path)
+    _mode_file(repo, text)
+    with pytest.raises(ValueError):
+        devops_hooks.repo_mode(repo)
+
+
+@pytest.mark.parametrize("mode,code", [("own-org", 0), ("customer", 1)])
+def test_commit_msg_follows_mode(tmp_path, mode, code):
+    repo = make_repo(tmp_path)
+    _mode_file(repo, json.dumps({"mode": mode}))
+    f = tmp_path / "m"
+    f.write_text("fix: D-123 export\n")
+    assert devops_cli.hook_commit_msg(str(f), folder=str(repo)) == code
+
+
+@pytest.mark.parametrize("mode,code", [("own-org", 0), ("customer", 1)])
+def test_pre_push_follows_mode(tmp_path, mode, code):
+    repo = make_repo(tmp_path, ("init", "fix: D-123 export"))
+    _mode_file(repo, json.dumps({"mode": mode}))
+    line = f"refs/heads/feature/D-123 {head(repo)} refs/heads/feature/D-123 {NULL}\n"
+    assert devops_cli.hook_pre_push(io.StringIO(line), git=git_of(repo), folder=str(repo)) == code
+
+
+@pytest.mark.parametrize("mode,code", [("own-org", 0), ("customer", 1)])
+def test_pre_commit_follows_mode(tmp_path, monkeypatch, mode, code):
+    repo = make_repo(tmp_path)
+    _mode_file(repo, json.dumps({"mode": mode}))
+    _stage(repo, "docs/plan/angebot.md", "Total: 1.200 EUR\n")
+    monkeypatch.chdir(repo)
+    assert devops_cli.hook_pre_commit(folder=str(repo)) == code
+
+
+@pytest.mark.parametrize("text", BROKEN + [None])  # None: devops.json is a directory (unreadable)
+def test_all_hooks_block_on_broken_mode_file(tmp_path, monkeypatch, capsys, text):
+    repo = make_repo(tmp_path)
+    if text is None:
+        (repo / ".factory" / "devops.json").mkdir(parents=True)
+    else:
+        _mode_file(repo, text)
+    f = tmp_path / "m"
+    f.write_text("fix: ok\n")
+    deletion = f"(delete) {NULL} refs/heads/x {'a' * 40}\n"  # nothing to check: only the mode decides
+    monkeypatch.chdir(repo)
+    assert devops_cli.hook_commit_msg(str(f), folder=str(repo)) == 1
+    assert devops_cli.hook_pre_commit(folder=str(repo)) == 1
+    assert devops_cli.hook_pre_push(io.StringIO(deletion), folder=str(repo)) == 1
+    err = capsys.readouterr().err
+    assert err.count("check blocked") == 3 and "kaputt" not in err
+
+
+@pytest.mark.parametrize("mode,code", [("own-org", 0), ("customer", 1)])
+def test_hook_from_subfolder_uses_toplevel(tmp_path, monkeypatch, mode, code):
+    repo = make_repo(tmp_path)
+    _mode_file(repo, json.dumps({"mode": mode}))
+    (repo / "sub").mkdir()
+    f = tmp_path / "m"
+    f.write_text("fix: D-123 export\n")
+    monkeypatch.chdir(repo / "sub")
+    assert devops_cli.hook_commit_msg(str(f)) == code
+
+
+@pytest.mark.parametrize("mode", ["own-org", "customer"])
+def test_chained_push_gitleaks_failure_aborts_in_both_modes(tmp_path, mode):
+    marker = tmp_path / "gitleaks.ran"
+    repo, hooks = _gitleaks_repo(tmp_path, f"#!/bin/sh\n# gitleaks\ncat >/dev/null\ntouch {marker}\nexit 1\n")
+    _mode_file(repo, json.dumps({"mode": mode}))
+    devops_hooks.install(repo)
+    r = _push(repo, stdin=f"(delete) {NULL} refs/heads/x {'a' * 40}\n", sf_status=_real_sf(tmp_path), cwd=repo)
+    assert r.returncode != 0 and marker.exists(), r.stderr

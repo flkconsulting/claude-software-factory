@@ -1,5 +1,7 @@
 """Git hooks of the customer clone: keep internals out of commit messages and branch names.
 
+Mode customer (default) checks; mode own-org (`.factory/devops.json`) skips the internals filter.
+
 The rules live in devops_guard.check_internals; the hook scripts only call `sf-status devops hook ...`.
 """
 import re
@@ -7,7 +9,7 @@ import stat
 from pathlib import Path
 from typing import Callable
 
-from . import devops_guard
+from . import devops_guard, devops_settings
 from .devops_zerlegung import EVIDENCE as EVIDENCE_FILE
 
 NULL = "0" * 40
@@ -15,6 +17,24 @@ HOOK_NAMES = ("commit-msg", "pre-commit", "pre-push")
 FILE_GLOB = "docs/**/*.md and .factory/devops-zerlegung.json"  # planning files checked for calculation data
 TEMPLATE_DIR = Path(__file__).resolve().parents[2] / "templates" / "server" / "devops-hooks"
 _OURS = "devops hook"  # marker of our own hook scripts
+
+
+def toplevel() -> Path:
+    """Root of the work tree of the current folder; ValueError outside a git work tree."""
+    import subprocess
+    try:
+        out = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True, check=True)
+    except (OSError, subprocess.CalledProcessError):
+        raise ValueError("not inside a git work tree") from None
+    return Path(out.stdout.strip())
+
+
+def repo_mode(folder: Path) -> str:
+    """customer or own-org from .factory/devops.json (missing file or key: customer); ValueError otherwise."""
+    mode = devops_settings.read_repo_data(Path(folder), missing_ok=True).get("mode", "customer")
+    if not isinstance(mode, str) or mode not in devops_settings.MODES:
+        raise ValueError(f"{devops_settings.REPO_FILE}: devops.mode must be one of {', '.join(devops_settings.MODES)}")
+    return mode
 
 
 def strip_git_comments(text: str) -> str:

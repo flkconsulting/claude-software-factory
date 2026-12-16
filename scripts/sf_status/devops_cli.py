@@ -319,9 +319,22 @@ def _print_reasons(what: str, reasons) -> None:
         print(f"  - {r}", file=sys.stderr)
 
 
-def hook_commit_msg(path: str) -> int:
-    """0 clean, 1 blocked or unreadable (fail closed)."""
+def _hook_mode(folder) -> str | None:
+    """Mode of the clone for the hooks, or None after printing why the check is blocked (fail closed)."""
     from . import devops_hooks
+    try:
+        return devops_hooks.repo_mode(Path(folder) if folder is not None else devops_hooks.toplevel())
+    except ValueError as e:
+        print(f"sf-status: {e}; check blocked", file=sys.stderr)
+        return None
+
+
+def hook_commit_msg(path: str, folder=None) -> int:
+    """0 clean or mode own-org, 1 blocked, unreadable or mode unknown (fail closed)."""
+    from . import devops_hooks
+    mode = _hook_mode(folder)
+    if mode != "customer":
+        return 0 if mode == "own-org" else 1
     try:
         text = open(path, encoding="utf-8").read()
     except (OSError, UnicodeDecodeError) as e:
@@ -334,10 +347,13 @@ def hook_commit_msg(path: str) -> int:
     return 0
 
 
-def hook_pre_commit(git=None) -> int:
-    """0 clean, 1 blocked or git failed (fail closed)."""
+def hook_pre_commit(git=None, folder=None) -> int:
+    """0 clean or mode own-org, 1 blocked, git failed or mode unknown (fail closed)."""
     import subprocess
     from . import devops_hooks
+    mode = _hook_mode(folder)
+    if mode != "customer":
+        return 0 if mode == "own-org" else 1
 
     def run_git(args):
         return subprocess.run(["git", *args], capture_output=True, text=True, check=True).stdout
@@ -355,16 +371,20 @@ def hook_pre_commit(git=None) -> int:
     return 0
 
 
-def hook_pre_push(stdin, git=None) -> int:
-    """0 clean, 1 blocked or git failed (fail closed)."""
+def hook_pre_push(stdin, git=None, folder=None) -> int:
+    """0 clean or mode own-org, 1 blocked, git failed or mode unknown (fail closed)."""
     import subprocess
     from . import devops_hooks
+    lines = stdin.read().splitlines()  # read all input first: git writes it whatever the mode
+    mode = _hook_mode(folder)
+    if mode != "customer":
+        return 0 if mode == "own-org" else 1
 
     def run_git(args):
         return subprocess.run(["git", *args], capture_output=True, text=True, check=True).stdout
 
     refs = []
-    for line in stdin.read().splitlines():
+    for line in lines:
         parts = line.split()
         if len(parts) >= 3:
             refs.append((parts[0], parts[1], parts[2]))
