@@ -272,7 +272,7 @@ class DevopsClient:
         match = re.search(r"(\d+)$", url) if isinstance(url, str) else None
         if not match:
             return False
-        return url == parent_op(self.s.org, int(match.group(1)))["value"]["url"]
+        return value == parent_op(self.s.org, int(match.group(1)))["value"]
 
     def create_item(self, type_name: str, ops: list[dict], validate_only: bool = False) -> dict:
         """POST is never repeated: after a timeout the item may exist."""

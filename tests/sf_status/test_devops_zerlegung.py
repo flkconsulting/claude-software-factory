@@ -216,3 +216,11 @@ def test_set_id_file_keeps_crlf(tmp_path):
     p.write_bytes(b"# Zerlegung: x\r\n## Feature: f\r\nbody\r\n")
     set_id_file(p, 2, 7)
     assert p.read_bytes() == b"# Zerlegung: x\r\n## Feature: f  <!-- id: 7 -->\r\nbody\r\n"
+
+
+def test_set_id_keeps_exotic_line_separators():
+    for sep in ("\x0c", "\x85", " ", " ", "\x1c", "\v"):
+        text = f"# Zerlegung: x\n## Feature: f{sep}body{sep}## Feature: g\n"
+        out = set_id(text, 2, 7)
+        assert out == f"# Zerlegung: x\n## Feature: f  <!-- id: 7 -->{sep}body{sep}## Feature: g\n"
+        assert len(out.splitlines()) == len(text.splitlines())

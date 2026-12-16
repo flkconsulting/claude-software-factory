@@ -172,7 +172,7 @@ def set_id(text: str, line: int, wid: int) -> str:
     if not 1 <= line <= len(parts):
         raise ZerlegungError(line, "line out of range")
     raw = parts[line - 1]
-    body = raw.rstrip("\r\n")
+    body = (raw.splitlines() or [""])[0]  # same separators as splitlines/parse
     ending = raw[len(body):]
     if not _HEADING.match(body) or body.startswith("# "):
         raise ZerlegungError(line, "not an entry heading")

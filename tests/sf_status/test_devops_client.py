@@ -498,6 +498,15 @@ def test_guard_accepts_parent_op_output(tmp_path):
     assert len(t.calls) == 1
 
 
+def test_guard_refuses_parent_link_with_extra_keys(tmp_path):
+    t = FakeTransport()
+    op = parent_op("kunde-a", 7)
+    op["value"]["attributes"] = {"comment": "x"}
+    with pytest.raises(DevopsError, match="not allowed"):
+        client(tmp_path, t, auth="azure-cli").update_item(5, [op], 3)
+    assert t.calls == []
+
+
 def test_guard_with_empty_criteria_field(tmp_path):
     t = FakeTransport()
     op = {"op": "add", "path": "/fields/Microsoft.VSTS.Common.AcceptanceCriteria", "value": "c"}
