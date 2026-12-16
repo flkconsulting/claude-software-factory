@@ -385,3 +385,13 @@ def test_render_starts_with_notice(tmp_path):
     assert render(Plan()).startswith(devops_context.NOTICE + "\n")
     plan = compute(REL, parse(NEW), {"files": {}}, FakeClient(), settings(tmp_path))
     assert render(plan).startswith(devops_context.NOTICE + "\n")
+
+
+def test_shared_work_item_cache_across_duplicate_check_and_update(tmp_path):
+    c = FakeClient({4711: item(4711, "Epic", kids=(5012,)), 5012: item(5012)})
+    d = parse("# Zerlegung: Demo\nElternteil: #4711\n\n## Feature: Neu\n\n"
+              "## Feature: Export nach DATEV  <!-- id: 5012 -->\nNeu.\n")
+    plan = compute(REL, d, evidence(), c, settings(tmp_path))
+    assert sorted(a.kind for a in plan.actions) == ["create", "update"]
+    fetched = [x[1] for x in c.calls if x[0] == "work_item"]
+    assert sorted(fetched) == [4711, 5012]
