@@ -1,9 +1,10 @@
 import json
+import os
 
 import pytest
 
 from sf_status.devops_zerlegung import (
-    EVIDENCE, Decomposition, Entry, ZerlegungError, known_ids, load_evidence, parse, save_evidence, set_id,
+    EVIDENCE, Decomposition, Entry, ZerlegungError, known_ids, load_evidence, parse, save_evidence, set_id, set_id_file,
 )
 
 EXAMPLE = """# Zerlegung: Export fuer kunde-a
@@ -129,3 +130,82 @@ def test_other_html_comments_refused(text, line):
 def test_id_comment_and_comments_in_fence_or_control_lines_stay_allowed():
     d = parse("# Zerlegung: x\n## Feature: f  <!-- id: 7 -->\nBewerten: ja <!-- setzt Tag -->\n```\n<!-- code -->\n```\n")
     assert d.roots[0].id == 7 and d.roots[0].assess
+
+
+def test_markers_in_code_fence_are_text():
+    d = parse("# Zerlegung: x\n## Feature: f\n```\nElternteil: #5\nBewerten: ja\nAkzeptanzkriterien:\n```\n")
+    f = d.roots[0]
+    assert d.parent is None and f.assess is False and f.criteria == ""
+    assert f.description == "```\nElternteil: #5\nBewerten: ja\nAkzeptanzkriterien:\n```"
+
+
+def test_late_parent_is_error():
+    with pytest.raises(ZerlegungError) as ei:
+        parse("# Zerlegung: x\n## Feature: f\nElternteil: #5\n")
+    assert ei.value.line == 3 and "parent must come before the first entry" in ei.value.reason
+
+
+@pytest.mark.parametrize("text,line", [
+    ("# Zerlegung: x\nElternteil: #0\n", 2),
+    ("# Zerlegung: x\nElternteil: #\u0663\n", 2),
+    ("# Zerlegung: x\n## Feature: f <!-- id: \u0663 -->\n", 2),
+    ("# Zerlegung: x\n## Feature: f <!-- id: 0 -->\n", 2),
+])
+def test_zero_and_non_ascii_digits_rejected(text, line):
+    with pytest.raises(ZerlegungError) as ei:
+        parse(text)
+    assert ei.value.line == line
+
+
+def test_bom_is_ignored():
+    assert parse("\ufeff" + EXAMPLE) == parse(EXAMPLE)
+
+
+def test_set_id_crlf_and_non_heading():
+    text = "# Zerlegung: x\r\n## Feature: f\r\nbody\r\n"
+    assert set_id(text, 2, 7).split("\r\n")[1] == "## Feature: f  <!-- id: 7 -->"
+    assert set_id(text, 2, 7).count("\r\n") == 3
+    with pytest.raises(ZerlegungError) as ei:
+        set_id(text, 3, 7)
+    assert ei.value.line == 3
+
+
+def test_feature_same_depth_as_story():
+    d = parse("# Zerlegung: x\n## Feature: f\n### Story: s\n### Feature: g\n")
+    assert [e.title for e in d.roots] == ["f", "g"]
+    assert d.roots[0].children[0].title == "s"
+
+
+def test_second_epic_resets_stack():
+    d = parse("# Zerlegung: x\n## Epic: e1\n### Feature: f\n## Epic: e2\n### Feature: g\n")
+    assert [e.title for e in d.roots] == ["e1", "e2"]
+    assert [c.title for c in d.roots[1].children] == ["g"]
+
+
+def test_duplicate_parent_rejected():
+    with pytest.raises(ZerlegungError) as ei:
+        parse("# Zerlegung: x\nElternteil: #1\nElternteil: #2\n")
+    assert ei.value.line == 3 and "parent" in ei.value.reason
+
+
+def test_set_id_file_writes_utf8(tmp_path):
+    p = tmp_path / "z.md"
+    p.write_text("# Zerlegung: x\n## Feature: f\u00fc\n", encoding="utf-8")
+    set_id_file(p, 2, 9)
+    assert p.read_text(encoding="utf-8") == "# Zerlegung: x\n## Feature: f\u00fc  <!-- id: 9 -->\n"
+    assert not list(tmp_path.glob("*.tmp"))
+
+
+def test_set_id_file_is_atomic(tmp_path, monkeypatch):
+    p = tmp_path / "z.md"
+    original = "# Zerlegung: x\n## Feature: f\n"
+    p.write_text(original, encoding="utf-8")
+
+    def boom(src, dst):
+        raise OSError("replace failed")
+
+    monkeypatch.setattr(os, "replace", boom)
+    with pytest.raises(OSError):
+        set_id_file(p, 2, 9)
+    assert p.read_text(encoding="utf-8") == original
+    assert list(tmp_path.iterdir()) == [p]

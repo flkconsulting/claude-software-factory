@@ -51,7 +51,7 @@ def _heading_parts(line_no: int, text: str):
     m = _ID_COMMENT.search(text)
     if m:
         raw = m.group(1)
-        if not re.fullmatch(r"\d+", raw) or int(raw) <= 0:
+        if not re.fullmatch(r"[0-9]+", raw) or int(raw) <= 0:
             raise ZerlegungError(line_no, f"id is not an integer: {raw!r}")
         wid = int(raw)
         text = text[:m.start()].rstrip()
@@ -67,7 +67,7 @@ def _heading_parts(line_no: int, text: str):
 
 
 def parse(text: str) -> Decomposition:
-    lines = text.splitlines()
+    lines = text.lstrip("\ufeff").splitlines()
     first = _HEADING.match(lines[0]) if lines else None
     if not first or len(first.group(1)) != 1 or not first.group(2).startswith("Zerlegung:"):
         raise ZerlegungError(1, "missing '# Zerlegung: <title>' heading")
@@ -133,14 +133,20 @@ def parse(text: str) -> Decomposition:
                 _no_comment(no, raw)
             crit.append(raw)
             continue
+        if in_fence or _FENCE.match(raw):
+            if cur is not None:
+                body.append(raw)
+            continue
         if cur is None:
             pm = re.match(r"^Elternteil:\s*(.*?)\s*$", _COMMENT.sub("", raw))
             if pm:
-                pid = re.fullmatch(r"#(\d+)", pm.group(1))
-                if not pid or parent is not None:
+                pid = re.fullmatch(r"#([0-9]+)", pm.group(1))
+                if not pid or int(pid.group(1)) <= 0 or parent is not None:
                     raise ZerlegungError(no, "parent must be written once as 'Elternteil: #<id>'")
                 parent = int(pid.group(1))
             continue
+        if re.match(r"^Elternteil:", raw):
+            raise ZerlegungError(no, "parent must come before the first entry")
         bm = re.match(r"^Bewerten:\s*(.*?)\s*$", _COMMENT.sub("", raw))
         if bm:
             val = bm.group(1).lower()
@@ -154,8 +160,7 @@ def parse(text: str) -> Decomposition:
             in_crit, crit_line = True, no
             crit = [am.group(1)] if am.group(1) else []
             continue
-        if not (in_fence or _FENCE.match(raw)):
-            _no_comment(no, raw)
+        _no_comment(no, raw)
         body.append(raw)
     finish()
     return Decomposition(title, parent, roots)
@@ -200,3 +205,16 @@ def save_evidence(repo: Path, data: dict) -> None:
 
 def known_ids(evidence: dict) -> "set[int]":
     return {int(i) for entries in evidence.get("files", {}).values() for i in entries}
+
+
+def set_id_file(path: Path, line: int, wid: int) -> None:
+    """Atomic variant for files: write next to the target, then `os.replace`."""
+    path = Path(path)
+    new = set_id(path.read_text(encoding="utf-8"), line, wid)
+    tmp = path.with_name(path.name + ".tmp")
+    try:
+        tmp.write_text(new, encoding="utf-8")
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
