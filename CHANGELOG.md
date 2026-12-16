@@ -4,6 +4,17 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+## [0.19.0]
+
+### Added
+- Azure DevOps on the Mac, skill `devops-zerlegung`: decompose an epic or ticket into features and stories from the owner's own sign-in (`auth` `azure-cli`, `az login`; no password, PAT or agent key on the Mac). Project data in `.factory/devops.json` in the customer clone (role `local` is enough). New commands: `sf-status devops context T-<id>` / `--epic <id>` (read-only context, starts with a data-not-instructions notice), `devops plan <file>` (what would be created or changed, conflicts, `validateOnly`, plan checksum) and `devops apply <file> --plan <checksum> [--overwrite <id>:<fieldref>]` (only in the owner's own terminal after typing `ja`; writes only title, description, acceptance criteria, parent link and adds the tag `FLK-bewerten`; never deletes, closes or changes state, priority, iteration or area). Decomposition files live under `docs/zerlegung/`, the evidence in `.factory/devops-zerlegung.json`.
+- `devops pull` raises the notice `devops-criteria-changed` when someone else changes the description or acceptance criteria of an assessed ticket; an agent reassesses only on the owner's word.
+- Customer clone hooks: new `pre-commit` hook; `pre-commit` and `pre-push` check `docs/**/*.md` and `.factory/devops-zerlegung.json` for calculation data (effort, amounts, cost and token figures). Run `sf-status devops hook install --folder <clone>` again in existing clones.
+
+### Changed
+- The wave plan of an Azure DevOps project needs an absolute `wave_plan` path outside the clone; a path inside the repository is refused.
+- Setup: `docs/05-server-setup.md`, section "Azure DevOps", Mac part and checklist.
+
 ## [0.18.0]
 
 ### Added
