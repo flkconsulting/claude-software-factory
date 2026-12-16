@@ -17,6 +17,7 @@ _VERSION_OWN = re.compile(r"^(V\d+|\d+\.\d+(\.\d+)?)$")
 _SIZES = ("S", "M", "L")
 _EFFORT = re.compile(r"(?:Aufwand|Effort)\s*:\s*(XL|S|M|L)\b", re.IGNORECASE)
 _TAGS = re.compile(r"<[^>]*>")
+_BLOCKS = re.compile(r"</?(?:p|h\d|li|ul|ol|div|blockquote|br|tr)\b[^>]*>", re.IGNORECASE)
 
 
 def rank_for(kind: str, priority, settings) -> str:
@@ -86,13 +87,21 @@ def _plain(html: str) -> str:
     return _TAGS.sub(" ", html or "")
 
 
+def is_assessment(comment: dict) -> bool:
+    """True when MARKER is in the last non-empty line of the comment, where render_comment writes it."""
+    if not isinstance(comment, dict):
+        return False
+    lines = [ln for ln in _plain(_BLOCKS.sub("\n", str(comment.get("text") or ""))).splitlines() if ln.strip()]
+    return bool(lines) and MARKER in lines[-1]
+
+
 def assessment(comments: list[dict]) -> tuple[bool, str]:
     """(has an agent assessment comment, effort of the last one that names a valid size)."""
     ordered = sorted((c for c in comments if isinstance(c, dict)), key=lambda c: str(c.get("createdDate") or ""))
     has, effort = False, ""
     for c in ordered:
         text = _plain(str(c.get("text") or ""))
-        if MARKER not in text:
+        if not is_assessment(c):
             continue
         has = True
         found = _EFFORT.findall(text)
@@ -103,20 +112,20 @@ def assessment(comments: list[dict]) -> tuple[bool, str]:
 
 def last_assessment(comments: list[dict]) -> str | None:
     """ISO createdDate of the newest comment carrying the assessment MARKER, else None."""
-    dates = [str(c.get("createdDate") or "") for c in comments
-             if isinstance(c, dict) and MARKER in str(c.get("text") or "")]
-    return max(dates) if dates and max(dates) else None
+    found = [(d, str(c["createdDate"])) for c in comments if is_assessment(c)
+             and (d := parse_time(c.get("createdDate")))]
+    return max(found, key=lambda x: x[0])[1] if found else None
 
 
 def parse_time(text) -> datetime | None:
     """ISO timestamp (Z or offset, any fraction length) as aware datetime; None when unreadable."""
-    m = re.match(r"^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d+))?(Z|[+-]\d\d:\d\d)?$", str(text or ""))
+    m = re.match(r"^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d+))?(Z|[+-]\d\d:?\d\d)?$", str(text or ""))
     if not m:
         return None
     base, frac, zone = m.groups()
     try:
         d = datetime.fromisoformat(base + ("." + frac[:6].ljust(6, "0") if frac else "")
-                                   + ("+00:00" if zone in (None, "Z") else zone))
+                                   + ("+00:00" if zone in (None, "Z") else zone[:3] + ":" + zone[-2:]))
     except ValueError:
         return None
     return d if d.tzinfo else d.replace(tzinfo=timezone.utc)
@@ -136,8 +145,7 @@ def change_time(update: dict) -> str:
 
 def assessment_time(comments: list[dict]) -> datetime | None:
     """Newest assessment (MARKER) comment time, compared as datetimes."""
-    dates = [d for c in comments if isinstance(c, dict) and MARKER in str(c.get("text") or "")
-             and (d := parse_time(c.get("createdDate")))]
+    dates = [d for c in comments if is_assessment(c) and (d := parse_time(c.get("createdDate")))]
     return max(dates) if dates else None
 
 

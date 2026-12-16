@@ -174,3 +174,41 @@ def test_customer_unveraendert(tmp_path):
     t = to_ticket(item, None, s)
     assert t.version == "" and t.effort == "" and t.source == "Kunde A, Boards" and len(t.summary) == 80
     assert version_from_iteration("proj-a\\V4") == "" and version_from_iteration("proj-a\\3.1") == ""
+
+
+def test_is_assessment_requires_marker_in_last_line():
+    from sf_status import devops_guard
+    marker = devops_map.MARKER
+    assert not devops_map.is_assessment({"text": f"<p>x</p><p>{marker}</p><p>more</p>"})
+    quoted = f"<blockquote><p>{marker}</p></blockquote><p>my own text</p>"
+    assert not devops_map.is_assessment({"text": quoted})
+    assert devops_map.is_assessment({"text": f"<p>x</p><p><em>Written by the agents of FLK ({marker}).</em></p>"})
+    assert not devops_map.is_assessment({"text": ""}) and not devops_map.is_assessment({})
+
+
+def test_is_assessment_accepts_render_comment_output():
+    from sf_status import devops_guard
+    for lang in ("de", "en"):
+        html = f"<h3>Understanding</h3><p>Text</p><p><em>{devops_guard.ORIGIN[lang]}</em></p>"
+        assert devops_map.is_assessment({"text": html})
+
+
+def test_last_assessment_uses_datetimes():
+    m = devops_map.MARKER
+    cs = [{"text": f"x {m}", "createdDate": "2026-12-01T10:00:00.5Z"},
+          {"text": f"x {m}", "createdDate": "2026-12-01T10:00:00.25Z"},
+          {"text": f"x {m}", "createdDate": "2026-12-01T10:30:00+01:00"}]
+    assert devops_map.last_assessment(cs) == "2026-12-01T10:00:00.5Z"
+    assert devops_map.last_assessment(cs[:2]) == "2026-12-01T10:00:00.5Z"
+    assert devops_map.last_assessment([]) is None
+
+
+def test_parse_time_offset_without_colon():
+    assert devops_map.parse_time("2026-12-01T10:00:00+0100") == devops_map.parse_time("2026-12-01T10:00:00+01:00")
+    assert devops_map.parse_time("2026-12-01T10:00:00+0100") is not None
+    assert devops_map.parse_time("nonsense") is None
+
+
+def test_change_time_fallbacks():
+    assert devops_map.change_time({"revisedDate": "2026-12-03T08:00:00Z"}) == "2026-12-03T08:00:00Z"
+    assert devops_map.change_time({"revisedDate": "9999-01-01T00:00:00Z"}) == ""
