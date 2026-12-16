@@ -205,3 +205,54 @@ def test_evidence_non_object_is_error(tmp_path):
     (tmp_path / devops_zerlegung.EVIDENCE).write_text("5", encoding="utf-8")
     with pytest.raises(ValueError):
         devops_zerlegung.load_evidence(tmp_path)
+
+
+def _overwrite_setup(tmp_path, assessed):
+    upd_file(tmp_path)
+    devops_zerlegung.save_evidence(tmp_path, ev())
+    comments = {5012: [{"text": "Agenten der FLK", "createdDate": "2026-12-01T10:00:00Z"}]} if assessed else {}
+    c = Fake(items={5012: item(5012, rev=8)}, comments=comments, updates={5012: [
+        upd(8, {"System.Description": {"oldValue": "Alt.", "newValue": "Kunde"}})]})
+    st = settings(tmp_path)
+    return apply(tmp_path, REL, checksum_of(tmp_path, c, st), c, st, {(5012, "System.Description")}, yes)
+
+
+def test_overwrite_reassess_only_when_assessed(tmp_path):
+    assert _overwrite_setup(tmp_path, False).reassess == []
+    (tmp_path / "b").mkdir()
+    assert _overwrite_setup(tmp_path / "b", True).reassess == [5012]
+
+
+class _Tty(io.StringIO):
+    def isatty(self):
+        return True
+
+
+def _cli_args(tmp_path, command="apply"):
+    return type("A", (), dict(devops_command=command, file="docs/x.md", folder=str(tmp_path), plan="x",
+                              overwrite=[]))()
+
+
+def _repo(tmp_path):
+    (tmp_path / ".factory").mkdir(exist_ok=True)
+    (tmp_path / ".factory" / "devops.json").write_text(json.dumps(
+        {"org": "kunde-a", "project": "proj-a", "repo": "repo-a", "owner_id": "u-1"}))
+    (tmp_path / "docs").mkdir(exist_ok=True)
+    (tmp_path / "docs" / "x.md").write_text(NEW)
+
+
+def test_cli_non_object_evidence_is_exit_2(tmp_path, monkeypatch, capsys):
+    _repo(tmp_path)
+    (tmp_path / devops_zerlegung.EVIDENCE).write_text("[1]")
+    monkeypatch.setattr(devops_cli, "context_client", lambda s: pytest.fail("no client"))
+    assert devops_cli.apply_command(_cli_args(tmp_path), stdin=_Tty(), stdout=_Tty()) == 2
+    assert "not valid JSON" in capsys.readouterr().err
+    assert devops_cli.run(_cli_args(tmp_path, "plan")) == 2
+    assert "not valid JSON" in capsys.readouterr().err
+
+
+def test_run_dispatches_apply_without_server_config(tmp_path, monkeypatch, capsys):
+    _repo(tmp_path)
+    monkeypatch.setattr(devops_cli, "_load_server", lambda: pytest.fail("server config must not be read"))
+    assert devops_cli.run(_cli_args(tmp_path)) == 2  # pytest has no terminal
+    assert "own terminal" in capsys.readouterr().err

@@ -82,11 +82,12 @@ def apply(repo: Path, rel_path: str, expected: str, client, settings, overwrite:
         if own is None:
             item = client.work_item(wid) or {}
             own = devops_plan.Action("update", "", wid, "", {}, None, False, item.get("rev"),
-                                     devops_map.last_assessment(client.comments(wid)) is not None
-                                     and bool({devops_plan.DESCRIPTION, settings.criteria_field} & set(extra)))
+                                     False)
             actions.append(own)
         own.fields = {**own.fields, **extra}
-        own.reassess = own.reassess or bool({devops_plan.DESCRIPTION, settings.criteria_field} & set(extra))
+        if {devops_plan.DESCRIPTION, settings.criteria_field} & set(extra) and \
+                devops_map.last_assessment(client.comments(wid)) is not None:
+            own.reassess = True
 
     # nothing leaves this machine if a field carries internals (before the first write)
     sources = {id(a): None for a in actions}
