@@ -177,7 +177,6 @@ def test_customer_unveraendert(tmp_path):
 
 
 def test_is_assessment_requires_marker_in_last_line():
-    from sf_status import devops_guard
     marker = devops_map.MARKER
     assert not devops_map.is_assessment({"text": f"<p>x</p><p>{marker}</p><p>more</p>"})
     quoted = f"<blockquote><p>{marker}</p></blockquote><p>my own text</p>"
@@ -212,3 +211,16 @@ def test_parse_time_offset_without_colon():
 def test_change_time_fallbacks():
     assert devops_map.change_time({"revisedDate": "2026-12-03T08:00:00Z"}) == "2026-12-03T08:00:00Z"
     assert devops_map.change_time({"revisedDate": "9999-01-01T00:00:00Z"}) == ""
+
+
+def test_last_assessment_unparseable_date_still_exists():
+    assert devops_map.last_assessment([{"text": f"x {devops_map.MARKER}", "createdDate": "garbage"}]) == "garbage"
+
+
+def test_assessment_orders_by_datetime():
+    m = devops_map.MARKER
+    cs = [{"text": f"Effort: S {m}", "createdDate": "2026-12-01T10:00:00.5Z"},
+          {"text": f"Effort: L {m}", "createdDate": "2026-12-01T10:00:00.25Z"},
+          {"text": f"Effort: M {m}", "createdDate": "2026-12-01T11:00:00+02:00"}]
+    # newest instant is .5Z (10:00:00.5); the +02:00 one is 09:00Z, the string sort would pick it
+    assert devops_map.assessment(cs) == (True, "S")

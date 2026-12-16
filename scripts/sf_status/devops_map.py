@@ -95,9 +95,15 @@ def is_assessment(comment: dict) -> bool:
     return bool(lines) and MARKER in lines[-1]
 
 
+def _time_key(comment: dict) -> tuple:
+    raw = str(comment.get("createdDate") or "")
+    d = parse_time(raw)
+    return (1, d, raw) if d else (0, datetime.min.replace(tzinfo=timezone.utc), raw)
+
+
 def assessment(comments: list[dict]) -> tuple[bool, str]:
     """(has an agent assessment comment, effort of the last one that names a valid size)."""
-    ordered = sorted((c for c in comments if isinstance(c, dict)), key=lambda c: str(c.get("createdDate") or ""))
+    ordered = sorted((c for c in comments if isinstance(c, dict)), key=_time_key)
     has, effort = False, ""
     for c in ordered:
         text = _plain(str(c.get("text") or ""))
@@ -114,7 +120,10 @@ def last_assessment(comments: list[dict]) -> str | None:
     """ISO createdDate of the newest comment carrying the assessment MARKER, else None."""
     found = [(d, str(c["createdDate"])) for c in comments if is_assessment(c)
              and (d := parse_time(c.get("createdDate")))]
-    return max(found, key=lambda x: x[0])[1] if found else None
+    if found:
+        return max(found, key=lambda x: x[0])[1]
+    raws = [str(c.get("createdDate") or "") for c in comments if is_assessment(c)]
+    return max(raws) if raws and max(raws) else None
 
 
 def parse_time(text) -> datetime | None:
