@@ -612,6 +612,7 @@ What changes against `customer`:
 - **Rank** from Priority: bug 1 `critical`, 2 `high`, 3 `normal`; feature 2 `high`, 3 `normal`, 4 `low`. **Fields:** source from `Custom.Quelle` (else `source_label`), effort from `Custom.Aufwand` (S, M, L), summary is the title without cutting. **Version** is the last part of the iteration path if it reads `X.Y.Z`, `X.Y` or `Vn`.
 - **Writes**, and only these: `sf-status devops create --project <p> --kind bug|feature --title <text> [--source <text>]` creates a Bug or User Story in state New and prints `T-<id>` (if the answer is lost, the outcome is reported as unclear, the board must be checked, nothing is retried automatically; exit 1); `sf-status devops state T-<id> in-progress|in-train --project <p>` sets the board state (any other state exits 2 before any network call); `sf-status devops comment` posts an assessment as before. The factory never writes the iteration path, any other state or any other field after creating. The sentence "never changes fields" above holds for mode `customer` only.
 - Commands other than `hook` still need role `main`. A hand-edited `TICKETS.md` is not overwritten (exit 3, `--force` overrides), as in `customer`.
+- **Hooks and pull requests follow the mode:** in `own-org` they skip the internals filter (see "Pull requests" and "Hooks in the customer clone"). The hooks read the mode only from `.factory/devops.json` in the clone, so put `"mode": "own-org"` there as well; without it the hooks check as in `customer`. If the clone file and the project register both name a mode and they differ, every command that reads the settings stops with a settings error (exit 2).
 
 Rights in the project (own organisation): put the agent account (service principal) into a group `<agents-group>` with the Contributors permissions. Add the process rule "Restrict the transition to state" for the states Assessed, Planned, Shipped, Deferred and Rejected with "Current user is not member of group `<owner-group>`" (the owner's group), so the agents cannot set these states. The iteration cannot be restricted by a rule; it is protected only by the code, which never writes it.
 
@@ -641,7 +642,7 @@ In order, in daily work:
 
 `sf-status devops comment T-<id> <file> --project proj-a` posts the assessment as a new comment; an old comment is never changed. The file is Markdown with exactly four `##` sections in this order, in the project language: German `Verst?ndnis`, `L?sungsweg`, `Risiken`, `Aufwand` (write the `?` as the German umlauts a and o with diaeresis; this file keeps to ASCII); English `Understanding`, `Approach`, `Risks`, `Effort`. The effort section must contain exactly one line `Aufwand: <size>` (English `Effort: <size>`), where `<size>` is exactly one of `S`, `M`, `L`, `XL` (no hours or days). It must be the only line of that section that starts with the label; the label is matched without regard to case. Other text may stand in the section around that line. The adapter adds a note that the comment comes from the FLK agents. A rejected file sends nothing and lists the reasons (exit 1); exit 2 means an unknown ticket, unreadable file or wrong settings.
 
-The same internals filter applies to everything the customer sees (comments, PR title and description, thread replies, commit messages, branch names). It blocks hours and minutes, days or weeks in estimate wording, paths under `planning/`, D-, Q- and F-numbers, model names, token and cost information.
+In mode `customer` the same internals filter applies to everything the customer sees (comments, PR title and description, thread replies, commit messages, branch names); in mode `own-org` it does not apply. It blocks hours and minutes, days or weeks in estimate wording, paths under `planning/`, D-, Q- and F-numbers, model names, token and cost information.
 
 ### Pull requests
 
@@ -661,6 +662,16 @@ Review flow:
 5. A new push resets the votes (branch policy of the customer). The owner then has to vote again before anything is published; this applies after every rework.
 6. The customer or the owner completes the PR, never the factory.
 
+Mode `own-org` (our own organisation, no customer reads along):
+
+```bash
+sf-status devops pr create --project proj-a --source <branch> --target feature/vX.Y [--ticket T-<id>] --title <title> --body-file <file>
+```
+
+- The target is required and must be a version branch `feature/vX.Y`; anything else exits 2 and nothing is sent. In `customer`, `--target` is not allowed and `--ticket` is required.
+- The ticket is optional; only with a ticket the title gets `AB#<id>` and the create call sends `workItemRefs`.
+- No internals filter on title, description, branch and thread replies; `pr publish` never enters a reviewer. The owner's vote 5 or 10 is still required before `pr publish`.
+
 Exit codes of `devops pr`: 0 ok, 1 refused or failed (for example no approval, internals found), 2 usage, settings or unknown target.
 
 **Wake-up:** `pr create` puts the PR under watch (`<state_dir>/devops/<project>.prs.json`, with its state at that moment and the `source_branch`; reads and writes of the file run under a lock, so a PR created during a query is kept). Each cron run on the main server compares the watched PRs of `azure-devops` projects with that state and wakes the supervisor with `devops-pr:<project>:<pr-id>:<event>`, where the event is `thread:<id>` (new open thread), `pipeline-failed` or `owner-vote` (the owner's vote is new or was reset; votes of other identities never wake). Triggers carry only these fixed words and numbers, never comment text. A PR leaves the watch when it is completed or abandoned. The supervisor finds the strand to wake by `source_branch` (`templates/server/supervisor-task.md`); on `owner-vote` that strand runs `pr status` and `pr publish`. A failed query counts like a failed pull (`devops-pull-failed`).
@@ -668,6 +679,10 @@ Exit codes of `devops pr`: 0 ok, 1 refused or failed (for example no approval, i
 ### Hooks in the customer clone
 
 `sf-status devops hook install --folder <customer-clone>` installs `commit-msg`, `pre-push` and `pre-commit` (templates in `templates/server/devops-hooks/`). They call `sf-status devops hook commit-msg|pre-push`, which check commit messages and branch names against the internals filter. If the clone already has the gitleaks `pre-push` hook (section 6), install moves it to `pre-push.gitleaks` and writes a `pre-push` that runs the devops check first and then `pre-push.gitleaks` with the same input; if either fails the push is aborted, and a missing `sf-status` or `pre-push.gitleaks` aborts it too. Running install again changes nothing. `sf-status project add` accepts such a chained hook only while `pre-push.gitleaks` is executable and runs gitleaks. Other hooks of foreign origin are kept and reported (`kept foreign hook`); the check is not active for them. The hooks fail closed: if `sf-status` is missing, the commit or push is aborted. Exit 2: the folder is not a git clone.
+
+The hooks follow the mode in `.factory/devops.json` of the clone (missing file or key: `customer`). In `own-org` they skip the internals and calculation-data checks; the secret scan in `pre-push.gitleaks` still runs in both modes. A file that cannot be read, is not valid JSON or names an unknown mode blocks every commit and push (fail closed).
+
+If the hooks folder lies outside the git directory (`core.hooksPath` pointing to a checked-in or shared folder), `hook install` changes nothing and exits 2. In `own-org` the gitleaks `pre-push` already in that folder is enough. In `customer`, add the devops check to that `pre-push` by hand (`sf-status devops hook pre-push` with the same input) or remove `core.hooksPath`.
 
 ### Mac part: context, decomposition and apply
 
