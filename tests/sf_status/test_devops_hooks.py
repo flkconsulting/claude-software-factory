@@ -359,10 +359,11 @@ def test_pre_commit_blocks_amount_in_evidence_file_via_hook():
 def test_pre_commit_fails_closed_on_git_error(failing, capsys):
     def git(args):
         if args[0] == failing:
-            raise subprocess.CalledProcessError(128, ["git", *args])
+            raise subprocess.CalledProcessError(128, ["git", *args], output="SENTINEL-CONTENT-42",
+                                                stderr="SENTINEL-CONTENT-42")
         return "docs/a.md\0"  # diff succeeds in the "show" case
 
     assert devops_cli.hook_pre_commit(git=git) == 1
     err = capsys.readouterr().err
     assert "CalledProcessError" in err
-    assert "3,5" not in err and "1.200" not in err  # never file content
+    assert "SENTINEL-CONTENT-42" not in err  # never file content or git output
