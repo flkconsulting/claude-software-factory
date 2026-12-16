@@ -121,6 +121,22 @@ def _write_context(state_dir: Path, project: str, wid: int, client, settings, ca
         _atomic(path, text)
 
 
+def _prune_context(state_dir: Path, project: str, keep: set[int]) -> None:
+    """Remove context/T-<n>.md of tickets that left the mirror; other files in the folder stay."""
+    folder = _store(state_dir, project).with_suffix("") / "context"
+    try:
+        names = [p for p in folder.iterdir() if p.is_file()]
+    except OSError:
+        return
+    for path in names:
+        m = re.fullmatch(r"T-(\d+)\.md", path.name)
+        if m and int(m.group(1)) not in keep:
+            try:
+                path.unlink()
+            except OSError:
+                pass
+
+
 def _evidence_revs(folder) -> dict[str, set]:
     """Revisions written by apply per work item id; empty when the evidence is missing or unreadable."""
     try:
@@ -141,6 +157,9 @@ def _criteria_note(item, settings, client, applied: dict[str, set]) -> str | Non
     since = devops_map.assessment_time(item.get("comments") or [])
     if since is None:
         return None
+    changed = devops_map.parse_time((item.get("fields") or {}).get("System.ChangedDate"))
+    if changed is not None and changed <= since:
+        return None  # nothing changed since the assessment: spare the updates call
     watched = {"System.Description", settings.criteria_field}
     who = None
     for u in client.updates(item["id"]):
@@ -213,14 +232,15 @@ def pull(project, settings, client, state_dir: Path, now: datetime, force: bool 
     if new_rel != rel_text:
         _atomic(releases_path, new_rel)
         changed = True
-    cache = {i["id"]: i for i in items if "relations" in i}  # the batch call carries no relations
+    cache = {i["id"]: i for i in items}  # the batch call expands all; a missing "relations" means none
     for item in items:
         try:
             _write_context(state_dir, project.name, item["id"], client, settings, cache, item.get("comments") or [])
         except Exception as e:  # the context of one ticket must not break the mirror
-            notes.append(f"context-failed:T-{item['id']}")
-            if re.search(r"HTTP 40[13]\b", str(e)):
+            notes.append(f"context-failed:T-{item['id']}:{type(e).__name__}")
+            if getattr(e, "status", None) in (401, 403):
                 break  # sign-in problem: further tickets would fail the same way
+    _prune_context(state_dir, project.name, {i["id"] for i in items})
     applied = _evidence_revs(project.folder) if project.folder else {}
     for item in items:
         if not any(devops_map.MARKER in str(c.get("text") or "") for c in item.get("comments") or []
@@ -229,8 +249,8 @@ def pull(project, settings, client, state_dir: Path, now: datetime, force: bool 
         try:
             note = _criteria_note(item, settings, client, applied)
         except Exception as e:  # the check of one ticket must not break the mirror
-            notes.append(f"criteria-check-failed:T-{item['id']}")
-            if re.search(r"HTTP 40[13]\b", str(e)):
+            notes.append(f"criteria-check-failed:T-{item['id']}:{type(e).__name__}")
+            if getattr(e, "status", None) in (401, 403):
                 break
             continue
         if note:

@@ -27,6 +27,11 @@ def wi(i, **fields):
     return {"id": i, "fields": f}
 
 
+def with_parent(item, parent=9):
+    rel = {"rel": "System.LinkTypes.Hierarchy-Reverse", "url": f"https://dev.azure.com/kunde-a/_apis/wit/workItems/{parent}"}
+    return dict(item, relations=[rel])
+
+
 class FakeClient:
     def __init__(self, tagged, items, comments=None, iterations=None, fail_on=None, context_fail=(), updates=None):
         self.tagged, self.items, self._comments = tagged, {w["id"]: w for w in items}, comments or {}
@@ -377,9 +382,9 @@ def test_pull_writes_context_files(tmp_path, proj):
 
 def test_pull_context_failure_is_note(tmp_path, proj):
     p, state, pdir = proj
-    c = FakeClient([1, 2], [wi(1), wi(2)], context_fail={2})
+    c = FakeClient([1, 2], [wi(1), with_parent(wi(2))], context_fail={9})
     r = devops_pull.pull(p, settings(tmp_path), c, state, NOW)
-    assert "context-failed:T-2" in r.notes and "context-failed:T-1" not in r.notes
+    assert "context-failed:T-2:DevopsError" in r.notes and not [n for n in r.notes if n.startswith("context-failed:T-1")]
     assert r.tickets == 2 and (pdir / "TICKETS.md").exists()
     assert (state / "devops" / "proj-a" / "context" / "T-1.md").exists()
     assert not (state / "devops" / "proj-a" / "context" / "T-2.md").exists()
@@ -428,16 +433,16 @@ def test_pull_context_covers_chain_siblings_links(tmp_path, proj):
 
 def test_pull_context_stops_after_auth_failure(tmp_path, proj):
     p, state, pdir = proj
-    c = FakeClient([1, 2, 3], [wi(1), wi(2), wi(3)])
+    c = FakeClient([1, 2, 3], [with_parent(wi(n)) for n in (1, 2, 3)])
     calls = []
 
     def boom(wid):
         calls.append(wid)
-        raise DevopsError("GET wit/workitems: HTTP 401")
+        raise DevopsError("GET wit/workitems: HTTP 401", status=401)
 
     c.work_item = boom
     r = devops_pull.pull(p, settings(tmp_path), c, state, NOW)
-    assert r.notes == ["context-failed:T-1"] and calls == [1]
+    assert r.notes == ["context-failed:T-1:DevopsError"] and calls == [9]
     assert (pdir / "TICKETS.md").exists()
 
 
@@ -505,7 +510,7 @@ def test_unassessed_ticket_not_checked(tmp_path, proj):
 
 def test_updates_failure_does_not_abort(tmp_path, proj):
     notes, _ = _pull_notes(tmp_path, proj, DevopsError("GET updates: HTTP 500"))
-    assert notes == ["criteria-check-failed:T-1"]
+    assert notes == ["criteria-check-failed:T-1:DevopsError"]
 
 
 def test_newest_update_9999_before_assessment_no_note(tmp_path, proj):
@@ -524,3 +529,78 @@ def test_assessment_time_is_datetime_max(tmp_path, proj):
            {"text": "Aufwand: M Agenten der FLK", "createdDate": "2026-12-10T10:00:00Z"}]
     notes, _ = _pull_notes(tmp_path, proj, [upd(3, "Kunde Eins", "2026-12-10T10:00:00.2Z")], comments=two)
     assert notes == []
+
+
+def _ctx(state, n):
+    return state / "devops" / "proj-a" / "context" / f"T-{n}.md"
+
+
+def test_context_file_removed_when_ticket_leaves_mirror(tmp_path, proj):
+    p, state, pdir = proj
+    s = settings(tmp_path)
+    devops_pull.pull(p, s, FakeClient([1, 2], [wi(1), wi(2)]), state, NOW)
+    (_ctx(state, 1).parent / "notes.md").write_text("mine")
+    (_ctx(state, 1).parent / "T-x.md").write_text("mine")
+    assert _ctx(state, 2).exists()
+    # the second pull no longer selects T-2; its known row is dropped by hand-free rewrite
+    (pdir / "TICKETS.md").unlink()
+    devops_pull.pull(p, s, FakeClient([1], [wi(1), wi(2)]), state, NOW)
+    assert _ctx(state, 1).exists() and not _ctx(state, 2).exists()
+    assert (_ctx(state, 1).parent / "notes.md").exists() and (_ctx(state, 1).parent / "T-x.md").exists()
+
+
+def test_failure_notes_name_exception_type(tmp_path, proj):
+    p, state, _ = proj
+    c = FakeClient([1], [with_parent(wi(1))], context_fail={9})
+    assert devops_pull.pull(p, settings(tmp_path), c, state, NOW).notes == ["context-failed:T-1:DevopsError"]
+
+
+def test_auth_failure_stops_by_status(tmp_path, proj):
+    p, state, _ = proj
+    c = FakeClient([1, 2], [with_parent(wi(1)), with_parent(wi(2))])
+    calls = []
+
+    def boom(wid):
+        calls.append(wid)
+        raise DevopsError("call failed", status=401)
+
+    c.work_item = boom
+    r = devops_pull.pull(p, settings(tmp_path), c, state, NOW)
+    assert calls == [9] and r.notes == ["context-failed:T-1:DevopsError"]
+
+
+def test_cache_seed_includes_items_without_relations(tmp_path, proj):
+    p, state, _ = proj
+    c = FakeClient([1], [wi(1)])
+    seen = []
+    c.work_item = lambda wid: seen.append(wid) or None
+    r = devops_pull.pull(p, settings(tmp_path), c, state, NOW)
+    assert seen == [] and r.notes == [] and _ctx(state, 1).exists()
+
+
+def _changed(when):
+    return wi(1, **{"System.ChangedDate": when} if when is not None else {})
+
+
+def _updates_called(tmp_path, proj, item):
+    p, state, _ = proj
+    c = FakeClient([1], [item], comments={1: ASSESSED}, updates={1: [upd(3, "Kunde Eins", "2026-12-11T08:00:00Z")]})
+    r = devops_pull.pull(p, settings(tmp_path), c, state, NOW)
+    return ("updates", 1) in c.calls, r.notes
+
+
+def test_updates_skipped_when_unchanged_since_assessment(tmp_path, proj):
+    for when in ("2026-12-10T09:00:00Z", "2026-12-10T10:00:00.5Z", "2026-12-10T10:00:00.5+0000"):
+        called, notes = _updates_called(tmp_path, proj, _changed(when))
+        assert not called and notes == [], when
+    called, notes = _updates_called(tmp_path, proj, _changed("2026-12-10T10:00:01Z"))
+    assert called and notes == ["criteria-changed:T-1:Kunde Eins"]
+    for when in (None, "garbage"):
+        called, _ = _updates_called(tmp_path, proj, _changed(when))
+        assert called, when
+
+
+def test_latest_qualifying_update_wins(tmp_path, proj):
+    notes, _ = _pull_notes(tmp_path, proj, [upd(2, "Kunde Eins", "2026-12-11T08:00:00Z"),
+                                            upd(3, "Kunde Zwei", "2026-12-11T09:00:00Z", by="u-3")])
+    assert notes == ["criteria-changed:T-1:Kunde Zwei"]

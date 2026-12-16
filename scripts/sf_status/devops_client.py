@@ -24,7 +24,11 @@ DEFAULT_TARGET = "main"
 
 
 class DevopsError(Exception):
-    """Failed call; text holds only the call and the HTTP status."""
+    """Failed call; text holds only the call and the HTTP status. `status` carries the HTTP status when there was one."""
+
+    def __init__(self, message: str = "", status: int | None = None):
+        super().__init__(message)
+        self.status = status
 
 
 class RevisionConflict(DevopsError):
@@ -133,7 +137,7 @@ class DevopsClient:
                 continue
             if status == 429:
                 if attempt >= MAX_RETRIES:
-                    raise DevopsError(f"{what}: HTTP 429")
+                    raise DevopsError(f"{what}: HTTP 429", 429)
                 try:
                     wait = min(max(float(data.decode().strip()), 0), 120)
                 except ValueError:
@@ -143,9 +147,9 @@ class DevopsClient:
                 continue
             break
         if status == REV_CONFLICT_STATUS and REV_CONFLICT_MARKER in (data or b""):
-            raise RevisionConflict(f"{what}: HTTP {status} (revision changed)")
+            raise RevisionConflict(f"{what}: HTTP {status} (revision changed)", status)
         if status >= 300 or status < 200:  # 3xx is never followed, so it is an error
-            raise DevopsError(f"{what}: HTTP {status}")
+            raise DevopsError(f"{what}: HTTP {status}", status)
         try:
             return json.loads(data) if data else {}
         except ValueError:

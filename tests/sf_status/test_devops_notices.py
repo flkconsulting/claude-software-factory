@@ -126,6 +126,12 @@ def test_finding_text():
                       "the assessment. Reassess when the owner says so (devops comment).")
 
 
+def test_criteria_check_failed_finding():
+    fs = checks.devops_findings(proj(), st(None), ["criteria-check-failed:T-12:DevopsError", "context-failed:T-3:X"], TODAY)
+    assert [(f.key, f.code, f.level) for f in fs] == [("devops/criteria-check-failed/T-12",
+                                                       "devops-criteria-check-failed", "info")]
+
+
 def test_own_org_keine_speicher_hinweise():
     own = SimpleNamespace(pat_expires=None, org="own-a", own_org=True)
     fs = checks.devops_findings(proj(), own, ["hand-edit"], TODAY, pull_failures=3, waiting=("T-12",))

@@ -270,6 +270,12 @@ def devops_findings(project: Project, settings, mirror_notes: list[str], today: 
                                f"{name}: {nr} criteria changed",
                                f"{name}: description or acceptance criteria of {nr} were changed by {who} after the "
                                "assessment. Reassess when the owner says so (devops comment)."))
+        if note.startswith("criteria-check-failed:T-"):
+            nr = note[len("criteria-check-failed:"):].partition(":")[0]
+            out.append(Finding(f"devops/criteria-check-failed/{nr}", "devops-criteria-check-failed", "info",
+                               f"{name}: {nr} criteria check failed",
+                               f"{name}: the check for changed description or acceptance criteria of {nr} failed "
+                               "in the last pull; see run.log. It is retried with the next pull."))
     return out
 
 

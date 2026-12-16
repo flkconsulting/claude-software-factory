@@ -504,3 +504,14 @@ def test_guard_with_empty_criteria_field(tmp_path):
     with pytest.raises(DevopsError, match="not allowed"):
         client(tmp_path, t, auth="azure-cli", criteria_field="").create_item("Epic", [op])
     assert t.calls == []
+
+
+def test_error_status_set_on_http_errors(tmp_path):
+    assert DevopsError("x").status is None
+    for code in (401, 403, 500, 429):
+        with pytest.raises(DevopsError) as e:
+            client(tmp_path, FakeTransport(*[(code, b"")] * 5)).wiql()
+        assert e.value.status == code and f"HTTP {code}" in str(e.value)
+    with pytest.raises(DevopsError) as e:
+        client(tmp_path, FakeTransport((412, b"VS403351"))).wiql()
+    assert e.value.status == 412
