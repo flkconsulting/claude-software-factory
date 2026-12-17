@@ -574,9 +574,11 @@ The factory mirrors the tickets, posts assessments as comments and opens pull re
 3. Get the customer repo into the project folder. The credential helper reads the project settings, and `project add` needs an existing git folder with a secret-scan pre-push hook, so the order is fixed. First `git init <folder>`, then the gitleaks `pre-push` hook in `<folder>/.git/hooks` (section 6, step 1). Then register the project and attach the JSON file of step 2 (step 4 below):
 
    ```bash
-   sf-status project add proj-a --title "<title>" --folder <abs-folder>
+   sf-status project add proj-a --title "<title>" --folder <abs-folder> --wave-plan <abs-path outside the clone>
    sf-status project set --project proj-a --ticket-source azure-devops --devops-json <file>
    ```
+
+   The wave plan must not lie inside the customer clone. `sf-status project set --project proj-a --wave-plan <abs-path>` fixes an existing registration.
 
    Only then fetch, with the helper passed for this one call:
 

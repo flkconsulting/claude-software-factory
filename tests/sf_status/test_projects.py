@@ -1,5 +1,6 @@
 import json
 import subprocess
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -542,3 +543,35 @@ def test_project_set_ticket_source_and_devops_file(env, tmp_path, capsys):
     assert cli.main(["project", "set", "--project", "proj-a", "--ticket-source", "manual"]) == 0
     assert projects.load_strict(env)[0].ticket_source == "manual"
     assert cli.main(["project", "set", "--project", "proj-a", "--devops-json", str(tmp_path / "none.json")]) == 1
+
+
+def test_set_wave_plan_changes_register(env, tmp_path, capsys):
+    repo = make_repo(tmp_path / "proj-a")
+    assert cli.main(["project", "add", "proj-a", "--title", "Proj A", "--folder", str(repo)]) == 0
+    before = projects.load_strict(env)[0]
+    capsys.readouterr()
+    assert cli.main(["project", "set", "--project", "proj-a", "--wave-plan", "/abs/plan/wave-plan.md"]) == 0
+    (p,) = projects.load_strict(env)
+    assert p.wave_plan == "/abs/plan/wave-plan.md"
+    assert replace(p, wave_plan=before.wave_plan) == before
+    capsys.readouterr()
+    assert cli.main(["project", "list"]) == 0
+    assert "proj-a" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("value", ["", "   "])
+def test_set_wave_plan_empty_refused(env, tmp_path, capsys, value):
+    repo = make_repo(tmp_path / "proj-a")
+    assert cli.main(["project", "add", "proj-a", "--title", "Proj A", "--folder", str(repo)]) == 0
+    before = (env / "projects.json").read_bytes()
+    assert cli.main(["project", "set", "--project", "proj-a", "--wave-plan", value]) == 1
+    assert "wave plan must not be empty" in capsys.readouterr().err
+    assert (env / "projects.json").read_bytes() == before
+
+
+def test_set_without_options_names_wave_plan(env, tmp_path, capsys):
+    repo = make_repo(tmp_path / "proj-a")
+    assert cli.main(["project", "add", "proj-a", "--title", "Proj A", "--folder", str(repo)]) == 0
+    capsys.readouterr()
+    assert cli.main(["project", "set", "--project", "proj-a"]) == 2
+    assert "--wave-plan" in capsys.readouterr().err

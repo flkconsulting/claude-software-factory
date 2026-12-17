@@ -22,6 +22,7 @@ PORTS_RE = re.compile(r"(\d{1,5})-(\d{1,5})", re.ASCII)  # use fullmatch
 SETTING_KEYS = ("docker_prefix", "ports", "budget_usd_day")
 TICKET_SOURCES = ("manual", "azure-devops")
 SOURCE_KEYS = ("ticket_source", "devops")
+PLAN_KEYS = ("wave_plan",)
 
 
 class ProjectError(Exception):
@@ -293,9 +294,11 @@ def update(state_dir: Path, name: str, changes: dict) -> Project:
     old = next((p for p in items if p.name == name), None)
     if old is None:
         raise ProjectError(f"project {name!r} is not registered")
-    extra = set(changes) - set(TRAIN_KEYS) - set(SETTING_KEYS) - set(SOURCE_KEYS)
+    extra = set(changes) - set(TRAIN_KEYS) - set(SETTING_KEYS) - set(SOURCE_KEYS) - set(PLAN_KEYS)
     if extra:
         raise ProjectError(f"cannot change {', '.join(sorted(extra))}")
+    if "wave_plan" in changes and not str(changes["wave_plan"]).strip():
+        raise ProjectError("wave plan must not be empty")
     new = replace(old, **changes)
     check_train(new)
     check_settings(new, [p for p in items if p.name != name])

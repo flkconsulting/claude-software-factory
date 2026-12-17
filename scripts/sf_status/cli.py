@@ -918,12 +918,13 @@ def _add_project(sub) -> None:
     a.add_argument("--folder-root", help="projects root: the folder must lie under <root>/<company>/ (check only, not stored)")
     _train_options(a)
     _setting_options(a)
-    st = ps.add_parser("set", help="change the train, docker prefix, port range or budget of a project")
+    st = ps.add_parser("set", help="change the train, docker prefix, port range, budget, ticket source or wave plan of a project")
     st.add_argument("--project", required=True)
     _train_options(st)
     _setting_options(st, clearable=True)
     st.add_argument("--ticket-source", choices=projects.TICKET_SOURCES, help="where the tickets come from")
     st.add_argument("--devops-json", help="file with the azure-devops settings (JSON object)")
+    st.add_argument("--wave-plan", help="path of the wave plan file (absolute path outside the clone)")
     r = ps.add_parser("remove", help="unregister a project (its event file stays)")
     r.add_argument("name")
     ps.add_parser("list", help="list registered projects")
@@ -947,9 +948,11 @@ def _run_project(args) -> int:
                 **_train_changes(args), **_setting_changes(args)))
         elif args.project_command == "set":
             changes = {**_train_changes(args), **_setting_changes(args), **_source_changes(args)}
+            if args.wave_plan is not None:
+                changes["wave_plan"] = args.wave_plan
             if not changes:
                 print("sf-status: project set needs at least one option (--train, --train-day, "
-                      "--train-time, --train-tz, --train-skip, --docker-prefix, --ports, --budget-usd-day, --clear-budget, --ticket-source, --devops-json)",
+                      "--train-time, --train-tz, --train-skip, --docker-prefix, --ports, --budget-usd-day, --clear-budget, --ticket-source, --devops-json, --wave-plan)",
                       file=sys.stderr)
                 return 2
             projects.update(state_dir, args.project, changes)
