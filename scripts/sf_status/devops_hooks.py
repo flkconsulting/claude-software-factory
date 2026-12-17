@@ -4,6 +4,7 @@ Mode customer (default) checks; mode own-org (`.factory/devops.json`) skips the 
 
 The rules live in devops_guard.check_internals; the hook scripts only call `sf-status devops hook ...`.
 """
+import json
 import os
 import re
 import stat
@@ -30,12 +31,52 @@ def toplevel() -> Path:
     return Path(out.stdout.strip())
 
 
-def repo_mode(folder: Path) -> str:
-    """customer or own-org from .factory/devops.json (missing file or key: customer); ValueError otherwise."""
-    mode = devops_settings.read_repo_data(Path(folder), missing_ok=True).get("mode", "customer")
+def _mode_of(data: dict) -> str:
+    mode = data.get("mode", "customer")
     if not isinstance(mode, str) or mode not in devops_settings.MODES:
         raise ValueError(f"{devops_settings.REPO_FILE}: devops.mode must be one of {', '.join(devops_settings.MODES)}")
     return mode
+
+
+def repo_mode(folder: Path) -> str:
+    """customer or own-org from .factory/devops.json (missing file or key: customer); ValueError otherwise."""
+    return _mode_of(devops_settings.read_repo_data(Path(folder), missing_ok=True))
+
+
+def mode_at(rev: str, git: Callable[[list[str]], str]) -> str:
+    """Mode of .factory/devops.json as committed in rev (missing: customer); ValueError if broken."""
+    path = devops_settings.REPO_FILE
+    if not git(["ls-tree", "--name-only", rev, "--", path]).strip():
+        return "customer"
+    try:
+        data = json.loads(git(["show", f"{rev}:{path}"]))
+    except ValueError:
+        raise ValueError(f"{path} is not valid JSON in commit {rev[:8]}") from None
+    if not isinstance(data, dict):
+        raise ValueError(f"{path} must contain an object in commit {rev[:8]}")
+    return _mode_of(data)
+
+
+def check_mode_switch(refs: list[tuple[str, ...]], git: Callable[[list[str]], str], worktree_mode: str) -> list[str]:
+    """Reasons to block a push that switches the clone away from mode customer.
+
+    Checked before the mode decides anything: a pushed commit (not on any remote yet) that sets a mode other
+    than customer and other than its parents', and a working tree whose mode differs from HEAD. Only the
+    owner switches the mode, by hand outside the factory; a switch back to customer is allowed.
+    """
+    reasons = []
+    if worktree_mode != mode_at("HEAD", git):
+        reasons.append(f"{devops_settings.REPO_FILE}: devops.mode changed in the working tree but not committed")
+    for ref in refs:
+        if ref[1] == NULL:
+            continue
+        for c in git(["rev-list", ref[1], "--not", "--remotes"]).split():
+            mode = mode_at(c, git)
+            parents = git(["rev-list", "--parents", "-n", "1", c]).split()[1:]
+            before = {mode_at(p, git) for p in parents} or {"customer"}
+            if mode != "customer" and before != {mode}:
+                reasons.append(f"commit {c[:8]}: switches devops.mode to {mode}")
+    return reasons
 
 
 def strip_git_comments(text: str) -> str:

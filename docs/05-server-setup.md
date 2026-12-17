@@ -682,6 +682,8 @@ Exit codes of `devops pr`: 0 ok, 1 refused or failed (for example no approval, i
 
 The hooks follow the mode in `.factory/devops.json` of the clone (missing file or key: `customer`). In `own-org` they skip the internals and calculation-data checks; the secret scan in `pre-push.gitleaks` still runs in both modes. A file that cannot be read, is not valid JSON or names an unknown mode blocks every commit and push (fail closed).
 
+Only the owner switches a clone to `own-org`, by hand outside the factory. `pre-push` checks this before the mode decides anything, so a strand cannot switch the checks off by editing the file: it blocks a push with a commit, not yet on any remote, that sets a mode other than `customer` and other than its parents' (a root commit counts as coming from `customer`), and a push while the mode in the working tree differs from the committed one. A switch back to `customer` is allowed. To switch a clone that already has the hooks, push that one commit from your own terminal with `git push --no-verify` (the secret scan does not run for that push), or set the mode before `hook install`.
+
 If the hooks folder lies outside the git directory (`core.hooksPath` pointing to a checked-in or shared folder), `hook install` changes nothing and exits 2. In `own-org` the gitleaks `pre-push` already in that folder is enough. In `customer`, add the devops check to that `pre-push` by hand (`sf-status devops hook pre-push` with the same input) or remove `core.hooksPath`.
 
 ### Mac part: context, decomposition and apply

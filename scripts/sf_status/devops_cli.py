@@ -381,12 +381,13 @@ def hook_pre_push(stdin, git=None, folder=None) -> int:
     from . import devops_hooks
     lines = stdin.read().splitlines()  # read all input first: git writes it whatever the mode
     mode = _hook_mode(folder)
-    if mode != "customer":
-        return 0 if mode == "own-org" else 1
+    if mode is None:
+        return 1
 
     def run_git(args):
         return subprocess.run(["git", *args], capture_output=True, text=True, check=True).stdout
 
+    git = git or run_git
     refs = []
     for line in lines:
         parts = line.split()
@@ -395,7 +396,20 @@ def hook_pre_push(stdin, git=None, folder=None) -> int:
         elif len(parts) == 2:
             refs.append((parts[0], parts[1]))
     try:
-        reasons = devops_hooks.check_push(refs, git or run_git)
+        switch = devops_hooks.check_mode_switch(refs, git, mode)
+    except (OSError, ValueError, subprocess.CalledProcessError) as e:
+        print(f"sf-status: pre-push mode check failed ({type(e).__name__}); check blocked", file=sys.stderr)
+        return 1
+    if switch:
+        print("sf-status: push blocked, only the owner switches devops.mode, by hand outside the factory:",
+              file=sys.stderr)
+        for r in switch:
+            print(f"  - {r}", file=sys.stderr)
+        return 1
+    if mode == "own-org":
+        return 0
+    try:
+        reasons = devops_hooks.check_push(refs, git)
     except (OSError, subprocess.CalledProcessError) as e:
         print(f"sf-status: pre-push check failed: {type(e).__name__}", file=sys.stderr)
         return 1

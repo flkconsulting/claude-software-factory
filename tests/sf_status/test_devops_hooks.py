@@ -412,12 +412,55 @@ def test_commit_msg_follows_mode(tmp_path, mode, code):
     assert devops_cli.hook_commit_msg(str(f), folder=str(repo)) == code
 
 
+def _commit_mode(repo, mode, msg="chore: mode"):
+    _stage(repo, ".factory/devops.json", json.dumps({"mode": mode}))
+    run_git(repo, "commit", "-qm", msg)
+
+
+def _pre_push(repo, msg="fix: D-123 export"):
+    run_git(repo, "commit", "-q", "--allow-empty", "-m", msg)
+    line = f"refs/heads/feature/x {head(repo)} refs/heads/feature/x {NULL}\n"
+    return devops_cli.hook_pre_push(io.StringIO(line), git=git_of(repo), folder=str(repo))
+
+
 @pytest.mark.parametrize("mode,code", [("own-org", 0), ("customer", 1)])
 def test_pre_push_follows_mode(tmp_path, mode, code):
-    repo = make_repo(tmp_path, ("init", "fix: D-123 export"))
-    _mode_file(repo, json.dumps({"mode": mode}))
-    line = f"refs/heads/feature/D-123 {head(repo)} refs/heads/feature/D-123 {NULL}\n"
-    assert devops_cli.hook_pre_push(io.StringIO(line), git=git_of(repo), folder=str(repo)) == code
+    repo = make_repo(tmp_path)
+    _commit_mode(repo, mode)
+    run_git(repo, "update-ref", "refs/remotes/origin/main", head(repo))  # the mode is already on the remote
+    assert _pre_push(repo) == code
+
+
+def test_pre_push_blocks_commit_that_switches_to_own_org(tmp_path, capsys):
+    repo = make_repo(tmp_path)
+    run_git(repo, "update-ref", "refs/remotes/origin/main", head(repo))
+    _commit_mode(repo, "own-org")
+    assert _pre_push(repo, "fix: export") == 1
+    assert "devops.mode" in capsys.readouterr().err
+
+
+def test_pre_push_blocks_root_commit_with_own_org(tmp_path):
+    repo = tmp_path / "proj-a"
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    _commit_mode(repo, "own-org")
+    assert _pre_push(repo, "fix: export") == 1
+
+
+def test_pre_push_blocks_uncommitted_own_org(tmp_path, capsys):
+    repo = make_repo(tmp_path)
+    run_git(repo, "update-ref", "refs/remotes/origin/main", head(repo))
+    _mode_file(repo, json.dumps({"mode": "own-org"}))  # working tree only
+    assert _pre_push(repo, "fix: export") == 1
+    assert "devops.mode" in capsys.readouterr().err
+
+
+def test_pre_push_allows_switch_back_to_customer(tmp_path):
+    repo = make_repo(tmp_path)
+    _commit_mode(repo, "own-org")
+    run_git(repo, "update-ref", "refs/remotes/origin/main", head(repo))
+    _commit_mode(repo, "customer")
+    assert _pre_push(repo, "fix: export") == 0
+    assert _pre_push(repo) == 1  # customer checks apply again
 
 
 @pytest.mark.parametrize("mode,code", [("own-org", 0), ("customer", 1)])
@@ -462,7 +505,8 @@ def test_hook_from_subfolder_uses_toplevel(tmp_path, monkeypatch, mode, code):
 def test_chained_push_gitleaks_failure_aborts_in_both_modes(tmp_path, mode):
     marker = tmp_path / "gitleaks.ran"
     repo, hooks = _gitleaks_repo(tmp_path, f"#!/bin/sh\n# gitleaks\ncat >/dev/null\ntouch {marker}\nexit 1\n")
-    _mode_file(repo, json.dumps({"mode": mode}))
+    _commit_mode(repo, mode)
+    run_git(repo, "update-ref", "refs/remotes/origin/main", head(repo))
     devops_hooks.install(repo)
     r = _push(repo, stdin=f"(delete) {NULL} refs/heads/x {'a' * 40}\n", sf_status=_real_sf(tmp_path), cwd=repo)
     assert r.returncode != 0 and marker.exists(), r.stderr
