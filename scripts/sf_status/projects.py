@@ -3,6 +3,7 @@ import json
 import math
 import os
 import re
+import subprocess
 from dataclasses import asdict, dataclass, field, replace
 from datetime import date, datetime, timezone
 from pathlib import Path
@@ -155,10 +156,10 @@ def hooks_warnings(project: Project) -> list[str]:
         return []
     folder = Path(project.folder)
     hooks = _hooks_dir(folder)
+    from .devops_hooks import _git_common_dir
     try:
-        from .devops_hooks import _git_common_dir
         common = _git_common_dir(folder)
-    except Exception:
+    except (subprocess.CalledProcessError, OSError):
         return []  # not a git clone: add/set report that elsewhere
     if common in Path(os.path.realpath(hooks)).parents:
         return []
@@ -313,7 +314,7 @@ def add(state_dir: Path, project: Project) -> None:
 
 
 def update(state_dir: Path, name: str, changes: dict) -> Project:
-    """Change the train, docker prefix, port range, budget or ticket source of a registered project."""
+    """Change the train, docker prefix, port range, budget, ticket source or wave plan of a registered project."""
     items = load_strict(state_dir)
     old = next((p for p in items if p.name == name), None)
     if old is None:

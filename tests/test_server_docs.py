@@ -202,7 +202,9 @@ def test_doc_own_org_branch_policy_section():
     text = _doc()
     section = text.split("### Pull requests", 1)[1].split("### Branch policy in own-org", 1)[1].split("### Hooks in the customer clone", 1)[0]
     for needle in ("feature/vX.Y", "release/", "exact", "Bypass policies when pushing", "Force push",
-                   "pr create --project proj-a --source", "--target feature/vX.Y", "pr publish", "Contributors"):
+                   "pr create --project proj-a --source", "--target feature/vX.Y", "pr publish", "Contributors",
+                   "Require a minimum number of reviewers", "Allow requestors to approve their own changes",
+                   "Reset all approval votes", "Permissions management", "pre-push.gitleaks"):
         assert needle in section, needle
 
 

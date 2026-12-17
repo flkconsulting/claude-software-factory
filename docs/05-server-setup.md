@@ -680,7 +680,7 @@ Exit codes of `devops pr`: 0 ok, 1 refused or failed (for example no approval, i
 
 ### Branch policy in own-org
 
-In `own-org` the agents work through a draft PR to a version branch; the policy on the branches makes the owner's review binding.
+In `own-org` the agents work through a draft PR to a version branch; the branch policy makes the owner's review binding: without a review policy the PR requirement alone would let the agent complete its own PR.
 
 Flow:
 
@@ -688,13 +688,13 @@ Flow:
 2. The owner reviews the draft and votes 5 or 10.
 3. `sf-status devops pr publish <pr-id> --project proj-a` leaves draft; no reviewer is entered.
 4. The owner completes the PR. The factory never completes it.
-5. Rework: a new push resets the votes if the policy resets them; the owner votes again before `pr publish`.
+5. Rework: a new push resets the approval votes (policy setting below); the owner votes again before `pr publish`.
 
 Policy per branch:
 
 | Branch | Policy |
 | --- | --- |
-| `main` and `feature/vX.Y` | Branch policy with match kind `exact` (a `prefix` on `feature/` would also lock the agents' own branches): PR required, branch not deletable. |
+| `main` and `feature/vX.Y` | Branch policy with match kind `exact` (a `prefix` on `feature/` would also lock the agents' own branches): PR required, branch not deletable; plus **Require a minimum number of reviewers** on, 1 reviewer, **Allow requestors to approve their own changes** off, and under **When new changes are pushed** **Reset all approval votes (does not reset votes to reject or wait)**. The agent account then cannot approve or complete the PR alone (alternative: the owner as a required reviewer). |
 | `release/<version>` | No policy (variant b): the agents may push it for the release train. Variants: (a) policy like `feature/vX.Y`, then no direct pushes; (c) a `prefix` policy on `release/`. |
 | The agents' own `feature/...` branches | No policy. |
 
@@ -706,9 +706,13 @@ Rights per role:
 | Owner | Vote, complete PRs, set policies | |
 | Factory (code) | Create drafts, publish after the owner's vote | Complete a PR, change a policy |
 
-Note: the creator of a branch gets Contribute and `Force push` on that branch (Microsoft documents this); that is why the protected branches are protected by policy and not by who created them.
+Branch creators: Microsoft documents that the creator of a branch gets explicit Allow for Contribute, Force push, Manage permissions (when the repository setting **Permissions management** is on) and Remove others' locks ("Set branch permissions"). So:
 
-Where to set it: in the portal under Repos > Branches > ... > Branch policies, and under Project settings > Repositories > Security (Microsoft Learn: "Branch policies and settings", "Set Git repository permissions"). Check a branch: `az repos policy list --repository-id <id> --branch main`.
+- The owner creates `main` and `feature/vX.Y`, never the agent account; otherwise it could grant itself `Bypass policies when pushing` there and the table above would be false for that branch. Also turn off **Permissions management** or remove the creator's explicit Allow.
+- `release/<version>` is cut by the strand (variant b), so the agent account gets `Force push` on it and can rewrite or delete it. Either set `Force push` to Deny for `<agents-group>` on `release/` or accept that variant b leaves release branches unprotected on the Azure side.
+- Verify in the portal's permission view for the branch (Branch security > effective permissions); whether Deny beats the creator's explicit Allow was not verified live.
+
+Where to set it: in the portal under Repos > Branches > ... > Branch policies, and under Project settings > Repositories > Security (Microsoft Learn: "Branch policies and settings", "Set Git repository permissions"). Check a branch: `az repos policy list --repository-id <id> --branch main`. Check the secret scan: `ls <hooks-dir>/pre-push.gitleaks` (executable file present).
 
 ### Hooks in the customer clone
 
