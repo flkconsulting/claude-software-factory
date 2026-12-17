@@ -575,3 +575,59 @@ def test_set_without_options_names_wave_plan(env, tmp_path, capsys):
     capsys.readouterr()
     assert cli.main(["project", "set", "--project", "proj-a"]) == 2
     assert "--wave-plan" in capsys.readouterr().err
+
+
+# ---- warning: checked-in hooks folder in a customer devops project ----------
+
+def _outside_hooks(repo: Path, pre_push: str | None = "#!/bin/sh\ngitleaks protect --staged\n") -> Path:
+    d = repo / "myhooks"
+    d.mkdir()
+    if pre_push is not None:
+        (d / "pre-push").write_text(pre_push)
+        (d / "pre-push").chmod(0o755)
+    subprocess.run(["git", "-C", str(repo), "config", "core.hooksPath", "myhooks"], check=True)
+    return d
+
+
+def _dproj(repo: Path, source="azure-devops", **devops) -> Project:
+    return proj(repo, ticket_source=source, devops=devops)
+
+
+def test_hooks_warning_for_customer_with_outside_hooks(tmp_path):
+    repo = make_repo(tmp_path / "proj-a", hook=False)
+    d = _outside_hooks(repo)
+    for devops in ({}, {"mode": "customer"}):
+        (msg,) = projects.hooks_warnings(_dproj(repo, **devops))
+        assert str(d) in msg and "core.hooksPath" in msg and "devops hook pre-push" in msg
+
+
+def test_hooks_warning_silent_cases(tmp_path):
+    repo = make_repo(tmp_path / "proj-a", hook=False)
+    _outside_hooks(repo)
+    assert projects.hooks_warnings(_dproj(repo, mode="own-org")) == []
+    assert projects.hooks_warnings(_dproj(repo, source="manual")) == []
+    (repo / "myhooks" / "pre-push").write_text("#!/bin/sh\nsf-status devops hook pre-push\n")
+    assert projects.hooks_warnings(_dproj(repo)) == []
+    repo2 = make_repo(tmp_path / "proj-b")  # hooks in .git/hooks
+    assert projects.hooks_warnings(_dproj(repo2)) == []
+
+
+def test_hooks_warning_unreadable_pre_push_warns(tmp_path):
+    repo = make_repo(tmp_path / "proj-a", hook=False)
+    d = _outside_hooks(repo, pre_push=None)
+    (d / "pre-push").mkdir()  # exists but cannot be read as a file
+    assert len(projects.hooks_warnings(_dproj(repo))) == 1
+    (d / "pre-push").rmdir()
+    assert len(projects.hooks_warnings(_dproj(repo))) == 1  # missing counts as not containing the check
+
+
+def test_project_set_warns_but_exits_zero(env, tmp_path, capsys):
+    repo = make_repo(tmp_path / "proj-a", hook=False)
+    _outside_hooks(repo)
+    assert cli.main(add_args(repo, "proj-a")) == 0
+    assert "warning" not in capsys.readouterr().err
+    cfg = tmp_path / "devops.json"
+    cfg.write_text(json.dumps(_devops(tmp_path)))
+    assert cli.main(["project", "set", "--project", "proj-a", "--ticket-source", "azure-devops",
+                     "--devops-json", str(cfg)]) == 0
+    assert "sf-status: warning: hooks folder" in capsys.readouterr().err

@@ -930,6 +930,11 @@ def _add_project(sub) -> None:
     ps.add_parser("list", help="list registered projects")
 
 
+def _print_hooks_warnings(project) -> None:
+    for text in projects.hooks_warnings(project):
+        print(f"sf-status: warning: {text}", file=sys.stderr)
+
+
 def _run_project(args) -> int:
     cfg = _config()
     if cfg is None:
@@ -940,12 +945,14 @@ def _run_project(args) -> int:
             folder = os.path.realpath(os.path.expanduser(args.folder))
             if args.folder_root is not None:
                 projects.check_folder_root(Path(folder), Path(os.path.realpath(os.path.expanduser(args.folder_root))))
-            projects.add(state_dir, projects.Project(
+            new = projects.Project(
                 name=args.name, title=args.title, folder=folder,
                 main_branch=args.main_branch, supervisor=args.supervisor == "yes",
                 approval_quote=args.approval_quote, wave_plan=args.wave_plan,
                 never_touch=[x.strip() for x in args.never_touch.split(",") if x.strip()],
-                **_train_changes(args), **_setting_changes(args)))
+                **_train_changes(args), **_setting_changes(args))
+            projects.add(state_dir, new)
+            _print_hooks_warnings(new)
         elif args.project_command == "set":
             changes = {**_train_changes(args), **_setting_changes(args), **_source_changes(args)}
             if args.wave_plan is not None:
@@ -955,7 +962,7 @@ def _run_project(args) -> int:
                       "--train-time, --train-tz, --train-skip, --docker-prefix, --ports, --budget-usd-day, --clear-budget, --ticket-source, --devops-json, --wave-plan)",
                       file=sys.stderr)
                 return 2
-            projects.update(state_dir, args.project, changes)
+            _print_hooks_warnings(projects.update(state_dir, args.project, changes))
         elif args.project_command == "remove":
             projects.remove(state_dir, args.name)
         else:

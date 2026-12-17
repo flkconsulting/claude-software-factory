@@ -149,6 +149,30 @@ def _hooks_dir(folder: Path) -> Path:
     return Path(folder) / ".git" / "hooks"
 
 
+def hooks_warnings(project: Project) -> list[str]:
+    """Warnings for a customer-mode azure-devops project whose hooks folder lies outside the git directory."""
+    if project.ticket_source != "azure-devops" or project.devops.get("mode", "customer") != "customer":
+        return []
+    folder = Path(project.folder)
+    hooks = _hooks_dir(folder)
+    try:
+        from .devops_hooks import _git_common_dir
+        common = _git_common_dir(folder)
+    except Exception:
+        return []  # not a git clone: add/set report that elsewhere
+    if common in Path(os.path.realpath(hooks)).parents:
+        return []
+    try:
+        text = (hooks / "pre-push").read_text(encoding="utf-8")
+    except (OSError, ValueError):  # missing, unreadable or not text: the check cannot be shown to run
+        text = ""
+    if "devops hook pre-push" in text:
+        return []
+    return [f"hooks folder {hooks} lies outside the git directory (core.hooksPath); `devops hook install` will "
+            "refuse it, so the internals filter does not run: add `sf-status devops hook pre-push` to its "
+            "pre-push or remove core.hooksPath"]
+
+
 def _runs_gitleaks(hook: Path) -> bool:
     try:
         return hook.is_file() and os.access(hook, os.X_OK) and "gitleaks" in hook.read_text(
