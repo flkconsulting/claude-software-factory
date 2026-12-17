@@ -4,6 +4,14 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+### Added
+- `project set --wave-plan <path>` fixes the wave plan path of a registered project.
+- `project set` warns (exit code unchanged) when a customer-mode `azure-devops` project uses a hooks folder outside the git directory without the devops check.
+- Docs: own-org PR path, branch policy and rights table (`### Branch policy in own-org`).
+
+### Fixed
+- Docs: the secret scan runs only if the gitleaks `pre-push` existed before `hook install` (chained as `pre-push.gitleaks`); how to add it afterwards.
+
 ## [0.20.0]
 
 ### Added

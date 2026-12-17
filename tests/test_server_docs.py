@@ -196,3 +196,20 @@ def test_doc_own_org_section():
                    "Assessed", "Planned", "Shipped", "Deferred", "Rejected", "devops-project-own-org.json",
                    "sf-status devops create", "never changes fields"):
         assert needle in section, needle
+
+
+def test_doc_own_org_branch_policy_section():
+    text = _doc()
+    section = text.split("### Pull requests", 1)[1].split("### Branch policy in own-org", 1)[1].split("### Hooks in the customer clone", 1)[0]
+    for needle in ("feature/vX.Y", "release/", "exact", "Bypass policies when pushing", "Force push",
+                   "pr create --project proj-a --source", "--target feature/vX.Y", "pr publish", "Contributors"):
+        assert needle in section, needle
+
+
+def test_doc_secret_scan_needs_chained_hook():
+    text = _doc()
+    section = text.split("### Hooks in the customer clone", 1)[1].split("\n### ", 1)[0]
+    near = section.split("both modes", 1)[0][-400:] + section.split("both modes", 1)[1][:400]
+    assert "pre-push.gitleaks" in near
+    assert "no secret scan" in near
+    assert "without a gitleaks hook" in near

@@ -591,7 +591,7 @@ The factory mirrors the tickets, posts assessments as comments and opens pull re
    Without a registered project the helper has no settings and the fetch fails. The empty `credential.helper=` clears helpers set globally (for example a keychain): git asks them first, and a stored password would answer instead of the token.
 4. The `project set` of step 3 validates the settings at once. The way back is `--ticket-source manual`; the mirrored file then stays as a normal `TICKETS.md`.
 5. Set the git credential helper in the customer clone so that `git` uses the token instead of a stored password: first `git -C <folder> config credential.helper ''` (clears global helpers for this clone), then `git -C <folder> config credential.https://dev.azure.com.helper '!sf-status devops git-credential --project proj-a'`. The helper answers `get` for `dev.azure.com` with the user `flk-agent` and a fresh token; `store` and `erase` do nothing.
-6. Install the hooks: `sf-status devops hook install --folder <customer-clone>` (see "Hooks in the customer clone"). The gitleaks `pre-push` hook from step 3 is moved to `pre-push.gitleaks` and chained: both the internals check and the secret scan run on every push.
+6. Install the hooks: `sf-status devops hook install --folder <customer-clone>` (see "Hooks in the customer clone"). The gitleaks `pre-push` hook from step 3 is moved to `pre-push.gitleaks` and chained: both the internals check and the secret scan run on every push. This holds only if that hook existed before `hook install`. A clone without a gitleaks hook at install time gets a devops `pre-push` with no secret scan: save the gitleaks hook as `pre-push.gitleaks` (executable, it must run `gitleaks`) and run `hook install` again, which rewrites the devops `pre-push` as the chained one.
 
 ### Mirror: pull
 
@@ -678,15 +678,47 @@ Exit codes of `devops pr`: 0 ok, 1 refused or failed (for example no approval, i
 
 **Wake-up:** `pr create` puts the PR under watch (`<state_dir>/devops/<project>.prs.json`, with its state at that moment and the `source_branch`; reads and writes of the file run under a lock, so a PR created during a query is kept). Each cron run on the main server compares the watched PRs of `azure-devops` projects with that state and wakes the supervisor with `devops-pr:<project>:<pr-id>:<event>`, where the event is `thread:<id>` (new open thread), `pipeline-failed` or `owner-vote` (the owner's vote is new or was reset; votes of other identities never wake). Triggers carry only these fixed words and numbers, never comment text. A PR leaves the watch when it is completed or abandoned. The supervisor finds the strand to wake by `source_branch` (`templates/server/supervisor-task.md`); on `owner-vote` that strand runs `pr status` and `pr publish`. A failed query counts like a failed pull (`devops-pull-failed`).
 
+### Branch policy in own-org
+
+In `own-org` the agents work through a draft PR to a version branch; the policy on the branches makes the owner's review binding.
+
+Flow:
+
+1. The agent pushes its own branch (D-, Q- and F-numbers are allowed in `own-org`) and creates the draft: `sf-status devops pr create --project proj-a --source <branch> --target feature/vX.Y [--ticket T-<id>] --title <title> --body-file <file>` (as in "Pull requests").
+2. The owner reviews the draft and votes 5 or 10.
+3. `sf-status devops pr publish <pr-id> --project proj-a` leaves draft; no reviewer is entered.
+4. The owner completes the PR. The factory never completes it.
+5. Rework: a new push resets the votes if the policy resets them; the owner votes again before `pr publish`.
+
+Policy per branch:
+
+| Branch | Policy |
+| --- | --- |
+| `main` and `feature/vX.Y` | Branch policy with match kind `exact` (a `prefix` on `feature/` would also lock the agents' own branches): PR required, branch not deletable. |
+| `release/<version>` | No policy (variant b): the agents may push it for the release train. Variants: (a) policy like `feature/vX.Y`, then no direct pushes; (c) a `prefix` policy on `release/`. |
+| The agents' own `feature/...` branches | No policy. |
+
+Rights per role:
+
+| Who | May | May not |
+| --- | --- | --- |
+| Agent account (group `<agents-group>`, Contributors rights) | Push its own branches, create and update draft PRs, comment | `Bypass policies when pushing`, `Bypass policies when completing pull requests`, `Edit policies`, `Manage permissions`, `Force push` on the protected branches |
+| Owner | Vote, complete PRs, set policies | |
+| Factory (code) | Create drafts, publish after the owner's vote | Complete a PR, change a policy |
+
+Note: the creator of a branch gets Contribute and `Force push` on that branch (Microsoft documents this); that is why the protected branches are protected by policy and not by who created them.
+
+Where to set it: in the portal under Repos > Branches > ... > Branch policies, and under Project settings > Repositories > Security (Microsoft Learn: "Branch policies and settings", "Set Git repository permissions"). Check a branch: `az repos policy list --repository-id <id> --branch main`.
+
 ### Hooks in the customer clone
 
-`sf-status devops hook install --folder <customer-clone>` installs `commit-msg`, `pre-push` and `pre-commit` (templates in `templates/server/devops-hooks/`). They call `sf-status devops hook commit-msg|pre-push`, which check commit messages and branch names against the internals filter. If the clone already has the gitleaks `pre-push` hook (section 6), install moves it to `pre-push.gitleaks` and writes a `pre-push` that runs the devops check first and then `pre-push.gitleaks` with the same input; if either fails the push is aborted, and a missing `sf-status` or `pre-push.gitleaks` aborts it too. Running install again changes nothing. `sf-status project add` accepts such a chained hook only while `pre-push.gitleaks` is executable and runs gitleaks. Other hooks of foreign origin are kept and reported (`kept foreign hook`); the check is not active for them. The hooks fail closed: if `sf-status` is missing, the commit or push is aborted. Exit 2: the folder is not a git clone.
+`sf-status devops hook install --folder <customer-clone>` installs `commit-msg`, `pre-push` and `pre-commit` (templates in `templates/server/devops-hooks/`). They call `sf-status devops hook commit-msg|pre-push`, which check commit messages and branch names against the internals filter. If the clone already has the gitleaks `pre-push` hook (section 6), install moves it to `pre-push.gitleaks` and writes a `pre-push` that runs the devops check first and then `pre-push.gitleaks` with the same input; if either fails the push is aborted, and a missing `sf-status` or `pre-push.gitleaks` aborts it too. Without a gitleaks `pre-push` at install time the devops `pre-push` stands alone and does not run a secret scan; to add it later, save the gitleaks hook as an executable `pre-push.gitleaks` and run install again, which rewrites the devops `pre-push` as the chained one. Running install again with nothing new to chain changes nothing. `sf-status project add` accepts such a chained hook only while `pre-push.gitleaks` is executable and runs gitleaks. Other hooks of foreign origin are kept and reported (`kept foreign hook`); the check is not active for them. The hooks fail closed: if `sf-status` is missing, the commit or push is aborted. Exit 2: the folder is not a git clone.
 
-The hooks follow the mode in `.factory/devops.json` of the clone (missing file or key: `customer`). In `own-org` they skip the internals and calculation-data checks; the secret scan in `pre-push.gitleaks` still runs in both modes. A file that cannot be read, is not valid JSON or names an unknown mode blocks every commit and push (fail closed).
+The hooks follow the mode in `.factory/devops.json` of the clone (missing file or key: `customer`). In `own-org` they skip the internals and calculation-data checks; the secret scan in `pre-push.gitleaks` still runs in both modes, but only if the clone had a gitleaks hook at install time (chained as `pre-push.gitleaks`); a clone installed without a gitleaks hook has no secret scan in either mode. A file that cannot be read, is not valid JSON or names an unknown mode blocks every commit and push (fail closed).
 
 Only the owner switches a clone to `own-org`, by hand outside the factory. `pre-push` checks this before the mode decides anything, so a strand cannot switch the checks off by editing the file: it blocks a push with a commit, not yet on any remote, that sets a mode other than `customer` and other than its parents' (a root commit counts as coming from `customer`), and a push while the mode in the working tree differs from the committed one. A switch back to `customer` is allowed. To switch a clone that already has the hooks, push that one commit from your own terminal with `git push --no-verify` (the secret scan does not run for that push), or set the mode before `hook install`.
 
-If the hooks folder lies outside the git directory (`core.hooksPath` pointing to a checked-in or shared folder), `hook install` changes nothing and exits 2. In `own-org` the gitleaks `pre-push` already in that folder is enough. In `customer`, add the devops check to that `pre-push` by hand (`sf-status devops hook pre-push` with the same input) or remove `core.hooksPath`. `sf-status project add` and `project set` print a warning (exit code unchanged) for an `azure-devops` project in `customer` mode whose hooks folder lies outside the git directory and whose `pre-push` does not contain `devops hook pre-push`.
+If the hooks folder lies outside the git directory (`core.hooksPath` pointing to a checked-in or shared folder), `hook install` changes nothing and exits 2. In `own-org` the gitleaks `pre-push` already in that folder is enough. In `customer`, add the devops check to that `pre-push` by hand (`sf-status devops hook pre-push` with the same input) or remove `core.hooksPath`. `sf-status project set` prints a warning (exit code unchanged) for an `azure-devops` project in `customer` mode whose hooks folder lies outside the git directory and whose `pre-push` does not contain `devops hook pre-push`. In practice it appears on `project set --ticket-source azure-devops` (and on any later `project set` of such a project); `project add` has no `--ticket-source` and registers a `manual` project, so it prints none.
 
 ### Mac part: context, decomposition and apply
 
