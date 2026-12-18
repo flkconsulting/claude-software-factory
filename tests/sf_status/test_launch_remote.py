@@ -1,6 +1,7 @@
 import dataclasses
 import json
 import shlex
+import subprocess
 import threading
 import time
 from datetime import datetime, timedelta, timezone
@@ -452,6 +453,14 @@ def test_pick_host_azure_devops_only_main_server(pick, fake_ssh, capsys):
     pick.mem["server-a"] = 2  # waits for the main server, even with room on a workbench
     assert cli.main(["pick-host", "--project", "proj-a", "--short", "alpha"]) == 75
     assert [n["title"] for n in notices(cli._config().state_dir)] == ["alpha: waiting for memory"]
+
+
+def test_pick_host_azure_devops_tickets_with_code_elsewhere_uses_workbenches(pick, capsys):
+    _azure(pick)
+    subprocess.run(["git", "init", "-q", pick.folder], check=True)
+    subprocess.run(["git", "-C", pick.folder, "remote", "add", "origin", "https://github.com/org/r.git"], check=True)
+    assert cli.main(["pick-host", "--project", "proj-a", "--short", "alpha"]) == 0
+    assert capsys.readouterr().out.strip() == "server-b"
 
 
 def test_pick_host_wait_notice_once_per_phase(pick, capsys):

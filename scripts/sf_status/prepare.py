@@ -51,7 +51,7 @@ def prepare(cfg: ServerConfig, project: Project, host: str | None, short: str, b
         if wb is None or wb.project != project.name:
             return _fail(f"{host!r} is not a workbench of project {project.name!r}")
         if main_only(project):
-            return _fail(f"strands of project {project.name!r} run on {cfg.name} only: ticket source azure-devops has its access there")
+            return _fail(f"strands of project {project.name!r} run on {cfg.name} only: ticket source azure-devops, and the access to its code in Azure Repos is only there")
     folder = str(wb.clone) if wb else project.folder.rstrip("/")
     worktree = f"{folder}-{short}"
     script = worktree_script(folder, worktree, branch, base)

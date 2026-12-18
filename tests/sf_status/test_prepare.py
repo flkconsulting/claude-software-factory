@@ -100,8 +100,11 @@ def test_azure_devops_worktree_only_on_the_main_server(cfg, project, repo, fake_
     wb = Workbench("server-b", "user@server-b", "proj-a", Path("/srv/proj-a"))
     cfg = dataclasses.replace(cfg, workbenches=(wb,))
     project = dataclasses.replace(project, ticket_source="azure-devops")
+    origin = git("remote", "get-url", "origin", cwd=repo)
+    git("remote", "set-url", "origin", "https://dev.azure.com/org/p/_git/r", cwd=repo)
     assert prepare.prepare(cfg, project, "server-b", "alpha", "feature/alpha", "dev") == (1, "")
     assert "azure-devops" in capsys.readouterr().err and not fake_ssh.calls
+    git("remote", "set-url", "origin", origin, cwd=repo)
     assert prepare.prepare(cfg, project, None, "alpha", "feature/alpha", "dev")[0] == 0
 
 

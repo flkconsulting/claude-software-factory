@@ -17,6 +17,7 @@ SYSTEM_STRAND = "server"  # strand id used for registry events
 TRAIN_DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 TRAIN_KEYS = ("train", "train_day", "train_time", "train_tz", "train_skip")
 TIME_RE = re.compile(r"([01][0-9]|2[0-3]):([0-5][0-9])", re.ASCII)  # use fullmatch
+AZURE_GIT_HOSTS = ("dev.azure.com", "ssh.dev.azure.com")
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 PORTS_RE = re.compile(r"(\d{1,5})-(\d{1,5})", re.ASCII)  # use fullmatch
 SETTING_KEYS = ("docker_prefix", "ports", "budget_usd_day", "push_plan")
@@ -173,9 +174,15 @@ def has_gitleaks_pre_push(folder: Path) -> bool:
 
 
 def main_only(project: Project) -> bool:
-    """Strands of the project run on the main server only: an azure-devops project has its access (git, tickets,
-    pull requests) there and nowhere else, so a workbench could neither fetch nor push."""
-    return project.ticket_source == "azure-devops"
+    """Strands of the project run on the main server only: the access to Azure Repos lives there and nowhere else, so
+    a workbench could neither fetch nor push. An azure-devops project whose code is hosted elsewhere (only the tickets
+    are in Azure) may use workbenches. An origin that cannot be read counts as Azure."""
+    if project.ticket_source != "azure-devops":
+        return False
+    r = effects.git(Path(project.folder), "remote", "get-url", "origin")
+    url = r.stdout.strip().lower() if r is not None and r.returncode == 0 else ""
+    host = re.sub(r"^(?:[a-z+]+://)?(?:[^@/]*@)?([^:/]*).*$", r"\1", url)
+    return not host or host in AZURE_GIT_HOSTS or host.endswith(".visualstudio.com")
 
 
 def check_train(p: Project) -> None:

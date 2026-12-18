@@ -542,3 +542,28 @@ def test_project_set_ticket_source_and_devops_file(env, tmp_path, capsys):
     assert cli.main(["project", "set", "--project", "proj-a", "--ticket-source", "manual"]) == 0
     assert projects.load_strict(env)[0].ticket_source == "manual"
     assert cli.main(["project", "set", "--project", "proj-a", "--devops-json", str(tmp_path / "none.json")]) == 1
+
+
+@pytest.mark.parametrize("url, expected", [
+    ("https://dev.azure.com/org/p/_git/r", True),
+    ("https://user@dev.azure.com/org/p/_git/r", True),
+    ("git@ssh.dev.azure.com:v3/org/p/r", True),
+    ("ssh://git@ssh.dev.azure.com:22/v3/org/p/r", True),
+    ("https://org.visualstudio.com/p/_git/r", True),
+    ("org@vs-ssh.visualstudio.com:v3/org/p/r", True),
+    ("https://DEV.AZURE.COM/org/p/_git/r", True),
+    ("https://github.com/org/r.git", False),
+    ("git@github.com:org/dev.azure.com.git", False),
+    ("https://dev.azure.com.example.invalid/r", False),
+    (None, True),  # origin unknown: stay on the main server
+])
+def test_main_only_follows_the_host_of_the_code(tmp_path, url, expected):
+    repo = make_repo(tmp_path / "r")
+    if url:
+        subprocess.run(["git", "-C", str(repo), "remote", "add", "origin", url], check=True)
+    assert projects.main_only(proj(repo, ticket_source="azure-devops")) is expected
+    assert projects.main_only(proj(repo)) is False
+
+
+def test_main_only_without_a_readable_repository(tmp_path):
+    assert projects.main_only(proj(tmp_path / "gone", ticket_source="azure-devops")) is True

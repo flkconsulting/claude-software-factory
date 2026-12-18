@@ -215,7 +215,7 @@ def launch(cfg: ServerConfig, project: Project, short: str, model: str, worktree
         if wb is None or wb.project != project.name:
             return _fail(f"{host!r} is not a workbench of project {project.name!r}")
         if projects.main_only(project):
-            return _fail(f"strands of project {project.name!r} run on {cfg.name} only: ticket source azure-devops has its access there")
+            return _fail(f"strands of project {project.name!r} run on {cfg.name} only: ticket source azure-devops, and the access to its code in Azure Repos is only there")
     if slot == "test" and wb is not None:
         return _fail(f"--slot test runs on {cfg.name} only")
     problem = _gate(cfg, project, short, model)
