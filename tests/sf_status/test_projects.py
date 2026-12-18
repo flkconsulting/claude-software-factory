@@ -45,7 +45,7 @@ def test_add_requires_git_repo(env, tmp_path, capsys):
 def test_add_requires_gitleaks_hook(env, tmp_path, capsys):
     repo = make_repo(tmp_path / "r", hook=False)
     assert cli.main(add_args(repo)) == 1
-    assert "scripts/git-hooks/pre-push" in capsys.readouterr().err
+    assert "templates/git-hooks/pre-push" in capsys.readouterr().err
     (repo / ".git" / "hooks" / "pre-push").write_text("#!/bin/sh\necho hi\n")
     (repo / ".git" / "hooks" / "pre-push").chmod(0o755)
     assert cli.main(add_args(repo)) == 1

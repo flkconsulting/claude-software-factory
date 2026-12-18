@@ -14,7 +14,7 @@ from pathlib import Path
 from . import approvals, devops_pr, devops_pull, events, start_files, train
 from .devops_client import DevopsError
 from .config import ServerConfig
-from .projects import Project
+from .projects import Project, main_only
 from .supervisor import triggers_lock
 from .wave_plan import parse_wave_plan
 
@@ -143,7 +143,8 @@ def _memory_triggers(project, marks: dict, roomy: set[str], own: str, found, add
         if short.lower() not in hosts:
             found.brake_gone.append(key)
             continue
-        wanted = own if short.lower().startswith(train.TRAIN_PREFIX) else hosts[short.lower()]
+        here = main_only(project) or short.lower().startswith(train.TRAIN_PREFIX)
+        wanted = own if here else hosts[short.lower()]
         if (wanted in roomy if wanted else roomy) and events.valid_id(short.lower()):
             add(f"memory:{short.lower()}", True)
 

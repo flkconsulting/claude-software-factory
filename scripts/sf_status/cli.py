@@ -976,7 +976,9 @@ def _run_project(args) -> int:
                       "--train-time, --train-tz, --train-skip, --docker-prefix, --ports, --budget-usd-day, --clear-budget, --push-plan, --ticket-source, --devops-json)",
                       file=sys.stderr)
                 return 2
-            projects.update(state_dir, args.project, changes)
+            updated = projects.update(state_dir, args.project, changes)
+            for f in checks.role_findings(updated, cfg.role):
+                print(f"sf-status: {f.text}", file=sys.stderr)
         elif args.project_command == "remove":
             projects.remove(state_dir, args.name)
         else:
@@ -1313,7 +1315,8 @@ def _run_pick_host(args) -> int:
         items = [*items, projects.Project(name=args.project, title=args.project, folder="/nonexistent")]
     reservations = brake.load_reservations(state_dir, now)
     hosts: list[tuple[str, Workbench | None, list[tuple[str, str]] | None]] = [(cfg.name, None, effects.tmux_sessions())]
-    hosts += [(wb.name, wb, effects.remote_tmux_sessions(wb.ssh)) for wb in cfg.workbenches if wb.project == args.project]
+    if not any(p.name == args.project and projects.main_only(p) for p in items):
+        hosts += [(wb.name, wb, effects.remote_tmux_sessions(wb.ssh)) for wb in cfg.workbenches if wb.project == args.project]
     results = {}
     any_slot = False
     for name, wb, listing in hosts:

@@ -419,6 +419,10 @@ def hook_pre_push(stdin, git=None, folder=None) -> int:
     return 0
 
 
+NO_SCAN = ("no secret scan before a push: the hooks folder needs an executable pre-push that runs gitleaks "
+           "(template: templates/git-hooks/pre-push in the plugin)")
+
+
 def hook_install(folder: str) -> int:
     """0 installed (foreign hooks reported on stderr), 2 not a git clone or hooks folder outside .git."""
     import subprocess
@@ -428,6 +432,8 @@ def hook_install(folder: str) -> int:
         foreign = devops_hooks.skipped(Path(folder))
     except devops_hooks.HooksPathError as e:
         print(f"sf-status: {e}", file=sys.stderr)
+        if devops_hooks.no_scan(Path(folder)):
+            print(f"sf-status: {NO_SCAN}", file=sys.stderr)
         return 2
     except (OSError, subprocess.CalledProcessError):
         print(f"sf-status: {folder} is not a git clone", file=sys.stderr)
@@ -436,6 +442,8 @@ def hook_install(folder: str) -> int:
         print(f"installed {p}")
     for p in foreign:
         print(f"sf-status: kept foreign hook {p}; the check is not active for it", file=sys.stderr)
+    if devops_hooks.no_scan(Path(folder)):
+        print(f"sf-status: {NO_SCAN}", file=sys.stderr)
     return 0
 
 

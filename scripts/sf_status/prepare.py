@@ -4,7 +4,7 @@ import sys
 
 from . import effects, events
 from .config import ServerConfig, find_workbench
-from .projects import Project
+from .projects import Project, main_only
 
 EXIT_NO_BASE = 3
 
@@ -50,6 +50,8 @@ def prepare(cfg: ServerConfig, project: Project, host: str | None, short: str, b
         wb = find_workbench(cfg, host)
         if wb is None or wb.project != project.name:
             return _fail(f"{host!r} is not a workbench of project {project.name!r}")
+        if main_only(project):
+            return _fail(f"strands of project {project.name!r} run on {cfg.name} only: ticket source azure-devops has its access there")
     folder = str(wb.clone) if wb else project.folder.rstrip("/")
     worktree = f"{folder}-{short}"
     script = worktree_script(folder, worktree, branch, base)

@@ -1,6 +1,9 @@
+import dataclasses
 import json
 from datetime import date, datetime, timedelta, timezone
 from types import SimpleNamespace
+
+import pytest
 
 from sf_status import checks, collect, devops_cli, devops_pull, events
 from sf_status.devops_client import DevopsError
@@ -194,3 +197,21 @@ def test_waiting_tickets_skip_malformed_numbers(tmp_path, monkeypatch):
     rows = [SimpleNamespace(nr=n, state="new") for n in ("T-3", "T-4x", "X-9", "T-", "../T-5", "T-7")]
     monkeypatch.setattr(planning, "parse_tickets", lambda text: SimpleNamespace(rows=rows))
     assert collect._waiting_tickets(p, devops_map, planning) == ("T-3", "T-7")
+
+
+@pytest.mark.parametrize("role,noticed", [("local", True), ("main", False), ("workbench", False)])
+def test_missing_role_is_noticed(cfg, tmp_path, role, noticed):
+    """Without role main the mirror never runs; the board must say so once."""
+    folder = tmp_path / "f"
+    folder.mkdir()
+    cfg = dataclasses.replace(cfg, role=role, state_dir=tmp_path / "state")
+    for _ in range(2):
+        collect.collect(cfg, [dataclasses.replace(proj(), folder=str(folder))], NOW.timestamp())
+    titles = [e["title"] for e in events.read(cfg.state_dir, "proj-a")[0] if e["kind"] == "notice"]
+    assert titles.count("proj-a: tickets are not mirrored") == (1 if noticed else 0)
+
+
+def test_project_with_tickets_by_hand_has_no_role_notice():
+    assert checks.role_findings(proj("manual"), "local") == []
+    (f,) = checks.role_findings(proj(), "local")
+    assert f.level == "warning" and '"role": "main"' in f.text and '"role": "workbench"' in f.text

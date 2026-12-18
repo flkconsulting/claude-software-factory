@@ -4,6 +4,23 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+### Added
+- Template `templates/git-hooks/pre-push`: secret scan with gitleaks for any project. `/setup-workflow` offers it in both variants (step 7 (a)).
+
+### Changed
+- Strands of a project with ticket source `azure-devops` run on the main server only: `pick-host` leaves workbenches out, `prepare` and `launch` refuse them.
+
+### Fixed
+- `devops hook install` in a clone without a gitleaks `pre-push` left pushes without a secret scan; it now installs the template as `pre-push.gitleaks`.
+- Pre-push secret scan: a secret passed with `color.ui=always`, and one added while resolving a merge conflict passed always. Template and the hook of this repository now scan both.
+- `devops hook install` says when no secret scan runs before a push (no, a foreign or a non-executable hook).
+- One workbench that does not answer no longer blocks starts on the other workbenches, unless the strand was last started there.
+- An `azure-devops` project on a server without role `main` gives a notice instead of silently mirroring nothing.
+
+### Update steps
+- Customer clones set up without a gitleaks `pre-push`: run `sf-status devops hook install --folder <clone>` once more.
+- Clones with the hook text of earlier docs: replace it by `templates/git-hooks/pre-push` (in customer clones the file `pre-push.gitleaks`); install does not overwrite it.
+
 ## [0.21.0]
 
 ### Added

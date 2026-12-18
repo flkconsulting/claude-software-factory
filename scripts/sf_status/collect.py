@@ -584,6 +584,7 @@ def collect(cfg: ServerConfig, projects: list[Project], now: float,
             + (checks.release_findings(releases) if releases is not None else []))
         if cfg.role == "main" and p.ticket_source == "azure-devops":
             found[p.name] += _devops_findings(cfg, p, state_dir, when)
+        found[p.name] += checks.role_findings(p, cfg.role)
         if releases is None:
             keep.append(f"{p.name}/backport-")
         else:

@@ -1,4 +1,5 @@
 import json
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 
 from pathlib import Path
@@ -435,6 +436,18 @@ def test_memory_wake_comes_again_soon_and_needs_a_slot(cfg, state, proj):
     assert "memory:alpha" in run(cfg, [proj], state, T0 + timedelta(minutes=6))
     assert "memory:alpha" not in run(cfg, [proj], state, T0 + timedelta(minutes=12))
     assert "memory:alpha" in run(cfg, [proj], state, T0 + timedelta(minutes=27))
+
+
+def test_azure_devops_row_waits_for_the_main_server_only(cfg, state, proj):
+    cfg = replace(cfg, name="server-a")
+    proj = replace(proj, ticket_source="azure-devops")
+    plan(proj, "| alpha | api | yes | now | b | - | - |")
+    run(cfg, [proj], state, T0)
+    brake_marker(state, "alpha/alpha")
+    hosts_marker(state, **{"server-a": 2, "server-b": 20})
+    assert "memory:alpha" not in run(cfg, [proj], state, T0 + timedelta(minutes=3))
+    hosts_marker(state, **{"server-a": 20, "server-b": 2})
+    assert "memory:alpha" in run(cfg, [proj], state, T0 + timedelta(minutes=6))
 
 
 def test_row_waiting_for_a_slot_wakes_when_a_host_has_one(cfg, state, proj):

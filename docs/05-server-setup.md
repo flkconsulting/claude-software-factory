@@ -63,23 +63,10 @@ The templates call `sf-status` by its bare name, so it must be found on the `PAT
 
 `sf-status project add` refuses a repository without a working secret scan.
 
-1. Every project repository needs an executable `pre-push` hook that runs `gitleaks`, in the hooks folder of the repository (`.git/hooks`, or the folder set by `core.hooksPath`). Create the file `pre-push` there with this content:
+1. Every project repository needs an executable `pre-push` hook that runs `gitleaks`, in the hooks folder of the repository (`.git/hooks`, or the folder set by `core.hooksPath`). Copy the template of the plugin there: `cp <plugin-dir>/templates/git-hooks/pre-push <hooks-folder>/pre-push`. It scans the commits about to be pushed; a finding, an incomplete scan or a missing `gitleaks` stops the push. An existing `pre-push` is not overwritten: add the scan to it.
 
-   ```bash
-   #!/usr/bin/env bash
-   # Scan the commits about to be pushed with gitleaks; a finding stops the push.
-   set -euo pipefail
-   null=0000000000000000000000000000000000000000
-   root=$(git rev-parse --show-toplevel)
-   while read -r _local_ref local_sha _remote_ref remote_sha; do
-     [ "$local_sha" = "$null" ] && continue
-     if [ "$remote_sha" != "$null" ]; then range="$remote_sha..$local_sha"; else range="$local_sha --not --remotes"; fi
-     gitleaks git --redact --no-banner --log-opts="$range" "$root"
-   done
-   ```
-
-   The hook of the plugin (`<plugin-dir>/scripts/git-hooks/pre-push`) has an extra blocklist check for the plugin maintainers; you do not need it.
-2. Make it executable: `chmod +x <hooks-folder>/pre-push`, where `<hooks-folder>` is the hooks folder you chose.
+   Do not use `<plugin-dir>/scripts/git-hooks/pre-push`: that one belongs to the plugin repository and needs its blocklist check.
+2. Make it executable: `chmod +x <hooks-folder>/pre-push`, where `<hooks-folder>` is the hooks folder you chose (`git rev-parse --git-path hooks` prints it).
 3. Test it with a push to your remote: a clean push goes through, a file with a fake secret is stopped.
 
 ### Remotes without GitHub access
@@ -550,7 +537,9 @@ sf-status backport --project <name> --version <version>
 
 ## Azure DevOps
 
-A project can take its tickets (project setting `ticket_source`, default `manual`, other value `azure-devops`) from the customer's Azure DevOps (Boards and Repos) instead of a hand-kept `TICKETS.md`. This is a second way next to the manual one, not a replacement: a project without the setting works unchanged. Variant B only, and only on the main server (role `main`); the access lives only there. Commands on another role exit 2.
+A project can take its tickets (project setting `ticket_source`, default `manual`, other value `azure-devops`) from the customer's Azure DevOps (Boards and Repos) instead of a hand-kept `TICKETS.md`. This is a second way next to the manual one, not a replacement: a project without the setting works unchanged. Variant B only, and only on the main server (role `main`); the access lives only there. Commands on another role exit 2. Without `"role": "main"` nothing is mirrored: `project set --ticket-source azure-devops` says so, and the board shows one notice "tickets are not mirrored".
+
+Strands of such a project also run only on the main server, because a workbench has no access to fetch or push. `pick-host` never names a workbench for them, `prepare` and `launch` refuse one, and a row waits until the main server has memory and a free slot. Leave the `server` cell of these rows empty.
 
 The factory mirrors the tickets, posts assessments as comments and opens pull requests. It never changes fields, never sets priority or iteration and never completes or merges a pull request. Checks, train list and wave plan work on the mirrored `TICKETS.md` exactly as on a manual one.
 
@@ -685,7 +674,7 @@ Exit codes of `devops pr`: 0 ok, 1 refused or failed (for example no approval, i
 
 ### Hooks in the customer clone
 
-`sf-status devops hook install --folder <customer-clone>` installs `commit-msg`, `pre-push` and `pre-commit` (templates in `templates/server/devops-hooks/`). They call `sf-status devops hook commit-msg|pre-push`, which check commit messages and branch names against the internals filter. If the clone already has the gitleaks `pre-push` hook (section 6), install moves it to `pre-push.gitleaks` and writes a `pre-push` that runs the devops check first and then `pre-push.gitleaks` with the same input; if either fails the push is aborted, and a missing `sf-status` or `pre-push.gitleaks` aborts it too. Running install again changes nothing. `sf-status project add` accepts such a chained hook only while `pre-push.gitleaks` is executable and runs gitleaks. Other hooks of foreign origin are kept and reported (`kept foreign hook`); the check is not active for them. The hooks fail closed: if `sf-status` is missing, the commit or push is aborted. Exit 2: the folder is not a git clone.
+`sf-status devops hook install --folder <customer-clone>` installs `commit-msg`, `pre-push` and `pre-commit` (templates in `templates/server/devops-hooks/`). They call `sf-status devops hook commit-msg|pre-push`, which check commit messages and branch names against the internals filter. If the clone already has the gitleaks `pre-push` hook (section 6), install moves it to `pre-push.gitleaks`; without one it writes the plugin's template (`templates/git-hooks/pre-push`) there. Then it writes a `pre-push` that runs the devops check first and then `pre-push.gitleaks` with the same input; if either fails the push is aborted, and a missing `sf-status` or `pre-push.gitleaks` aborts it too. Running install again changes nothing. `sf-status project add` accepts such a chained hook only while `pre-push.gitleaks` is executable and runs gitleaks. Other hooks of foreign origin are kept and reported (`kept foreign hook`); the check is not active for them, and behind a foreign `pre-push` without gitleaks no secret scan runs either (reported too). A clone set up before 0.21.0 without the gitleaks hook has no secret scan: run install once more. The hooks fail closed: if `sf-status` is missing, the commit or push is aborted. Exit 2: the folder is not a git clone.
 
 The hooks follow the mode in `.factory/devops.json` of the clone (missing file or key: `customer`). In `own-org` they skip the internals and calculation-data checks; the secret scan in `pre-push.gitleaks` still runs in both modes. A file that cannot be read, is not valid JSON or names an unknown mode blocks every commit and push (fail closed).
 
@@ -783,7 +772,7 @@ Occasion: one server runs out of memory when several strands and test stacks run
 ]
 ```
 
-`ssh` must be a key-based login that works without a prompt (`BatchMode`). Strand slots are counted per server: `server.max_strands` of the main server and the optional key `max_strands` of a workbench entry (default 4; an invalid value counts as 4) each limit the running strands on that server over all projects. When the target server is full, `launch` starts nothing and exits with 75 (notice "<short>: waiting for a free slot", mark `markers/slots.json`; the supervisor tries the row again when a `done:` or `blocked:` trigger frees a slot). `pick-host` only chooses a host that has a free slot and passes the memory brake; a workbench whose tmux listing cannot be read is never chosen, and if no host qualifies it exits with 75. The status board shows `n/m` strands per server (`?/m` while a workbench cannot be read).
+`ssh` must be a key-based login that works without a prompt (`BatchMode`). Strand slots are counted per server: `server.max_strands` of the main server and the optional key `max_strands` of a workbench entry (default 4; an invalid value counts as 4) each limit the running strands on that server over all projects. When the target server is full, `launch` starts nothing and exits with 75 (notice "<short>: waiting for a free slot", mark `markers/slots.json`; the supervisor tries the row again when a `done:` or `blocked:` trigger frees a slot). `pick-host` only chooses a host that has a free slot and passes the memory brake; a workbench whose tmux listing cannot be read is never chosen, and if no host qualifies it exits with 75. `launch --host <workbench>` needs an answer only from that workbench; another silent one stops the start only if the strand's last start was there, because its session may still run. The status board shows `n/m` strands per server (`?/m` while a workbench cannot be read).
 
 ```json
 {"name": "server-b", "ssh": "<ssh-target>", "project": "proj-a", "clone": "/home/user/proj-a", "max_strands": 6}

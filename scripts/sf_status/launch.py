@@ -77,19 +77,50 @@ def _workbenches(cfg: ServerConfig, project: Project) -> list[Workbench]:
     return [wb for wb in cfg.workbenches if wb.project == project.name]
 
 
+def _attempt(state_dir: Path, project: Project, short: str, host: str | None = "") -> str | None:
+    """Workbench of a start without a start event yet (the answer of ssh can get lost while the session runs).
+
+    `host` sets it, None clears it, the default only reads. Raises OSError if it cannot be written."""
+    path = state_dir / "markers" / "start-attempts.json"
+    marks = events.load_json(path)
+    key = f"{project.name}/{short}"
+    if host == "":
+        return marks.get(key)
+    if host != marks.get(key):
+        marks.pop(key, None)
+        events.save_json(path, {**marks, key: host} if host else marks)
+    return host
+
+
+def _clear_attempt(state_dir: Path, project: Project, short: str) -> None:
+    """After a start event: it names the host from now on. A mark that stays only costs a refused start."""
+    try:
+        _attempt(state_dir, project, short, None)
+    except OSError:
+        pass
+
+
 def _limits(cfg: ServerConfig, project: Project, short: str, live: list[tuple[str, str]],
             target: Workbench | None) -> tuple[str | None, list[tuple[Workbench, list[tuple[str, str]] | None]]]:
     """Name and train checks over all hosts of the project; (problem, the workbench listings it fetched).
 
-    A start on a workbench (`target`) needs every workbench of the project to answer; a local start ignores a
-    workbench that does not answer."""
+    A start on a workbench (`target`) needs that workbench to answer. Another one that does not answer stops it only
+    if the last start of this strand was there: its session may still run. A local start ignores silent workbenches."""
     state_dir = Path(cfg.state_dir)
     session = f"{project.name}-{short}"
     listings = [(wb, effects.remote_tmux_sessions(wb.ssh)) for wb in _workbenches(cfg, project)]
     if target is not None:
-        for wb, listing in listings:
-            if listing is None:
-                return f"cannot check {wb.name}", listings
+        silent = [wb.name for wb, listing in listings if listing is None]
+        if target.name in silent:
+            return f"cannot check {target.name}", listings
+        if silent:
+            try:
+                events.read(state_dir, project.name)
+            except OSError as e:  # strand_host would say "this server"
+                return f"cannot check {', '.join(silent)}, and the event file cannot be read: {e}", listings
+            for last in (strand_host(cfg, project, short), _attempt(state_dir, project, short)):
+                if last in silent:
+                    return f"cannot check {last}, and strand {short} was last started there", listings
     if session in [name for name, _ in live]:
         return f"tmux session {session} already exists", listings
     for wb, listing in listings:
@@ -183,6 +214,8 @@ def launch(cfg: ServerConfig, project: Project, short: str, model: str, worktree
         wb = find_workbench(cfg, host)
         if wb is None or wb.project != project.name:
             return _fail(f"{host!r} is not a workbench of project {project.name!r}")
+        if projects.main_only(project):
+            return _fail(f"strands of project {project.name!r} run on {cfg.name} only: ticket source azure-devops has its access there")
     if slot == "test" and wb is not None:
         return _fail(f"--slot test runs on {cfg.name} only")
     problem = _gate(cfg, project, short, model)
@@ -228,6 +261,7 @@ def launch(cfg: ServerConfig, project: Project, short: str, model: str, worktree
     except (OSError, ValueError) as e:
         _release(state_dir, cfg.name, entry)
         return _fail(f"strand started but the start event was not written: {e}")
+    _clear_attempt(state_dir, project, short)
     return 0
 
 
@@ -281,6 +315,10 @@ def _launch_remote(cfg: ServerConfig, project: Project, short: str, model: str, 
             return _fail(f"cannot copy the start file to {wb.name}")
         command = shlex.join(["tmux", "new-session", "-d", "-s", session, "-c", worktree,
                               _command(cfg, short, model, remote_file, project.name, remote_state)])
+        try:
+            _attempt(state_dir, project, short, wb.name)
+        except OSError as e:
+            return _fail(f"cannot note the start on {wb.name}: {e}")
         ran = effects.ssh(wb.ssh, command)
         if ran is None or ran[0] != 0:
             return _fail(f"cannot start tmux session {session} on {wb.name}")
@@ -291,6 +329,7 @@ def _launch_remote(cfg: ServerConfig, project: Project, short: str, model: str, 
         except (OSError, ValueError) as e:
             return _fail(f"strand started but the start event was not written: {e}")
         done = True
+        _clear_attempt(state_dir, project, short)
         return 0
     finally:
         if not done:  # every failure from the brake on gives the reservation back

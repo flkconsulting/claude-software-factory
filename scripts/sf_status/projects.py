@@ -172,6 +172,12 @@ def has_gitleaks_pre_push(folder: Path) -> bool:
     return _runs_gitleaks(hook)
 
 
+def main_only(project: Project) -> bool:
+    """Strands of the project run on the main server only: an azure-devops project has its access (git, tickets,
+    pull requests) there and nowhere else, so a workbench could neither fetch nor push."""
+    return project.ticket_source == "azure-devops"
+
+
 def check_train(p: Project) -> None:
     if p.train_day not in TRAIN_DAYS:
         raise ProjectError(f"train day must be one of {', '.join(TRAIN_DAYS)}")
@@ -279,8 +285,8 @@ def check(project: Project, existing: list[Project]) -> None:
     check_devops(project)
     if not has_gitleaks_pre_push(folder):
         raise ProjectError("the repository has no executable pre-push hook containing gitleaks "
-                           "(core.hooksPath or .git/hooks); install scripts/git-hooks/pre-push "
-                           "from the plugin and enable it first")
+                           "(core.hooksPath or .git/hooks); copy templates/git-hooks/pre-push "
+                           "from the plugin there and make it executable first")
 
 
 def add(state_dir: Path, project: Project) -> None:
