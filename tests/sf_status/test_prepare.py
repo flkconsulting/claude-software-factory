@@ -110,3 +110,10 @@ def test_cli_prepare_prints_worktree_path(cfg, project, repo, monkeypatch, capsy
     monkeypatch.setattr(cli, "_project", lambda name, state_dir: project)
     assert cli.main(["prepare", "--project", "proj-a", "--short", "alpha", "--branch", "feature/alpha"]) == 0
     assert capsys.readouterr().out.strip() == f"{repo}-alpha"
+
+
+def test_new_branch_does_not_track_the_base(cfg, project, repo):
+    code, path = prepare.prepare(cfg, project, None, "alpha", "feature/alpha", "main")
+    assert code == 0
+    got = subprocess.run(["git", "rev-parse", "--abbrev-ref", "@{u}"], cwd=path, capture_output=True, text=True)
+    assert got.returncode != 0

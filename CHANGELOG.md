@@ -18,6 +18,14 @@ All notable changes to this project are documented in this file.
 ### Fixed
 - Phone page: documents miscopied by the write run (a question stored with the fields of its strand) are detected from the real tool call and sent again; damaged open documents are rewritten.
 - Phone page: an answer or approval that could not be recorded for a passing reason was dropped silently; it is now retried, with a notice.
+- Phone page: page fields invented by the write run are never recorded and are removed again; one document that stays wrong no longer stops the others.
+- A row waiting for memory or a strand slot is tried again 20 minutes after a failed try (was 6 hours), also when a workbench answers again, when the main server is full, and when its short has capital letters.
+- A second `done` or `blocked` within 6 hours wakes the supervisor when the strand worked again in between (follow-up, restart).
+- A strand reopened by a follow-up takes its strand slot again.
+- Done gate: a branch pushed without `-u` counts as pushed; `prepare` no longer makes `origin/<base>` the upstream of a new branch.
+- A strand whose tmux session vanished is reported also with a report file still `IN PROGRESS` and before its first report.
+- Follow-up 1 of a restarted strand is resent and reported like any other when it does not arrive.
+- Train: an unclear answer from the page wakes the supervisor in the same run; a version approved again after its train ended starts again.
 
 ## [0.20.0]
 

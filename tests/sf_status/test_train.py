@@ -511,3 +511,16 @@ def test_invalid_line_waits(w):
 def test_decide_train_suspended():
     assert train.decide("Train suspended", ["2.1.0"]) == ("skip", None)
     assert train.decide("Train not suspended", ["2.1.0"]) == ("unclear", None)
+
+
+def test_same_version_approved_again_after_its_train_ended(w):
+    w.ask(cands=("2.1.0",))
+    w.answer("ja, 2.1.0")
+    w.run()
+    before = next(r for r in w.rows() if r.short == "zug-2-1-0")
+    events.append(w.state, "alpha", {"kind": "report", "strand": "zug-2-1-0", "state": "blocked", "text": "x"})
+    w.ask("train-2026-12-08", cands=("2.1.0",))
+    w.answer("ja, 2.1.0", "train-2026-12-08")
+    w.run()
+    rows = [r for r in w.rows() if r.short == "zug-2-1-0"]
+    assert len(rows) == 1 and rows[0].approved and rows[0].row_hash != before.row_hash

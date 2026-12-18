@@ -132,6 +132,33 @@ def _last_reports(evs: list[dict]) -> dict[str, dict]:
     return last
 
 
+def strand_states(evs: list[dict]) -> dict[str, str]:
+    """{strand: state of its last report; "running" if a start or a delivered follow-up came after its done/blocked
+    report}. The follow-up reopens the strand; its own `IN PROGRESS` report line writes no event."""
+    states: dict[str, str] = {}
+    for e in evs:
+        strand, kind = e.get("strand"), e.get("kind")
+        if not isinstance(strand, str):
+            continue
+        if kind == "start" or (kind == "delivered" and states.get(strand) in FINISHED):
+            states[strand] = "running"
+        elif kind == "report":
+            states[strand] = str(e.get("state") or "running")
+    return states
+
+
+def _silent_starts(evs: list[dict], since: str, until: str) -> dict[str, dict]:
+    """Strands launched on a server (the event names the model) since `since` that have not reported after that.
+    A start after `until` is too fresh: the list of sessions may be older than the event."""
+    out: dict[str, dict] = {}
+    for e in evs:
+        if e.get("kind") == "start" and e.get("model") and since <= str(e.get("time", "")) <= until:
+            out[e.get("strand")] = {"state": "running"}
+        elif e.get("kind") == "report":
+            out.pop(e.get("strand"), None)
+    return out
+
+
 def _strand_view(project: str, strand: str, reports: list[dict], start: dict | None = None) -> StrandView:
     since, state, branch, progress = "", "", None, None
     for e in reports:
@@ -169,7 +196,8 @@ def _read_reports(state_dir: Path, project: str) -> list[tuple[str, str]]:
 
 
 def _report_events(state_dir: Path, projects: list[Project], now: datetime) -> set[str]:
-    """Write one report event per new first line; returns "<project>/<short>" of all report files."""
+    """Write one report event per new first line; returns "<project>/<short>" of the report files
+    that say the strand has ended or waits (a file still `IN PROGRESS` does not)."""
     marker_path = state_dir / "markers" / "reports.json"
     marker = _load_json(marker_path)
     new = dict(marker)
@@ -177,10 +205,11 @@ def _report_events(state_dir: Path, projects: list[Project], now: datetime) -> s
     for p in projects:
         for short, line in _read_reports(state_dir, p.name):
             key = f"{p.name}/{short}"
-            present.add(key)
+            parts = line.rsplit(" ", 1)
+            if len(parts) == 2 and parts[1] in REPORT_STATES:
+                present.add(key)
             if marker.get(key) == line:
                 continue
-            parts = line.rsplit(" ", 1)
             if len(parts) == 2 and parts[1] in REPORT_STATES:
                 events.append(state_dir, p.name, {"kind": "report", "strand": short,
                                                   "state": REPORT_STATES[parts[1]],
@@ -276,15 +305,15 @@ def running_strand_sessions(projects: list[Project], name: str, state_dir: Path,
     `sessions` is the tmux listing if the caller already has it.
     """
     try:
-        reports = _last_reports(events.read(state_dir, name)[0])
+        states = strand_states(events.read(state_dir, name)[0])
     except OSError:
-        reports = {}  # events unreadable: count every session (safe side)
+        states = {}  # events unreadable: count every session (safe side)
     found = []
     listing = effects.tmux_sessions() if sessions is None else sessions
     for session, (project, strand) in strand_sessions(projects, listing).items():
         if project != name or strand is None or strand == SUPERVISOR_STRAND:
             continue
-        if reports.get(strand, {}).get("state") in FINISHED:
+        if states.get(strand) in FINISHED:
             continue
         found.append(session)
     return found
@@ -501,7 +530,8 @@ def collect(cfg: ServerConfig, projects: list[Project], now: float,
         if name not in sessions and name not in rsessions and name not in held and _reset_stall(entry):
             wrote = True
     for project, reps in last.items():
-        for strand, rep in sorted(reps.items()):
+        silent = _silent_starts(per_project[project], _iso(now - 24 * 3600), _iso(now - 300))
+        for strand, rep in sorted({**reps, **silent}.items()):
             name = f"{project}-{strand}"
             if strand == SUPERVISOR_STRAND:
                 continue
@@ -718,5 +748,6 @@ def _host_rows(cfg: ServerConfig, state_dir: Path, when: datetime, snaps: "dict[
                      "brake": state, "strands": open_strands,
                      "slots": used, "max_strands": slots.capacity(cfg, name)})
     _save_json(state_dir / "markers" / "hosts.json",
-               {r["name"]: {"free_gb": r["free_gb"], "ok": r["brake"] == "ok"} for r in rows})
+               {r["name"]: {"free_gb": r["free_gb"], "ok": r["brake"] == "ok",
+                            "slot": r["slots"] is not None and r["slots"] < r["max_strands"]} for r in rows})
     return rows

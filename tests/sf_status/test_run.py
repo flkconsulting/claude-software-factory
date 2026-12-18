@@ -192,7 +192,7 @@ def test_run_order_collect_budget_render(env, monkeypatch):
     assert calls == ["collect", ("budget", {"by_project": {}}, 1), ("render", 1)]
 
 
-def test_run_calls_review_process_after_train_but_not_in_dry_run(env, monkeypatch):
+def test_run_calls_train_answers_after_review_but_not_in_dry_run(env, monkeypatch):
     from sf_status import review, train
     env.configure(enabled=True)
     env.register()
@@ -202,7 +202,7 @@ def test_run_calls_review_process_after_train_but_not_in_dry_run(env, monkeypatc
     assert cli.main(["run", "--dry-run"]) == 0
     assert calls == []
     assert cli.main(["run"]) == 0
-    assert calls == ["train", "review"]
+    assert calls == ["review", "train"]
 
 
 def test_run_calls_nudge_between_review_and_wake_but_not_in_dry_run(env, monkeypatch):
@@ -219,7 +219,7 @@ def test_run_calls_nudge_between_review_and_wake_but_not_in_dry_run(env, monkeyp
     assert calls == ["wake"]
     calls.clear()
     assert cli.main(["run"]) == 0
-    assert calls == ["train", "review", "nudge", "wake"]
+    assert calls == ["review", "nudge", "train", "wake"]
 
 
 def test_page_off_run_is_unchanged(env, monkeypatch):

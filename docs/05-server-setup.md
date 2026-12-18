@@ -824,7 +824,7 @@ Commands that take the host:
 
 ### Memory brake
 
-Before a strand starts, `launch` reads `MemAvailable` of the target server. Below `min_free_gb` (8 GB) it starts nothing and exits with 75: that is waiting, not an error, the supervisor tries again on the next run. Each accepted start reserves 5 GB for 10 minutes, so two simultaneous starts cannot both take the last free memory. If the memory cannot be read (empty or unreadable answer, ssh timeout), `launch` also starts nothing (message "cannot read free memory of <host>", exit 75) and the status board shows "unknown". `heavy-run.sh` waits for `min_free_gb` as well as for a free slot, says "waiting for free memory" once, and does not block when it cannot read `/proc/meminfo`.
+Before a strand starts, `launch` reads `MemAvailable` of the target server. Below `min_free_gb` (8 GB) it starts nothing and exits with 75: that is waiting, not an error, the supervisor tries again on the next run. Each accepted start reserves 5 GB for 10 minutes, so two simultaneous starts cannot both take the last free memory. If the memory cannot be read (empty or unreadable answer, ssh timeout), `launch` also starts nothing (message "cannot read free memory of <host>", exit 75) and the status board shows "unknown". `heavy-run.sh` waits for `min_free_gb` as well as for a free slot, says "waiting for free memory" once, and does not block when it cannot read `/proc/meminfo`. A waiting row (memory or slot) raises `memory:<short>` as soon as a server it may use has both, and again every 20 minutes while it still waits.
 
 ### Cleanup
 

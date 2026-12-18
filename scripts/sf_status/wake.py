@@ -20,8 +20,10 @@ from .wave_plan import parse_wave_plan
 
 READER = "wake"
 DEBOUNCE = timedelta(hours=6)
+MEMORY_GAP = timedelta(minutes=20)  # a waiting row may find the room taken again: try again soon, not after 6 h
 DEBOUNCED_STATES = ("done", "blocked")
 TIME_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
+WAIT_FILES = ("brake.json", "slots.json")
 STATE_KEYS = ("rows", "seen", "last_safety", "no_start_file", "file_asked")
 
 
@@ -35,7 +37,7 @@ class Triggers(list):
     devops_prs: dict  # project -> new watched-PR store (only projects that were queried successfully)
     devops_queried: dict  # project -> PR IDs that were in the store when it was queried
     devops_wake: list  # (project, ok) of every wake-up query; commit updates the wake_failures counter
-    brake_gone: list  # keys of markers/brake.json whose row left the plan; commit removes them
+    brake_gone: list  # keys of markers/brake.json and slots.json whose row left the plan; commit removes them
 
 
 def _stamp(when: datetime) -> str:
@@ -109,32 +111,40 @@ def _start_file_triggers(project: Project, state_dir: Path, evs: list[dict], lac
             add(f"start-file:{short}", False)
 
 
-def _plan_shorts(project: Project) -> set[str] | None:
-    """Shorts of all rows of the wave plan (any approval); None if the plan cannot be read."""
+def _gap(trigger: str) -> timedelta:
+    return MEMORY_GAP if trigger.startswith("memory:") else DEBOUNCE
+
+
+def _plan_hosts(project: Project) -> dict[str, str] | None:
+    """{short in lower case, as strands are named: server cell} of all rows of the wave plan (any approval);
+    None if the plan cannot be read."""
     try:
         text = (Path(project.folder) / project.wave_plan).read_text(encoding="utf-8", errors="replace")
     except OSError:
         return None
-    return {r.short for r in parse_wave_plan(text)}
+    return {r.short.lower(): r.server for r in parse_wave_plan(text)}
 
 
-def _memory_triggers(project, brake_marks: dict, hosts_ok: bool, found, add) -> None:
-    """`memory:<short>` for rows waiting for memory while a host has room; drops marks of rows no longer in the plan.
+def _memory_triggers(project, marks: dict, roomy: set[str], own: str, found, add) -> None:
+    """`memory:<short>` for rows waiting for memory or a slot while a host they may use has both; drops marks of rows
+    no longer in the plan. A slot can become free without a done report: a workbench answers again.
 
     Nothing is written here: the stale keys go to found.brake_gone and commit_triggers removes them.
     """
     prefix = f"{project.name}/"
-    mine = [k for k in brake_marks if k.startswith(prefix)]
+    mine = [k for k in marks if k.startswith(prefix)]
     if not mine:
         return
-    shorts = _plan_shorts(project)
-    if shorts is None:
+    hosts = _plan_hosts(project)
+    if hosts is None:
         return
     for key in sorted(mine):
         short = key[len(prefix):]
-        if short not in shorts:
+        if short.lower() not in hosts:
             found.brake_gone.append(key)
-        elif hosts_ok and events.valid_id(short.lower()):
+            continue
+        wanted = own if short.lower().startswith(train.TRAIN_PREFIX) else hosts[short.lower()]
+        if (wanted in roomy if wanted else roomy) and events.valid_id(short.lower()):
             add(f"memory:{short.lower()}", True)
 
 
@@ -188,7 +198,7 @@ def collect_triggers(cfg: ServerConfig, projects: list[Project], state_dir: Path
     offsets = events.load_marker(state_dir, READER)
     rows: dict[str, bool] = dict(stored["rows"]) if isinstance(stored.get("rows"), dict) else {}
     seen = {k: v for k, v in (stored.get("seen") or {}).items()
-            if isinstance(stored.get("seen"), dict) and (t := _parse(v)) and now - t < DEBOUNCE}
+            if isinstance(stored.get("seen"), dict) and (t := _parse(v)) and now - t < _gap(k)}
     lacking, asked = ({k: True for k in stored[name]} if isinstance(stored.get(name), dict) else {}
                       for name in ("no_start_file", "file_asked"))
     found = Triggers()
@@ -200,9 +210,10 @@ def collect_triggers(cfg: ServerConfig, projects: list[Project], state_dir: Path
     found.devops_wake = []
     train_marks = train.load_marker(state_dir)
     new_offsets = dict(offsets)
-    brake_marks = {k: v for k, v in events.load_json(state_dir / "markers" / "brake.json").items() if v is True}
-    hosts_ok = any(isinstance(h, dict) and h.get("ok") is True
-                   for h in events.load_json(state_dir / "markers" / "hosts.json").values())
+    wait_marks = {k: v for name in WAIT_FILES
+                  for k, v in events.load_json(state_dir / "markers" / name).items() if v is True}
+    roomy = {name for name, h in events.load_json(state_dir / "markers" / "hosts.json").items()
+             if isinstance(h, dict) and h.get("ok") is True and h.get("slot") is not False}
 
     def add(trigger: str, debounce: bool) -> None:
         if trigger in found or (debounce and trigger in seen):
@@ -217,6 +228,9 @@ def collect_triggers(cfg: ServerConfig, projects: list[Project], state_dir: Path
             continue
         for e in evs:
             strand, kind = e.get("strand"), e.get("kind")
+            if kind in ("start", "delivered") or (kind == "report" and e.get("state") not in DEBOUNCED_STATES):
+                for state in DEBOUNCED_STATES:  # the strand works again: its next done or blocked is a new one
+                    seen.pop(f"{state}:{strand}", None)
             if strand == "supervisor" and kind not in ("answer", "local_result"):  # written by the human / the laptop
                 continue
             if kind == "report" and e.get("state") in DEBOUNCED_STATES and events.valid_id(strand):
@@ -257,7 +271,7 @@ def collect_triggers(cfg: ServerConfig, projects: list[Project], state_dir: Path
                 level = "info" if due.kind == "skipped" else "warning"
                 found.train_notices.append((project.name, level, f"Train {due.date} {due.kind}",
                                             f"The train cut-off of {due.date} was {due.kind}; no train question was asked."))
-        _memory_triggers(project, brake_marks, hosts_ok, found, add)
+        _memory_triggers(project, wait_marks, roomy, getattr(cfg, "name", ""), found, add)
         if project.ticket_source == "azure-devops" and getattr(cfg, "role", "") == "main":
             _devops_triggers(project, state_dir, devops_client_for, found, add)
         _start_file_triggers(project, state_dir, events.read(state_dir, project.name)[0], lacking, asked, add)
@@ -317,10 +331,11 @@ def commit_triggers(state_dir: Path, triggers: Triggers, now: datetime | None = 
     if triggers.train_marks:
         train.save_marker(state_dir, triggers.train_marks)
     if triggers.brake_gone:  # re-read: pick-host may have changed the marker since collect
-        path = state_dir / "markers" / "brake.json"
-        marker = events.load_json(path)
-        if any(marker.pop(k, None) is not None for k in triggers.brake_gone):
-            events.save_json(path, marker)
+        for name in WAIT_FILES:
+            path = state_dir / "markers" / name
+            marker = events.load_json(path)
+            if [k for k in triggers.brake_gone if marker.pop(k, None) is not None]:
+                events.save_json(path, marker)
     _commit_devops(state_dir, triggers)
     _atomic(state_dir / "markers" / f"{READER}.json", triggers.pending)
 

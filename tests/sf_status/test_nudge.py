@@ -255,3 +255,15 @@ def test_arrival_check_of_a_workbench_strand_asks_its_own_host(cfg_nudge, proj, 
     assert asked[0] == "server-b"
     assert asked[1] == ("proj-a-s1", "Read follow-up 2 in /home/user/.sf/server/start/proj-a/s1.md.")
     assert [(e["strand"], e["seq"]) for e in kinds(state, "delivered")] == [("s1", 2)]
+
+
+def test_follow_up_number_of_a_restarted_strand_is_new(cfg_nudge, proj, state, fx):
+    nudge.run(cfg_nudge, [proj], state, at(0))
+    undelivered(state, 1, 1)
+    events.append(state, "proj-a", {"kind": "delivered", "strand": "s1", "seq": 1}, at(2))
+    nudge.run(cfg_nudge, [proj], state, at(3))
+    events.append(state, "proj-a", {"kind": "start", "strand": "s1", "topic": "t", "text": "x"}, at(10))
+    undelivered(state, 1, 12)
+    for m in (13, 18, 30):
+        nudge.run(cfg_nudge, [proj], state, at(m))
+    assert [n["title"] for n in kinds(state, "notice")] == ["follow-up 1 to s1 not delivered"]

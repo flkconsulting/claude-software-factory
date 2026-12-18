@@ -422,3 +422,39 @@ def test_fast_forward_still_asks_for_a_missing_start_file(cfg, state, proj):
     plan(proj, "| w1 | api | requested | now | b | - | - |")
     wake.fast_forward(cfg, [proj], state, T0)
     assert "start-file:w1" in run(cfg, [proj], state, T0 + timedelta(minutes=3))
+
+
+def test_memory_wake_comes_again_soon_and_needs_a_slot(cfg, state, proj):
+    plan(proj, "| alpha | api | yes | now | b | - | - |")
+    run(cfg, [proj], state, T0)
+    brake_marker(state, "alpha/alpha")
+    f = state / "markers" / "hosts.json"
+    f.write_text(json.dumps({"server-a": {"ok": True, "slot": False}, "server-b": {"ok": False, "slot": True}}))
+    assert "memory:alpha" not in run(cfg, [proj], state, T0 + timedelta(minutes=3))
+    hosts_marker(state, **{"server-a": 20})
+    assert "memory:alpha" in run(cfg, [proj], state, T0 + timedelta(minutes=6))
+    assert "memory:alpha" not in run(cfg, [proj], state, T0 + timedelta(minutes=12))
+    assert "memory:alpha" in run(cfg, [proj], state, T0 + timedelta(minutes=27))
+
+
+def test_row_waiting_for_a_slot_wakes_when_a_host_has_one(cfg, state, proj):
+    plan(proj, "| Alpha | api | yes | now | b | - | - |")
+    run(cfg, [proj], state, T0)
+    slots = state / "markers" / "slots.json"
+    slots.write_text(json.dumps({"alpha/alpha": True, "alpha/gone": True}))
+    hosts_marker(state, **{"server-a": 20})
+    assert "memory:alpha" in run(cfg, [proj], state, T0 + timedelta(minutes=3))
+    assert json.loads(slots.read_text()) == {"alpha/alpha": True}
+
+
+def test_done_after_a_follow_up_wakes_again(cfg, state, proj):
+    plan(proj)
+
+    def add(minute, **e):
+        events.append(state, "alpha", {"strand": "w1", **e}, T0 + timedelta(minutes=minute))
+        return run(cfg, [proj], state, T0 + timedelta(minutes=minute))
+    run(cfg, [proj], state, T0)
+    assert "done:w1" in add(3, kind="report", state="done", text="x")
+    assert "done:w1" not in add(6, kind="report", state="done", text="x")
+    add(9, kind="delivered", seq=1)
+    assert "done:w1" in add(12, kind="report", state="done", text="x")

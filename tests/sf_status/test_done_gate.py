@@ -146,3 +146,13 @@ def test_gate_total_budget_shared_by_git_calls(tmp_path, repo, monkeypatch):
     with pytest.raises(done_gate.GateError):
         done_gate.problems(state, "proj-a", "strang-a", repo, timeout_s=2.5)
     assert len(timeouts) == 1  # second call never started
+
+
+def test_gate_accepts_a_push_without_upstream(tmp_path, repo):
+    state = tmp_path / "state"
+    write_report(state, "T DONE\n")
+    git(repo, "checkout", "-b", "feature/x", "--track", "origin/main")
+    git(repo, "commit", "--allow-empty", "-m", "two")
+    assert check(state, repo) == ["branch not pushed: HEAD differs from @{u}"]
+    git(repo, "push", "origin", "feature/x")
+    assert check(state, repo) == []

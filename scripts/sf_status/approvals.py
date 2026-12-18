@@ -170,7 +170,7 @@ def outcome(state_dir: Path, project: Project, evs: list[dict], decision: dict, 
     if start_files.problem(base, project.name, short):
         return made("waiting", "start-file")
     for name, reason in (("brake.json", "memory"), ("slots.json", "slot")):
-        if events.load_json(base / "markers" / name).get(f"{project.name}/{short}") is True:
+        if events.load_json(base / "markers" / name).get(f"{project.name}/{short.lower()}") is True:
             return made("waiting", reason)
     if listed("open"):
         return made("waiting", "woken")

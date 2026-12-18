@@ -10,7 +10,7 @@ _MODEL = re.compile(r"^\*\*Model:\*\*[ \t]*(haiku|sonnet|opus)\b", re.MULTILINE)
 
 
 def path(state_dir: Path, project: str, short: str) -> Path:
-    return Path(state_dir) / "start" / project / f"{short}.md"
+    return Path(state_dir) / "start" / project / f"{short.lower()}.md"  # strands are named in lower case
 
 
 def problem(state_dir: Path, project: str, short: str) -> str:

@@ -11,7 +11,7 @@ EXIT_NO_BASE = 3
 
 def worktree_script(folder: str, worktree: str, branch: str, base: str) -> str:
     """POSIX sh that makes `worktree` for `branch`: an existing worktree stays as it is, an existing local branch
-    is checked out without -b, otherwise the branch starts at origin/<base> (exit 3 if that does not exist).
+    is checked out without -b, otherwise the branch starts at origin/<base> (exit 3 if that does not exist), which is not its upstream.
     Every value goes through shlex.quote and is only used as a quoted variable."""
     return "\n".join([
         f"F={shlex.quote(folder)}; WT={shlex.quote(worktree)}; BR={shlex.quote(branch)}; BASE={shlex.quote(base)}",
@@ -25,7 +25,7 @@ def worktree_script(folder: str, worktree: str, branch: str, base: str) -> str:
         'if ! git -C "$F" show-ref --verify --quiet "refs/remotes/origin/$BASE"; then',
         f'  echo "origin/$BASE does not exist" >&2; exit {EXIT_NO_BASE}',
         "fi",
-        'exec git -C "$F" worktree add -b "$BR" "$WT" "origin/$BASE"',
+        'exec git -C "$F" worktree add --no-track -b "$BR" "$WT" "origin/$BASE"',
     ])
 
 

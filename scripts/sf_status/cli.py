@@ -1153,13 +1153,13 @@ def _run_run(args) -> int:
         budget.check(state_dir, items, state.usage, now)
         render.write(state_dir, state, now, items)
         if not args.dry_run:
-            try:
-                train.process_answers(cfg, items, state_dir, now)
-            except Exception as e:  # a failing train step must not stop the rest of the run
-                _log(state_dir, f"train answers failed: {type(e).__name__}: {_one_line(str(e))}")
             review.process(cfg, items, state_dir, now)  # never raises
             nudge.run(cfg, items, state_dir, now)  # never raises; only with server.nudge
             _page_step(state_dir, "read", lambda c, sd, *a: page.read_step(c, sd, *a), items, state, now)
+            try:  # after the page read and right before the triggers: an unclear answer must wake in this very run
+                train.process_answers(cfg, items, state_dir, now)
+            except Exception as e:  # a failing train step must not stop the rest of the run
+                _log(state_dir, f"train answers failed: {type(e).__name__}: {_one_line(str(e))}")
         triggers = wake.collect_triggers(cfg, items, state_dir, now, devops_client_for=devops_cli.wake_client_for)
         if args.dry_run:
             _log(state_dir, f"dry run: would raise {len(triggers)} triggers: {', '.join(triggers) or 'none'}")
