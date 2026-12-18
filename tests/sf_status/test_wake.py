@@ -416,3 +416,9 @@ def test_requested_row_without_start_file_asks_for_it_once(cfg, state, proj):
     assert "start-file:w1" not in run(cfg, [proj], state, T0 + timedelta(minutes=3))
     from sf_status.supervisor import TRIGGER_RE
     assert TRIGGER_RE.match("start-file:w1")
+
+
+def test_fast_forward_still_asks_for_a_missing_start_file(cfg, state, proj):
+    plan(proj, "| w1 | api | requested | now | b | - | - |")
+    wake.fast_forward(cfg, [proj], state, T0)
+    assert "start-file:w1" in run(cfg, [proj], state, T0 + timedelta(minutes=3))

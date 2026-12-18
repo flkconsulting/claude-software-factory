@@ -607,6 +607,7 @@ const GRUND = {
   parked: "der Supervisor nach mehreren Versuchen nicht weiterkam", question: "der Supervisor eine Frage dazu hat (siehe Fragen)",
   "start-file": "die Startdatei noch fehlt (der Supervisor schreibt sie)", memory: "gerade zu wenig Arbeitsspeicher frei ist",
   slot: "alle Pl\u00e4tze f\u00fcr Str\u00e4nge belegt sind", woken: "der Supervisor gerade pr\u00fcft und startet",
+  checked: "der Supervisor die Zeile gepr\u00fcft, aber noch nicht gestartet hat (n\u00e4chste Pr\u00fcfung sp\u00e4testens in 3 Stunden)",
   condition: "die Startbedingung noch nicht erf\u00fcllt ist", "no-row": "die Zeile nicht mehr im Wellenplan steht" };
 function freigabeStand(a) {
   if (a.result === "started") return "Freigegeben und gestartet.";
@@ -623,7 +624,7 @@ function zeichneFreigaben() {
     d.append(el("span", "wer", (a.short || a.docId) + (a.strand ? " · " + a.strand : "")));
     if (a.open !== true) { d.append(el("span", a.result === "waiting" ? "warum" : "gesendet", freigabeStand(a))); w.append(d); continue; }
     if (a.text) d.append(gliedere(a.text));
-    if (a.ready === false) d.append(el("span", "warum", "Noch nicht freigebbar: Die Startdatei fehlt, der Supervisor schreibt sie. Danach erscheint hier der Knopf."));
+    if (a.ready === false) d.append(el("span", "warum", "Noch nicht freigebbar: Die Startdatei fehlt. " + (a.supervised === false ? "Der Supervisor ist aus, bitte im Chat schreiben lassen." : "Der Supervisor schreibt sie, danach erscheint hier der Knopf.")));
     const merkId = "freigabe-" + String(a.docId).replace(/[^a-z0-9]/gi, "-");
     if (lokalGesendet.has(merkId + "@" + (a.since || "")) || (a.decision && aktuell(a.decision.at, a.since))) { d.append(el("span", "gesendet", "Gesendet – der Server gibt die Entscheidung weiter.")); w.append(d); continue; }
     if (!kannSchreiben()) { d.append(el("span", "hinweis", "Entscheiden kannst du hier, wenn du die Seite angemeldet bei claude.ai \u00f6ffnest.")); w.append(d); continue; }
@@ -666,7 +667,7 @@ function zeichneNachrichten() {
       else z.append(el("span", "warum", "Angekommen \u2013 der Supervisor antwortet hier."));
       d.append(z);
     }
-    if (m.message && aktuell(m.sent_at, m.since)) { d.append(el("span", "gesendet", "Gesendet: \u201e" + m.message + "\u201c \u2013 der Server holt sie beim n\u00e4chsten Durchgang.")); w.append(d); continue; }
+    if (m.message && m.sent_at !== m.handled) { d.append(el("span", "gesendet", "Gesendet: \u201e" + m.message + "\u201c \u2013 der Server holt sie beim n\u00e4chsten Durchgang.")); w.append(d); continue; }
     if (!kannSchreiben()) { d.append(el("span", "warum", "Schreiben kannst du hier, wenn du die Seite angemeldet bei claude.ai \u00f6ffnest.")); w.append(d); continue; }
     const box = el("div", "antwort"), id = "nachricht-" + String(m.docId).replace(/[^a-z0-9]/gi, "-");
     const lab = el("label", null, "Deine Nachricht"); lab.htmlFor = id;
@@ -676,9 +677,7 @@ function zeichneNachrichten() {
     b.addEventListener("click", async () => {
       const text = ta.value.trim(); if (!text) { ta.focus(); return; }
       b.disabled = true;
-      // nie aelter als die letzte uebernommene Nachricht, sonst gaelte sie bei nachgehender Uhr als erledigt
-      const jetzt = Math.max(Date.now(), (Date.parse(m.since) || 0) + 1000);
-      try { await dbRef.doc("messages/" + m.docId).update({ message: text, sent_at: new Date(jetzt).toISOString() }); merke(id, null); }
+      try { await dbRef.doc("messages/" + m.docId).update({ message: text, sent_at: new Date().toISOString() }); merke(id, null); }
       catch { b.disabled = false; b.textContent = "Nicht gesendet \u2013 erneut senden"; }
     });
     const kn = el("div", "knoepfe"); kn.append(b); box.append(lab, ta, kn); d.append(box); w.append(d);

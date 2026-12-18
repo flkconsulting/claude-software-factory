@@ -4,6 +4,7 @@
 Only a planning repository of its own (never the code repository), only its checked-out branch, only a
 fast-forward, only commits made by sf-status itself, never with force. The pre-push hook (gitleaks) runs as usual.
 """
+import re
 from datetime import datetime
 from pathlib import Path
 
@@ -29,6 +30,17 @@ def _common_dir(folder: Path) -> Path | None:
     return (Path(folder) / out).resolve() if out else None
 
 
+def _same_repository(a: Path, b: Path) -> bool:
+    """Two clones of one repository: same origin or a common first commit."""
+    def origin(folder: Path) -> str:
+        url = (_out(folder, "remote", "get-url", "origin") or "").lower().rstrip("/").removesuffix(".git")
+        return re.sub(r"^(?:[a-z+]+://)?(?:[^@/]*@)?([^:/]+)[:/]+", r"\1/", url)
+
+    def roots(folder: Path) -> set[str]:
+        return set((_out(folder, "rev-list", "--max-parents=0", "HEAD") or "").split())
+    return bool(origin(a) and origin(a) == origin(b)) or bool(roots(a) & roots(b))
+
+
 def check(project: Project) -> str | None:
     """Why this project must not push its planning repository; None if it may."""
     folder = _folder(project)
@@ -37,6 +49,8 @@ def check(project: Project) -> str | None:
         return "the wave plan is not in a readable git repository"
     if code is None or plan == code:
         return "the wave plan lies in the code repository; only a planning repository of its own is pushed"
+    if _same_repository(folder, Path(project.folder)):
+        return "the planning repository is a clone of the code repository"
     if not _out(folder, "symbolic-ref", "--short", "HEAD"):
         return "the planning repository has no branch checked out"
     if not _out(folder, "remote", "get-url", "origin"):
@@ -64,6 +78,9 @@ def _fetch(folder: Path, branch: str) -> bool:
 def _push(project: Project) -> str | None:
     """None: nothing to push or pushed; else the reason."""
     folder = _folder(project)
+    waiting = _out(folder, "log", "--format=%ae", "HEAD", "--not", "--remotes=origin")
+    if waiting is not None and AUTHOR not in waiting.splitlines():
+        return None  # no approval waits
     branch = _out(folder, "symbolic-ref", "--short", "HEAD")
     if not branch:
         return "no branch checked out"

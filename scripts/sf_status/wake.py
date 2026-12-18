@@ -338,6 +338,7 @@ def fast_forward(cfg: ServerConfig, projects: list[Project], state_dir: Path, no
     triggers = collect_triggers(cfg, projects, state_dir, now)
     pending = dict(triggers.pending)
     pending["last_safety"] = _stamp(now)
+    pending["file_asked"] = {}  # a requested row without a start file must still ask for it
     if triggers.train_marks:
         train.save_marker(state_dir, triggers.train_marks)
     _commit_devops(Path(state_dir), triggers)

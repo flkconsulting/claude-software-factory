@@ -155,7 +155,7 @@ def test_invoke_failures_return_none(monkeypatch, tmp_path, outcome):
 def test_invoke_success_and_denials(monkeypatch, tmp_path):
     out = _stream({"structured_output": {"result": "ok", "written": 2}, "permission_denials": [{}, {}]})
     res, seen = _run_with(monkeypatch, tmp_path, _Proc(out))
-    assert res == Result({"result": "ok", "written": 2}, 2, None, [])
+    assert res == Result({"result": "ok", "written": 2}, 2, None, [], {})
     assert seen["argv"][seen["argv"].index("--output-format") + 1] == "stream-json" and "--verbose" in seen["argv"]
     assert seen["input"] == "p" and seen["timeout"] == 120 and seen["env"]["CLAUDE_CODE_ARTIFACT"] == "1"
     assert (tmp_path / "page").is_dir() and seen["cwd"] == str(tmp_path / "page")
@@ -178,7 +178,7 @@ def test_invoke_unsafe_read_file_never_starts_claude(monkeypatch, tmp_path):
 def test_invoke_failure_keeps_denied_count(monkeypatch, tmp_path):
     out = _stream({"is_error": True, "permission_denials": [{}]})
     res, _ = _run_with(monkeypatch, tmp_path, _Proc(out))
-    assert res == Result(None, 1)
+    assert res == Result(None, 1, writes=[], listed={})
 
 
 def test_invoke_reports_plan_usage(monkeypatch, tmp_path):

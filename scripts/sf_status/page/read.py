@@ -19,7 +19,7 @@ from .. import cli, events
 from ..projects import Project
 from . import claude, target as target_mod
 from .config import PageConfig, page_dir
-from .write import FAIL_LIMIT, PAUSE, _num, _save, load_state, notify
+from .write import FAIL_LIMIT, PAUSE, _num, _same, _save, load_state, notify
 
 COLLECTIONS = ["questions", "tasks", "notices", "reviews", "approvals", "messages"]
 HIT_MINUTES = 5
@@ -29,6 +29,7 @@ REJECT_MAX = 1000
 MESSAGE_MAX = 1500
 RETRY_NOTICE = 3  # tries until the notice; the action is tried on until RETRY_MAX
 RETRY_MAX = 20
+SAME_MESSAGE_MINUTES = 2
 ANSWER_BYTES = 3500  # an answer may carry a whole recommendation; the rest of its event line stays well below 500 bytes
 LINE_BYTES = 3000  # an event line may hold 4000 bytes in all; counted on the JSON-escaped text
 NOTICE_TITLE = "Antworten von der Seite kommen nicht an"
@@ -43,6 +44,7 @@ class Action:
     key: str
     argv: list[str]
     value: str
+    sent_at: str = ""  # messages only
 
 
 def clean_text(text: str, limit: int, max_bytes: int = LINE_BYTES) -> str:
@@ -99,8 +101,6 @@ def _stamp(kind: str, fields: dict):
         return fields.get("answered_at")
     if kind == "task":
         return fields.get("done_at")
-    if kind == "message":
-        return fields.get("sent_at")
     if kind == "approval" and isinstance(fields.get("decision"), dict):
         return fields["decision"].get("at")
     return None
@@ -117,7 +117,7 @@ def _action(path: str, kind: str, project: str, key: str, extra: dict, fields: d
             return ["answer", "--project", project, "--id", key, *src, *_positional(text)], text
     elif kind == "message":
         text = _text(fields.get("message"), MESSAGE_MAX)
-        if text:
+        if text and _moment(fields.get("sent_at")) and fields["sent_at"] != extra.get("handled"):
             return ["note", "--project", project, "--strand", "page", "--to", "supervisor", *src, *_positional(text)], text
     elif kind == "task":
         if fields.get("done") is True and extra.get("strand"):
@@ -173,8 +173,48 @@ def parse(entries: list, index: dict) -> tuple[list[Action], int]:
             continue
         argv, value = made
         digest = hashlib.sha256(value.encode("utf-8")).hexdigest()[:12]
+        if kind == "message":  # its own time is the key: `since` moves with every recorded note
+            actions.append(Action(f"{path}|{fields['sent_at']}|{digest}", argv, value, fields["sent_at"]))
+            continue
         actions.append(Action(f"{path}|{extra.get('since', '')}|{digest}", argv, value))
     return actions, dropped
+
+
+def drop_invented(entries: list, st: dict) -> list:
+    """Entries without the page fields the write model invented (see write._note_invented). An entry that differs
+    from them was changed by the human since: it counts, and the quarantine ends."""
+    tainted = st.get("tainted") if isinstance(st.get("tainted"), dict) else {}
+    out = []
+    for entry in entries:
+        path = entry.get("path") if isinstance(entry, dict) else None
+        fields = entry.get("fields") if isinstance(entry, dict) else None
+        if not isinstance(path, str) or path not in tainted or not isinstance(fields, dict):
+            out.append(entry)
+            continue
+        mine = {k: v for k, v in fields.items() if k in target_mod.PAGE_FIELDS}
+        if all(k in tainted[path]["fields"] and _same(tainted[path]["fields"][k], v) for k, v in mine.items()):
+            tainted[path]["confirmed"] = True
+            out.append({**entry, "fields": {k: v for k, v in fields.items() if k not in target_mod.PAGE_FIELDS}})
+        else:
+            del tainted[path]
+            out.append(entry)
+    return out
+
+
+def _repeated(st: dict, action: Action) -> bool:
+    """The same message again because the read run miscopied its time by a little."""
+    last = (st.get("mailbox") or {}).get(action.key.split("|")[0])
+    if not isinstance(last, dict) or last.get("text") != action.key.rsplit("|", 1)[1]:
+        return False
+    a, b = _moment(last.get("sent_at")), _moment(action.sent_at)
+    return a is not None and b is not None and abs(a - b) < timedelta(minutes=SAME_MESSAGE_MINUTES)
+
+
+def _handled(st: dict, action: Action) -> None:
+    """Remember the time of a taken message: the page frees its field when `handled` equals its own `sent_at`."""
+    if action.sent_at:
+        path, _, digest = action.key.split("|")
+        st.setdefault("mailbox", {})[path] = {"sent_at": action.sent_at, "text": digest}
 
 
 def heal(entries: list, st: dict) -> int:
@@ -276,6 +316,7 @@ def _read(cfg: PageConfig, state_dir: Path, items: list[Project], state, now: da
         return result
     st.pop("read_fail", None)
     st.pop("read_pause_until", None)
+    entries = drop_invented(entries, st)
     healed = heal(entries, st)
     index = target_mod.build(state_dir, items, state, now).index
     actions, dropped = parse(entries, index)
@@ -290,6 +331,11 @@ def _read(cfg: PageConfig, state_dir: Path, items: list[Project], state, now: da
             continue
         if only_mark:
             seen[action.key] = "baseline"
+            _handled(st, action)
+            continue
+        if action.sent_at and _repeated(st, action):
+            seen[action.key] = "repeated"
+            _handled(st, action)
             continue
         rc = _record(state_dir, action)
         if rc == RETRY:  # for example an approval while the wave plan has local changes: must not get lost
@@ -303,6 +349,7 @@ def _read(cfg: PageConfig, state_dir: Path, items: list[Project], state, now: da
                 continue
             rc = 2
         seen[action.key] = "rejected" if rc == 2 else "done"
+        _handled(st, action)
         if rc == 2:  # the page already says "angekommen": say loudly that it was not taken
             notify(state_dir, items, REFUSED_TITLE,
                    f"{action.argv[0]} {action.key.split('|')[0]}: sf-status hat die Angabe abgewiesen; "

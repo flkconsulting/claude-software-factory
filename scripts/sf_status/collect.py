@@ -72,6 +72,7 @@ class State:
     board: list[dict] = field(default_factory=list)  # per project: latest note, quota, tomorrow lines
     info: list[dict] = field(default_factory=list)  # ignored and nudge events of the last 24 h, newest first
     reviews: list[dict] = field(default_factory=list)  # open image review rounds, one per strand
+    supervisor_on: bool = True  # server.supervisor of the settings
     approvals: list[dict] = field(default_factory=list)  # open approvals of wave-plan rows (approvals.open_approvals)
     hosts: list[dict] = field(default_factory=list)  # memory and brake per host; empty without workbenches
     machines: dict | None = None  # machines.build: memory, load and strand rows per host (also machines.json)
@@ -628,6 +629,7 @@ def collect(cfg: ServerConfig, projects: list[Project], now: float,
     result.local = sorted(local, key=lambda r: str(r["since"]))
     result.tickets = overviews
     result.reviews = sorted(reviews, key=lambda r: (str(r['since']), str(r['strand'])))
+    result.supervisor_on = cfg.supervisor
     result.approvals = sorted(approvals, key=lambda a: (str(a["since"]), str(a["project"]), str(a["short"])))
     result.notices = shown_notices(all_events, cutoff)
     result.board = [b for p in projects if (b := board_entry(p.name, sort_events(

@@ -1,5 +1,5 @@
 import subprocess
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -211,8 +211,8 @@ def test_train_rows_need_no_start_file_before_the_approval(project_repo, state):
         "b": "missing", "zug-1-0": ""}
 
 
-def outcome(project, state):
-    return approvals.outcome(state, project, evs(state), evs(state, "approval")[-1])
+def outcome(project, state, now=NOW, on=True):
+    return approvals.outcome(state, project, evs(state), evs(state, "approval")[-1], now, on)
 
 
 def test_outcome_names_the_reason_until_the_strand_starts(project_repo, state):
@@ -247,3 +247,25 @@ def test_outcome_rejected(project_repo, state):
     project, _ = project_repo
     approvals.reject(state, project, "b", "no", "human", "page", NOW)
     assert outcome(project, state)["result"] == "rejected"
+
+
+def test_old_start_of_the_same_short_is_not_started(project_repo, state):
+    project, _ = project_repo
+    events.append(state, "proj-a", {"kind": "start", "strand": "a", "topic": "t", "text": "x"}, NOW - timedelta(days=5))
+    approvals.grant(state, project, "a", "human", "page", NOW)
+    assert outcome(project, state)["result"] == "waiting"
+    events.append(state, "proj-a", {"kind": "report", "strand": "a", "state": "running", "text": "x"}, NOW)
+    assert outcome(project, state)["result"] == "started"
+
+
+def test_outcome_checked_supervisor_off_and_reopened_trigger(project_repo, state):
+    project, repo = project_repo
+    plan(repo).write_text(PLAN.replace("| no | later |", "| requested | now |"))
+    git(repo, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-am", "x")
+    approvals.grant(state, project, "a", "human", "page", NOW)
+    assert outcome(project, state)["reason"] == "woken"
+    assert outcome(project, state, NOW + timedelta(minutes=11))["reason"] == "checked"
+    assert outcome(project, state, on=False)["reason"] == "supervisor-off"
+    both = [{"id": "approved:a"}]
+    events.save_json(state / "supervisor" / "triggers.json", {"open": both, "parked": both})
+    assert outcome(project, state)["reason"] == "woken"

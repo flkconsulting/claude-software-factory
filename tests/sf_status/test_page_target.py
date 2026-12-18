@@ -70,7 +70,8 @@ def test_paths_follow_the_schema(filled, items):
     assert t.docs["strands/proj-a-s1"]["waiting_for"] == ["human", "heavy-run"]
     assert "usd" not in t.docs["strands/proj-a-s1"] and t.volatile["strands/proj-a-s1"] == {"usd": 1.0}
     assert t.docs["approvals/proj-a-b2"] == {"project": "proj-a", "short": "b2", "strand": "s1", "text": "ok?",
-                                             "open": True, "since": "2026-11-29T11:00:00Z", "ready": False}
+                                             "open": True, "since": "2026-11-29T11:00:00Z", "ready": False,
+                                             "supervised": False}
 
 
 def test_closed_item_written_open_false(filled, items):

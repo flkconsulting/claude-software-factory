@@ -29,7 +29,7 @@ MACHINE_THROTTLE_S = 360  # board/machines follows a coarse change at most this 
 
 # what belongs to one page; a new slug starts without it (`seen` stays, `page baseline` covers a page with answers)
 SLUG_BOUND = ("written", "written_hash", "assets", "write_fail", "pause_until", "read_fail", "read_pause_until",
-              "machine_trigger", "machine_write")
+              "machine_trigger", "machine_write", "tainted", "miscopied", "absent", "mailbox")
 
 
 def state_path(state_dir: Path) -> Path:
@@ -111,10 +111,17 @@ def _group_ok(res: claude.Result, group: list[dict]) -> tuple[bool, str]:
     return True, ""
 
 
+_TYPO = str.maketrans({"\u201e": '"', "\u201c": '"', "\u201d": '"', "\u00ab": '"', "\u00bb": '"', "\u2018": "'", "\u2019": "'",
+                       "\u201a": "'", "\u2013": "-", "\u2014": "-", "\u00a0": " ", "\u202f": " "})
+
+
 def _same(a, b) -> bool:
-    """Equal JSON values; true and 1 differ, 5 and 5.0 do not."""
+    """Equal JSON values; true and 1 differ, 5 and 5.0 do not. Quotes, dashes and spaces of another kind count as
+    equal: the model swaps them again and again, and the text stays readable."""
     if isinstance(a, bool) or isinstance(b, bool):
         return a is b
+    if isinstance(a, str) and isinstance(b, str):
+        return a.translate(_TYPO) == b.translate(_TYPO)
     if isinstance(a, dict):
         return isinstance(b, dict) and a.keys() == b.keys() and all(_same(a[k], b[k]) for k in a)
     if isinstance(a, list):
@@ -122,65 +129,124 @@ def _same(a, b) -> bool:
     return a == b
 
 
-def _wrong(group: list[dict], writes: list[dict] | None, docs: dict[str, dict]) -> tuple[list[str], list[str]]:
-    """(paths whose sent data differs from the order, paths that got a page field) of one inline write.
+def _page_part(data) -> dict:
+    return {k: v for k, v in data.items() if k in target_mod.PAGE_FIELDS} if isinstance(data, dict) else {}
+
+
+def _note_invented(state_dir: Path, st: dict, res: claude.Result) -> None:
+    """Quarantine page fields (answer, decision, ...) that the write model invented, on any document, in any run,
+    also a failed one: st["tainted"][path] = the page fields the document now holds. The read step ignores exactly
+    these values. Repeating what the human had written (the run saw it in db_list) is no invention."""
+    listed = res.listed or {}
+    tainted = st.setdefault("tainted", {})
+    found = False
+    for w in res.writes or []:
+        path, mine = w.get("path"), _page_part(w.get("data"))
+        if not isinstance(path, str) or w.get("op") == "delete" or not mine:
+            continue
+        before = _page_part(listed.get(path))
+        if all(k in before and _same(before[k], v) for k, v in mine.items()):
+            continue
+        base = {} if w.get("op") == "set" else before
+        tainted[path] = {"fields": {**base, **mine}, "before": before}
+        found = True
+        claude.log_call(state_dir, "verify", False, f"page field invented by the write run: {path}", 0)
+    if found:
+        _save(state_dir, st)  # must survive a crash: the next read depends on it
+
+
+def _clean_invented(cfg: PageConfig, state_dir: Path, items: list[Project], st: dict, docs: dict, now: datetime) -> None:
+    """Take invented page fields off the page again. Only after a read run has seen them unchanged ("confirmed"),
+    so that an answer given in the meantime is not wiped; cleared only when the real call shows the removal."""
+    tainted = st.get("tainted") if isinstance(st.get("tainted"), dict) else {}
+    todo = sorted(p for p, x in tainted.items() if x.get("confirmed"))[:GROUP_MAX]
+    if not todo:
+        return
+    group = []
+    for path in todo:
+        x = tainted[path]
+        if path in docs:
+            data = {k: x["before"].get(k, {"__delete__": True}) for k in x["fields"]}
+            group.append({"op": "merge", "path": path, "data": data})
+        else:
+            group.append({"op": "delete", "path": path})  # a document the server never ordered
+    for part in _chunks(group):
+        data = {"collections": sorted({o["path"].split("/", 1)[0] for o in part}), "ops": part}
+        res = _call(cfg, state_dir, "write", data, claude.SCHEMA_WRITE, len(part))
+        sent = {w.get("path"): w for w in res.writes or []}
+        listed = res.listed or {}
+        for o in part:
+            path = o["path"]
+            w = sent.get(path)
+            gone = o["op"] == "delete" and _group_ok(res, part)[0] and res.listed is not None and path not in listed
+            done = w is not None and w.get("op") == o["op"] and (o["op"] == "delete" or _same(o["data"], w.get("data")))
+            if not (gone or done):
+                continue
+            now_there = _page_part(listed.get(path))
+            if o["op"] == "merge" and not _same(now_there, tainted[path]["fields"]):
+                notify(state_dir, items, "Angabe auf der Seite bitte wiederholen",
+                       f"{path}: Eine fehlerhafte Angabe wurde entfernt, dabei kann eine gerade gesendete Antwort "
+                       "verloren gegangen sein. Bitte auf der Seite nachsehen.", now)
+            del tainted[path]
+    _save(state_dir, st)
+
+
+def _wrong(group: list[dict], writes: list[dict] | None, docs: dict[str, dict]) -> list[str]:
+    """Paths whose sent data differs from the order of one inline write.
 
     board/* is left out: it is rewritten with every heartbeat and the model often miscopies its long lists.
-    A repeated `open` is fine when it has the right value."""
+    Page fields are judged by _note_invented. A repeated `open` is fine when it has the right value."""
     if writes is None:
-        return [], []
+        return []
     sent = {w.get("path"): w.get("data") for w in writes if w.get("op") != "delete"}
-    wrong, tainted = [], []
+    gone = {w.get("path") for w in writes if w.get("op") == "delete"}
+    wrong = []
     for o in group:
         path = o["path"]
         if o["op"] == "delete" or path.startswith("board/"):
             continue
         data = sent.get(path)
-        if not isinstance(data, dict):
+        if not isinstance(data, dict) or path in gone:
             wrong.append(path)
             continue
-        if data.keys() & target_mod.PAGE_FIELDS:
-            tainted.append(path)
+        data = {k: v for k, v in data.items() if k not in target_mod.PAGE_FIELDS}
         want = claude.strip_markers(o["data"])
         if "open" in data and "open" not in want and "open" in docs.get(path, {}):
             want = {**want, "open": docs[path]["open"]}
         if not _same(want, data):
             wrong.append(path)
-    return wrong, tainted
+    return wrong
 
 
-def _send(cfg: PageConfig, state_dir: Path, group: list[dict], docs: dict[str, dict]) -> tuple[bool, str]:
-    """Write one group and compare the real call with the order; differing documents are sent again."""
+def _send(cfg: PageConfig, state_dir: Path, group: list[dict], docs: dict[str, dict],
+          st: dict) -> tuple[bool, str, list[str]]:
+    """(ok, reason, paths that stayed wrong) of one group. The real call is compared with the order; differing
+    documents are sent again whole, up to REPAIR_MAX times. What stays wrong does not stop the other documents."""
     if cfg.write_via == "files" and group[0]["op"] != "delete":
-        return _send_files(cfg, state_dir, group)
+        return (*_send_files(cfg, state_dir, group), [])
     retried = False
     repairs = 0
     while True:
         data = {"collections": sorted({o["path"].split("/", 1)[0] for o in group}), "ops": group}
         res = _call(cfg, state_dir, "write", data, claude.SCHEMA_WRITE, len(group))
+        _note_invented(state_dir, st, res)
         ok, reason = _group_ok(res, group)
         if not ok:
             if retried or "version_mismatch" not in reason:
-                return ok, reason
+                return ok, reason, []
             retried = True
             continue
-        wrong, tainted = _wrong(group, res.writes, docs)
-        if not wrong and not tainted:
-            return True, ""
-        names = ", ".join(sorted({*wrong, *tainted}))
-        claude.log_call(state_dir, "verify", False, f"written differently than ordered: {names}", 0)
-        if tainted:  # an invented answer or decision must never be read back as the human's
-            drop = [{"op": "delete", "path": p} for p in tainted]
-            done, why = _send(cfg, state_dir, drop, docs)
-            if not done:
-                return False, f"page field written by the model and not removed: {', '.join(tainted)} ({why})"
+        wrong = _wrong(group, res.writes, docs)
+        if not wrong:
+            return True, "", []
+        claude.log_call(state_dir, "verify", False, f"written differently than ordered: {', '.join(wrong)}", 0)
         if repairs == REPAIR_MAX:
-            return False, f"written differently than ordered: {names}"
+            return True, "", wrong
         repairs += 1
         # whole documents: the wrong write may have changed any field, `open` included
         group = [{**o, "data": {**o["data"], **{k: v for k, v in docs.get(o["path"], {}).items()
                                                 if k not in target_mod.PAGE_FIELDS}}}
-                 for o in group if o["path"] in wrong or o["path"] in tainted]
+                 for o in group if o["path"] in wrong]
 
 
 def _send_files(cfg: PageConfig, state_dir: Path, group: list[dict]) -> tuple[bool, str]:
@@ -311,7 +377,15 @@ def run(cfg: PageConfig, state_dir: Path, items: list[Project], state, now: date
     t = target_mod.build(state_dir, items, state, now)
     written = st.get("written") if isinstance(st.get("written"), dict) else {}
     ts = now.timestamp()
-    changed = t.hash != st.get("written_hash")
+    miscopied = {p: x for p, x in (st["miscopied"] if isinstance(st.get("miscopied"), dict) else {}).items()
+                 if p in t.docs and isinstance(x, dict) and x.get("hash") == target_mod.hash_of(t.docs[p])}
+
+    def held() -> set[str]:
+        """Documents that stayed miscopied with this very content: left alone for PAUSE, then tried again."""
+        return {p for p, x in miscopied.items() if ts < _num(x.get("until")) and p in t.docs
+                and x["hash"] == target_mod.hash_of(t.docs[p])}
+
+    changed = t.hash != st.get("written_hash") or any(ts >= _num(x.get("until")) for x in miscopied.values())
     due = ts - _num(st.get("last_write")) >= cfg.write_minutes * 60
     machine_due = bool(t.trigger) and t.trigger != st.get("machine_trigger") \
         and ts - _num(st.get("machine_write")) >= MACHINE_THROTTLE_S
@@ -323,31 +397,45 @@ def run(cfg: PageConfig, state_dir: Path, items: list[Project], state, now: date
         return f"would write: {len(target_mod.ops(to_set, to_del, written))} ops ({'heartbeat' if heartbeat else 'delta' if written else 'full'})"
     if ts < _num(st.get("pause_until")):
         return "page write: pause"
+    _clean_invented(cfg, state_dir, items, st, t.docs, now)
     if not changed and not due and not machine_due:
         return "page write: current"
     if changed:
         _upload(cfg, state_dir, items, t, st)
         _save(state_dir, st)  # the rebuild reads the asset ids from state.json
         t = target_mod.build(state_dir, items, state, now)
-        changed = t.hash != st.get("written_hash")
+        changed = t.hash != st.get("written_hash") or any(ts >= _num(x.get("until")) for x in miscopied.values())
         heartbeat = not changed
     to_set, to_del = target_mod.delta(t, written, heartbeat)
+    skipped = held()
+    to_set = {p: d for p, d in to_set.items() if p not in skipped}
     all_ops = target_mod.ops(to_set, to_del, written)
     kept = dict(written)
     result = ""
+    full = {p: target_mod._with_volatile(t, p) for p in t.docs}
     for group in _groups(all_ops):
-        ok, reason = _send(cfg, state_dir, group, {p: target_mod._with_volatile(t, p) for p in t.docs})
+        ok, reason, bad = _send(cfg, state_dir, group, full, st)
         if not ok:
             result = _fail(cfg, state_dir, items, st, t.hash, reason, now)
             break
+        for path in bad:
+            n = int(_num(miscopied.get(path, {}).get("n"))) + 1
+            miscopied[path] = {"hash": target_mod.hash_of(t.docs[path]), "n": n, "until": (now + PAUSE).timestamp()}
+            if n == FAIL_LIMIT:
+                notify(state_dir, items, "Eintrag auf der Seite fehlerhaft",
+                       f"{path} laesst sich nicht richtig auf die Seite schreiben; alles andere wird geschrieben.", now)
         for o in group:
+            if o["path"] in bad:
+                kept.pop(o["path"], None)
+                continue
+            miscopied.pop(o["path"], None)
             if o["op"] == "delete":
                 kept.pop(o["path"], None)
             elif not heartbeat:
                 kept[o["path"]] = t.docs[o["path"]]
     else:
         if not heartbeat:
-            kept = dict(t.docs)
+            kept = {p: d for p, d in t.docs.items() if p not in miscopied}
             st["written_hash"] = t.hash
         st["last_write"] = ts
         st["machine_trigger"] = t.trigger
@@ -355,6 +443,7 @@ def run(cfg: PageConfig, state_dir: Path, items: list[Project], state, now: date
         st.pop("write_fail", None)
         st.pop("pause_until", None)
         result = f"page write: {'heartbeat' if heartbeat else f'{len(all_ops)} ops (delta)'}"
+    st["miscopied"] = miscopied
     if not heartbeat:
         st["written"] = kept
     _save(state_dir, st)

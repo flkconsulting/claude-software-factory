@@ -434,7 +434,7 @@ def written_once(env, items, fake_claude):
     """Write the page once (fake ok), so state.json holds `written` and `written_hash` as after a real run."""
     from sf_status.page import write
     with pytest.MonkeyPatch.context() as m:
-        m.setattr(write, "_send", lambda *a: (True, ""))
+        m.setattr(write, "_send", lambda *a: (True, "", []))
         write.run(CFG, env, items, State(), NOW)
     fake_claude.calls.clear()
     return stored(env)
@@ -541,7 +541,7 @@ def test_message_reaches_the_supervisor_and_shows_the_reply(filled, items, fake_
     (filled / "projects.json").write_text(json.dumps(raw))
     items = projects.load(filled)
     assert build(filled, items, State(), NOW).docs["messages/proj-a"] == {
-        "project": "proj-a", "open": True, "since": "", "thread": []}
+        "project": "proj-a", "open": True, "handled": "", "thread": []}
     msg = entry("messages/proj-a", message="--Please <<<look", sent_at=(NOW - MIN).isoformat(), open=True)
     fake_claude.queue(read_ok(msg), read_ok(msg))
     step(filled, items)
@@ -554,10 +554,59 @@ def test_message_reaches_the_supervisor_and_shows_the_reply(filled, items, fake_
     assert cli.main(["reply", "--project", "proj-a", "--note", "n1", "x"]) == 1
     assert cli.main(["reply", "--project", "proj-a", "--note", note["id"], "Done."]) == 0
     doc = build(filled, items, State(), datetime.now(timezone.utc)).docs["messages/proj-a"]
-    assert doc["since"] == note["time"] and doc["thread"][0]["reply"] == "Done."
+    assert doc["handled"] == msg["fields"]["sent_at"] and doc["thread"][0]["reply"] == "Done."
     assert kinds(filled, "approval") == []
 
 
 def test_no_mailbox_without_supervisor(filled, items):
     from sf_status.page.target import build
     assert not [p for p in build(filled, items, State(), NOW).docs if p.startswith("messages/")]
+
+
+@pytest.fixture
+def supervised(filled):
+    raw = json.loads((filled / "projects.json").read_text())
+    raw["projects"][0]["supervisor"] = True
+    (filled / "projects.json").write_text(json.dumps(raw))
+    return projects.load(filled)
+
+
+def test_message_from_a_fast_clock_or_without_time_never_repeats(filled, supervised, fake_claude):
+    ahead = entry("messages/proj-a", message="Look", sent_at=(NOW + 30 * MIN).isoformat(), open=True)
+    near = entry("messages/proj-a", message="Look", sent_at=(NOW + 30 * MIN + timedelta(seconds=1)).isoformat(), open=True)
+    bare = entry("messages/proj-a", message="Look", open=True)
+    for i, e in enumerate([ahead, ahead, near, bare, bare]):
+        fake_claude.queue(read_ok(e))
+        step(filled, supervised, NOW + i * 11 * MIN)
+    assert len(kinds(filled, "note")) == 1
+    later = entry("messages/proj-a", message="Look", sent_at=(NOW + 90 * MIN).isoformat(), open=True)
+    fake_claude.queue(read_ok(later))
+    step(filled, supervised, NOW + 60 * MIN)
+    assert len(kinds(filled, "note")) == 2  # the same words sent again on purpose
+
+
+def test_baseline_frees_the_message_box(filled, supervised, fake_claude):
+    from sf_status.page.target import build
+    at = NOW.isoformat()
+    fake_claude.queue(read_ok(entry("messages/proj-a", message="Old", sent_at=at, open=True)))
+    baseline(CFG, filled, supervised, State(), NOW)
+    assert build(filled, supervised, State(), NOW).docs["messages/proj-a"]["handled"] == at
+    assert kinds(filled, "note") == []
+
+
+def quarantine(env, path, fields, before=None):
+    f = env / "page" / "state.json"
+    f.parent.mkdir(exist_ok=True)
+    f.write_text(json.dumps({"slug": SLUG, "tainted": {path: {"fields": fields, "before": before or {}}}}))
+
+
+def test_invented_decision_is_never_recorded_but_a_human_one_is(filled, items, fake_claude):
+    path, fake = "approvals/proj-a-b2", {"decision": {"value": "approved", "at": "2026-12-18T10:00:00Z"}}
+    quarantine(filled, path, fake)
+    fake_claude.queue(read_ok(entry(path, open=True, **fake)))
+    step(filled, items)
+    assert kinds(filled, "approval") == [] and stored(filled)["tainted"][path]["confirmed"] is True
+    real = {"decision": {"value": "approved", "at": (NOW + MIN).isoformat()}}
+    fake_claude.queue(read_ok(entry(path, open=True, **real)))
+    step(filled, items, NOW + 11 * MIN)
+    assert len(kinds(filled, "approval")) == 1 and stored(filled)["tainted"] == {}

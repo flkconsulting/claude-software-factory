@@ -80,7 +80,8 @@ class Result:
     structured: dict | None
     denied: int
     limits: dict | None = None  # plan usage reported by the run (see parse_stream)
-    writes: list | None = None  # entries of the write calls that succeeded (see parse_writes); None: unknown
+    writes: list | None = None  # entries of the write calls (see parse_writes); None: unknown
+    listed: dict | None = None  # documents the run saw before it wrote
 
 
 def read_rules(read_files) -> list[str]:
@@ -154,16 +155,20 @@ def invoke(prompt: str, *, mode: str, model: str, schema: dict, cwd: Path, read_
                            timeout=TIMEOUT[mode], cwd=str(cwd),
                            env={**os.environ, "CLAUDE_CODE_ARTIFACT": "1"})
         d, limits = parse_stream(r.stdout)
+        seen = parse_writes(r.stdout)
+    except subprocess.TimeoutExpired as e:  # it may have written before it was cut off
+        out = e.stdout.decode("utf-8", errors="replace") if isinstance(e.stdout, bytes) else e.stdout
+        return Result(None, 0, None, *parse_writes(out))
     except (OSError, subprocess.SubprocessError, ValueError):
         return Result(None, 0)
     if not isinstance(d, dict):
-        return Result(None, 0, limits)
+        return Result(None, 0, limits, *seen)
     pd = d.get("permission_denials")
     denied = len(pd) if isinstance(pd, list) else 0
     so = d.get("structured_output")
     if r.returncode != 0 or d.get("is_error") or not isinstance(so, dict):
-        return Result(None, denied, limits)
-    return Result(so, denied, limits, parse_writes(r.stdout))
+        return Result(None, denied, limits, *seen)
+    return Result(so, denied, limits, *seen)
 
 
 def _pct(window) -> float | None:
@@ -194,13 +199,7 @@ def parse_stream(stdout) -> tuple[dict | None, dict | None]:
     return result, limits or None
 
 
-def parse_writes(stdout) -> list[dict]:
-    """The entries really sent by successful db_write / db_write_files calls, in order, from stream-json output.
-
-    The model copies the data into the call by hand and reports "ok" even when it copied wrongly, so the call
-    itself is the only evidence of what was written."""
-    calls: dict[str, list] = {}
-    good: list[str] = []
+def _blocks(stdout):
     for line in (stdout or "").splitlines():
         try:
             d = json.loads(line)
@@ -208,21 +207,48 @@ def parse_writes(stdout) -> list[dict]:
             continue
         message = d.get("message") if isinstance(d, dict) else None
         content = message.get("content") if isinstance(message, dict) else None
-        for part in content if isinstance(content, list) else []:
-            if not isinstance(part, dict):
-                continue
-            if part.get("type") == "tool_use" and part.get("name") in (ARTIFACT + "db_write", ARTIFACT + "db_write_files"):
-                args = part.get("input")
-                entries = (args.get("ops") or args.get("files")) if isinstance(args, dict) else None
+        yield from (x for x in (content if isinstance(content, list) else []) if isinstance(x, dict))
+
+
+def parse_writes(stdout) -> tuple[list[dict], dict[str, dict]]:
+    """(entries sent by db_write / db_write_files, documents seen by db_list as {path: data}) from stream-json output.
+
+    The model copies the data into the call by hand and reports "ok" even when it copied wrongly, so the call
+    itself is the only evidence of what was written. Calls answered with an error are left out; a call without an
+    answer (the run was cut off) stays in, it may have written."""
+    calls: dict[str, list] = {}
+    lists: dict[str, str] = {}
+    listed: dict[str, dict] = {}
+    for part in _blocks(stdout):
+        kind, args = part.get("type"), part.get("input")
+        if kind == "tool_use" and isinstance(args, dict):
+            uid = str(part.get("id"))
+            if part.get("name") == ARTIFACT + "db_list":
+                lists[uid] = str(args.get("collection"))
+            elif part.get("name") in (ARTIFACT + "db_write", ARTIFACT + "db_write_files"):
+                entries = args.get("ops") or args.get("files")
                 if isinstance(entries, str):
                     try:
                         entries = json.loads(entries)
                     except ValueError:
                         entries = None
-                calls[str(part.get("id"))] = [e for e in entries if isinstance(e, dict)] if isinstance(entries, list) else []
-            elif part.get("type") == "tool_result" and not part.get("is_error") and str(part.get("tool_use_id")) in calls:
-                good.append(str(part["tool_use_id"]))
-    return [e for i in good for e in calls[i]]
+                calls[uid] = [e for e in entries if isinstance(e, dict)] if isinstance(entries, list) else []
+        elif kind == "tool_result":
+            uid = str(part.get("tool_use_id"))
+            if part.get("is_error"):
+                calls.pop(uid, None)
+            elif uid in lists:
+                content = part.get("content")
+                texts = [content] if isinstance(content, str) else [
+                    c.get("text") for c in content or [] if isinstance(c, dict)]
+                for line in "\n".join(x for x in texts if isinstance(x, str)).splitlines():
+                    try:
+                        d = json.loads(line)
+                    except ValueError:
+                        continue
+                    if isinstance(d, dict) and isinstance(d.get("id"), str) and isinstance(d.get("data"), dict):
+                        listed[f"{lists[uid]}/{d['id']}"] = d["data"]
+    return [e for entries in calls.values() for e in entries], listed
 
 
 def save_limits(state_dir: Path, limits: dict | None) -> None:

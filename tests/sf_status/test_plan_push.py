@@ -122,3 +122,18 @@ def test_switch_is_refused_for_the_code_repository_and_without_hook(setup):
     assert projects.update(state, "proj-a", {"push_plan": True}).push_plan is True
     inside = Project(name="proj-b", title="B", folder=project.folder, wave_plan="wave-plan.md")
     assert "code repository" in plan_push.check(inside)
+
+
+def test_clone_of_the_code_repository_is_refused(setup):
+    project, _, laptop, bare, _ = setup
+    hook(laptop)
+    twin = Project(name="proj-c", title="C", folder=str(laptop), wave_plan=project.wave_plan)
+    assert "clone of the code repository" in plan_push.check(twin)
+
+
+def test_detached_head_without_an_approval_gives_no_notice(setup):
+    project, plan, _, _, state = setup
+    git(plan, "checkout", "-q", "--detach")
+    for _ in range(6):
+        assert run(project, state) == []
+    assert events.read(state, "proj-a")[0] == []

@@ -1160,7 +1160,6 @@ def _run_run(args) -> int:
             review.process(cfg, items, state_dir, now)  # never raises
             nudge.run(cfg, items, state_dir, now)  # never raises; only with server.nudge
             _page_step(state_dir, "read", lambda c, sd, *a: page.read_step(c, sd, *a), items, state, now)
-            plan_push.run(items, state_dir, now, _log)  # never raises; after the answers of train and page
         triggers = wake.collect_triggers(cfg, items, state_dir, now, devops_client_for=devops_cli.wake_client_for)
         if args.dry_run:
             _log(state_dir, f"dry run: would raise {len(triggers)} triggers: {', '.join(triggers) or 'none'}")
@@ -1175,6 +1174,7 @@ def _run_run(args) -> int:
                 _log(state_dir, f"supervisor started, {open_count} triggers open")
             else:
                 _log(state_dir, f"supervisor not started, {open_count} triggers open")
+        plan_push.run(items, state_dir, now, _log)  # never raises; after the supervisor start: a dead remote takes time
         # last: a slow page write must not delay the supervisor start
         _page_step(state_dir, "write", lambda c, sd, *a: page.write_step(c, sd, *a), items, state, now)
     except Exception as e:
