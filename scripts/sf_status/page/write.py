@@ -377,6 +377,9 @@ def run(cfg: PageConfig, state_dir: Path, items: list[Project], state, now: date
     t = target_mod.build(state_dir, items, state, now)
     written = st.get("written") if isinstance(st.get("written"), dict) else {}
     ts = now.timestamp()
+    for p in st["miscopied"] if isinstance(st.get("miscopied"), dict) else ():
+        if p not in t.docs:
+            written = {**written, p: written.get(p, {})}  # it is on the page in some form: delete it like the others
     miscopied = {p: x for p, x in (st["miscopied"] if isinstance(st.get("miscopied"), dict) else {}).items()
                  if p in t.docs and isinstance(x, dict) and x.get("hash") == target_mod.hash_of(t.docs[p])}
 

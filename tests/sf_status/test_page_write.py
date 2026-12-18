@@ -1,6 +1,7 @@
 from pathlib import Path
 import hashlib
 import json
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -496,6 +497,31 @@ def test_lasting_mismatch_skips_only_that_document(state, items, copying):
     fake.changes.clear()
     run(CFG, state, items, make_state(), NOW + 100 * MIN)
     assert "questions/proj-a-s1-3" in stored(state)["written"] and stored(state)["miscopied"] == {}
+
+
+def write_target_build():
+    from sf_status.page import target
+    return target.build
+
+
+def test_miscopied_document_is_deleted_when_it_leaves_the_target(state, items, copying, monkeypatch):
+    add_question(state)
+
+    def broken(sent):
+        for o in sent:
+            if o["path"].startswith("questions/") and "data" in o:
+                o["data"]["question"] = "Other?"
+    fake = copying(*[broken] * 30)
+    run(CFG, state, items, make_state(), NOW)
+    real = write_target_build()
+
+    def without(*a):
+        t = real(*a)
+        docs = {p: d for p, d in t.docs.items() if not p.startswith("questions/")}
+        return replace(t, docs=docs, hash="other")
+    monkeypatch.setattr("sf_status.page.target.build", without)
+    run(CFG, state, items, make_state(), NOW + 3 * MIN)
+    assert [o["path"] for s in fake.sent for o in s[1] if o["op"] == "delete"] == ["questions/proj-a-s1-3"]
 
 
 def test_swapped_quotes_are_no_mismatch():
