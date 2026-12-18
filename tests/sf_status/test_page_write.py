@@ -658,3 +658,15 @@ def test_parse_writes_reads_the_listed_documents():
         json.dumps({"message": {"content": [{"type": "tool_result", "tool_use_id": "1",
                                              "content": [{"type": "text", "text": text}]}]}})])
     assert parse_writes(out) == ([], {"tasks/a": {"answer": "hi"}})
+
+
+def test_failed_upload_is_tried_again_without_another_change(state, items, fake_claude):
+    add_review(state)
+    fake_claude.queue(Result({"result": "error", "reason": "x"}, 0), ok(3))
+    run(CFG, state, items, make_state(), NOW)
+    n = len(fake_claude.calls)
+    assert run(CFG, state, items, make_state(), NOW + 3 * MIN) == "page write: current" and len(fake_claude.calls) == n
+    fake_claude.queue(Result({"result": "ok", "uploaded": [{"sha256": SHA, "opaque_id": "asset-1"}]}, 0), ok(2))
+    run(CFG, state, items, make_state(), NOW + 16 * MIN)
+    assert stored(state)["assets"] == {SHA: "asset-1"}
+    assert any(o["path"] == "reviews/proj-a-s1" for o in ops_of(fake_claude.calls[-1]))

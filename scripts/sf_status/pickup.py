@@ -4,13 +4,16 @@ The workbench is only read (`sf-status export` over ssh); it never writes to thi
 before the marker that remembers the offset, and duplicates (crash between the two, a reset after the event
 file there was truncated) are suppressed by the hash of the original event.
 """
+import hashlib
 import json
+import os
 import shlex
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import brake, effects, events, export
+from . import brake, effects, events, export, review
+from .collect import GONE_TITLE, STALL_TITLE
 from .config import ServerConfig, Workbench
 from .projects import SYSTEM_STRAND, Project, _log
 
@@ -107,6 +110,10 @@ def _write_events(state_dir: Path, project: str, host: str, data: dict, recent: 
         h = events.event_hash(e)  # of the original, before append_picked rewrites the project
         if h in known:
             continue
+        if e.get("kind") == "stall" or (e.get("kind") == "notice"
+                                        and str(e.get("title", "")).endswith((STALL_TITLE, GONE_TITLE))):
+            hashes.append(h)  # this server measures the strands there itself: one report per stall, not two
+            continue
         if e.get("kind") == "local_result":  # this server records results and closes the request there itself
             hashes.append(h)
             continue
@@ -117,6 +124,40 @@ def _write_events(state_dir: Path, project: str, host: str, data: dict, recent: 
             continue
         hashes.append(h)
     return hashes[-RECENT_MAX:]
+
+
+def _pull_images(wb: Workbench, project: str, state_dir: Path) -> None:
+    """Fetch the images of open review rounds asked for on the workbench: the event names them, the files stay there.
+    A failed copy is tried again by the next run; only a PNG with the hash of the event is kept."""
+    remote_dir = None
+    for e in events.read(state_dir, project)[0]:
+        if e.get("kind") != "review_request" or e.get("host") != wb.name or not events.valid_id(e.get("strand")):
+            continue
+        folder = review.round_dir(state_dir, project, e["strand"], e["round"])
+        if not any(r["strand"] == e["strand"] and r["round"] == e["round"]
+                   for r in review.open_reviews(events.read(state_dir, project)[0])):
+            continue
+        for image in e["images"]:
+            name = image.get("name")
+            if not (isinstance(name, str) and events.IMAGE_NAME_RE.fullmatch(name)) or (folder / name).exists():
+                continue
+            remote_dir = remote_dir or effects.remote_state_dir(wb)
+            if remote_dir is None:
+                return
+            folder.mkdir(parents=True, exist_ok=True)
+            part = folder / f"{name}.part"
+            try:
+                if not effects.scp_from(wb.ssh, f"{remote_dir}/reviews/{project}/{e['strand']}/{e['round']}/{name}", part):
+                    _log(state_dir, f"pickup {wb.name}: image {e['strand']}/{e['round']}/{name} not copied")
+                    return
+                data = part.read_bytes()
+                if (len(data) <= review.MAX_BYTES and data.startswith(review.PNG_MAGIC)
+                        and hashlib.sha256(data).hexdigest() == image.get("sha256")):
+                    os.replace(part, folder / name)
+                else:
+                    _log(state_dir, f"pickup {wb.name}: image {e['strand']}/{e['round']}/{name} differs from its event")
+            finally:
+                part.unlink(missing_ok=True)
 
 
 def _failed(wb: Workbench, project: Project, state_dir: Path, now: datetime, marker: dict) -> Snapshot:
@@ -167,6 +208,10 @@ def _pickup_one(wb: Workbench, project: Project, state_dir: Path, now: datetime,
     recent = _write_events(state_dir, project.name, host, data, recent, now)
     marker[host] = {"offset": data["offset"], "recent": recent, "fails": 0, "down": False, "version_noticed": False}
     recovered()
+    try:
+        _pull_images(wb, project.name, state_dir)
+    except Exception as e:  # images never make a good pickup fail
+        _log(state_dir, f"pickup {host}: images: {type(e).__name__}: {' '.join(str(e).split())[:200]}")
     mem = data["mem"]
     return Snapshot(
         host, ok=True, reachable=True,

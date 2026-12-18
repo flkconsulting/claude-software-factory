@@ -435,9 +435,8 @@ def test_watch_data_long_fields_cut():
     s.tasks[0]["why"] = "z" * 5000
     got = render.watch_data(s, NOW)
     q = got["questions"][0]
-    assert len(q["background"]) <= 1000 and len(q["recommendation"]) <= 1000 and len(q["question"]) <= 200
-    assert all(len(ln) <= 200 for ln in q["recommendation"].split("\n"))
-    assert "\n" in q["recommendation"]
+    assert q["recommendation"] == "\n".join(["y" * 500] * 5)  # taken over as the answer: never shortened
+    assert len(q["background"]) <= 1000 and len(q["question"]) <= 200
     assert len(got["tasks"][0]["why"]) <= 1000
 
 

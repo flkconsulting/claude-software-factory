@@ -275,6 +275,11 @@ def _fetch(cfg: PageConfig, state_dir: Path) -> tuple[list | None, str]:
     return so["entries"], ""
 
 
+def _name(action: Action) -> str:
+    """Document name for a notice title: two notices of one run must differ, a notice is told by time and title."""
+    return action.key.split("|")[0].split("/", 1)[-1][:60]
+
+
 def _record(state_dir: Path, action: Action) -> int:
     """Exit code of the command; RETRY when it failed for a reason that can pass (exit 1 without "ignored")."""
     err = io.StringIO()
@@ -341,7 +346,7 @@ def _read(cfg: PageConfig, state_dir: Path, items: list[Project], state, now: da
         if rc == RETRY:  # for example an approval while the wave plan has local changes: must not get lost
             tries = int(_num(retry.get(action.key))) + 1
             if tries == RETRY_NOTICE:
-                notify(state_dir, items, DELAYED_TITLE,
+                notify(state_dir, items, f"{DELAYED_TITLE}: {_name(action)}",
                        f"{action.argv[0]} {action.key.split('|')[0]}: noch nicht uebernommen, sf-status versucht es "
                        "weiter (Grund in page/calls.jsonl).", now)
             if tries < RETRY_MAX:
@@ -351,7 +356,7 @@ def _read(cfg: PageConfig, state_dir: Path, items: list[Project], state, now: da
         seen[action.key] = "rejected" if rc == 2 else "done"
         _handled(st, action)
         if rc == 2:  # the page already says "angekommen": say loudly that it was not taken
-            notify(state_dir, items, REFUSED_TITLE,
+            notify(state_dir, items, f"{REFUSED_TITLE}: {_name(action)}",
                    f"{action.argv[0]} {action.key.split('|')[0]}: sf-status hat die Angabe abgewiesen; "
                    "bitte im Terminal oder im Watcher erneut senden (Grund in page/calls.jsonl).", now)
         recorded += 1

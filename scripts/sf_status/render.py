@@ -440,9 +440,9 @@ def attention(state: State) -> dict:
 WATCH_FORMAT = 1
 WATCH_TEXT_MAX = 200
 WATCH_LONG_MAX = 1000
-# Questions on the phone page (own limits; watcher and strand tiles keep the ones above)
+# Questions on the phone page and recommendations in the watcher (the rest keeps the limits above)
 QUESTION_MAX = 1000
-QUESTION_LINE_MAX = 1000
+QUESTION_LINE_MAX = 3000  # a recommendation is taken over as the answer: a cut line would change it
 QUESTION_LONG_MAX = 3000
 
 
@@ -505,7 +505,7 @@ def watch_data(state: State, now: datetime, train_marker: dict | None = None,
                    "since": e.get("since")} for e in _dicts(state.local)],
         "questions": [{"project": q.get("project"), "id": q.get("id"), "strand": q.get("strand"),
                        "question": _line(q.get("question"), WATCH_TEXT_MAX),
-                       "background": _long(q.get("background")), "recommendation": _long(q.get("recommendation"))}
+                       "background": _long(q.get("background")), "recommendation": _long(q.get("recommendation"), QUESTION_LINE_MAX, QUESTION_LONG_MAX)}
                       for q in _dicts(state.questions)],
         "tasks": [{"project": t.get("project"), "id": t.get("id"), "strand": t.get("strand"),
                    "title": _line(t.get("title"), WATCH_TEXT_MAX), "why": _long(t.get("why")),

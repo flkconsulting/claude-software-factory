@@ -19,6 +19,7 @@ from .config import PageConfig, page_dir
 GROUP_MAX = 50
 COLLECTIONS_MAX = 3  # 3 db_list + 1 db_write + the answer = 5 of 6 turns, one left for a nextCursor page
 UPLOAD_MAX = 10
+UPLOAD_RETRY = timedelta(minutes=15)  # a failed image upload, when nothing else changes
 FAIL_LIMIT = 3
 REPAIR_MAX = 2  # repeats of a write whose data did not match the order
 PAUSE = timedelta(minutes=30)
@@ -29,7 +30,7 @@ MACHINE_THROTTLE_S = 360  # board/machines follows a coarse change at most this 
 
 # what belongs to one page; a new slug starts without it (`seen` stays, `page baseline` covers a page with answers)
 SLUG_BOUND = ("written", "written_hash", "assets", "write_fail", "pause_until", "read_fail", "read_pause_until",
-              "machine_trigger", "machine_write", "tainted", "miscopied", "absent", "mailbox")
+              "machine_trigger", "machine_write", "upload_next", "tainted", "miscopied", "absent", "mailbox")
 
 
 def state_path(state_dir: Path) -> Path:
@@ -401,14 +402,23 @@ def run(cfg: PageConfig, state_dir: Path, items: list[Project], state, now: date
     if ts < _num(st.get("pause_until")):
         return "page write: pause"
     _clean_invented(cfg, state_dir, items, st, t.docs, now)
-    if not changed and not due and not machine_due:
+    upload = changed
+    if not changed and ts >= _num(st.get("upload_next")):
+        upload = bool(_missing_images(state_dir, items, t, st.get("assets") or {}))
+        st["upload_next"] = (now + UPLOAD_RETRY).timestamp()
+    if not changed and not due and not machine_due and not upload:
+        _save(state_dir, st)
         return "page write: current"
-    if changed:
+    if upload:
         _upload(cfg, state_dir, items, t, st)
         _save(state_dir, st)  # the rebuild reads the asset ids from state.json
         t = target_mod.build(state_dir, items, state, now)
         changed = t.hash != st.get("written_hash") or any(ts >= _num(x.get("until")) for x in miscopied.values())
         heartbeat = not changed
+        st["upload_next"] = (now + UPLOAD_RETRY).timestamp()
+        if not changed and not due and not machine_due:  # the upload failed again
+            _save(state_dir, st)
+            return "page write: current"
     to_set, to_del = target_mod.delta(t, written, heartbeat)
     skipped = held()
     to_set = {p: d for p, d in to_set.items() if p not in skipped}

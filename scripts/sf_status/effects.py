@@ -135,6 +135,17 @@ def scp(target: str, local: Path, remote_path: str, timeout: int = 30) -> bool:
     return r.returncode == 0
 
 
+def scp_from(target: str, remote_path: str, local: Path, timeout: int = 30) -> bool:
+    """Copy one file of another server to `local`; False on any failure."""
+    argv = ["scp", *_SSH_OPTIONS, "--", f"{target}:{remote_path}", str(local)]
+    try:
+        r = subprocess.run(argv, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                           timeout=timeout, stdin=subprocess.DEVNULL)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return False
+    return r.returncode == 0
+
+
 def remote_tmux_sessions(target: str) -> list[tuple[str, str]] | None:
     """Like tmux_sessions() on another server; None if the server cannot be reached (no tmux server is [])."""
     r = ssh(target, "tmux list-panes -a -F '#{session_name}|#{pane_current_path}' 2>/dev/null || true")

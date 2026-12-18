@@ -416,7 +416,7 @@ def test_refused_page_action_raises_a_notice(filled, items, fake_claude, monkeyp
     step(filled, items)
     assert list(stored(filled)["seen"].values()) == ["rejected"]
     n = [e for e in kinds(filled, "notice") if e["strand"] == "server"]
-    assert len(n) == 1 and n[0]["level"] == "warning" and n[0]["title"] == "Antwort von der Seite abgewiesen"
+    assert len(n) == 1 and n[0]["level"] == "warning" and n[0]["title"] == "Antwort von der Seite abgewiesen: proj-a-s1-1"
     assert "questions/proj-a-s1-1" in n[0]["text"] and "yes" not in n[0]["text"]
 
 
@@ -515,7 +515,7 @@ def test_approval_is_retried_while_the_plan_is_dirty(filled, items, fake_claude)
         fake_claude.queue(read_ok(yes))
         step(filled, items, NOW + i * 11 * MIN)
     assert kinds(filled, "approval") == [] and stored(filled)["seen"] == {}
-    assert [e["title"] for e in kinds(filled, "notice")].count("Antwort von der Seite wartet") == 1
+    assert [e["title"] for e in kinds(filled, "notice")].count("Antwort von der Seite wartet: proj-a-b2") == 1
     f.write_text(PLAN)
     fake_claude.queue(read_ok(yes))
     step(filled, items, NOW + 40 * MIN)
@@ -531,7 +531,7 @@ def test_retry_ends_with_a_refusal(filled, items, fake_claude, monkeypatch):
         fake_claude.queue(read_ok(entry("questions/proj-a-s1-1", answer="yes")))
         step(filled, items, NOW + i * 11 * MIN)
     assert list(stored(filled)["seen"].values()) == ["rejected"]
-    assert "Antwort von der Seite abgewiesen" in [e["title"] for e in kinds(filled, "notice")]
+    assert "Antwort von der Seite abgewiesen: proj-a-s1-1" in [e["title"] for e in kinds(filled, "notice")]
 
 
 def test_message_reaches_the_supervisor_and_shows_the_reply(filled, items, fake_claude, monkeypatch):

@@ -321,6 +321,8 @@ def _run_dismiss(args) -> int:
                   + (f" with title {args.title!r}" if args.title else "") + f" in project {args.project!r}",
                   file=sys.stderr)
             return 1
+        if len({n.get("title") for n in hits}) == 1:
+            hits = hits[:1]  # one dismissal covers all notices of this time and title
         if len(hits) > 1:
             print(f"sf-status: {len(hits)} notices at {args.time!r}; add --title to pick one:", file=sys.stderr)
             for n in hits:

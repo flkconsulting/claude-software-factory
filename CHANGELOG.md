@@ -26,6 +26,11 @@ All notable changes to this project are documented in this file.
 - A strand whose tmux session vanished is reported also with a report file still `IN PROGRESS` and before its first report.
 - Follow-up 1 of a restarted strand is resent and reported like any other when it does not arrive.
 - Train: an unclear answer from the page wakes the supervisor in the same run; a version approved again after its train ended starts again.
+- Image reviews asked for on a workbench: the main server fetches the images, so page and Watcher can show them.
+- Phone page: a failed image upload is tried again after 15 minutes even if nothing else changes.
+- Watcher: the button that takes over the recommendation sends the whole recommendation, not the shortened display text.
+- Several refused or delayed page entries of one run give one notice each; notices with the same time and title can be dismissed.
+- A stalled workbench strand is reported once, not by both servers.
 
 ## [0.20.0]
 

@@ -263,3 +263,43 @@ def test_pickup_machine_wrong_type(fake_ssh, cfg2, items, tmp_path):
     serve(fake_ssh, answer(machine="x"))
     snap = run(cfg2, items, tmp_path)["server-b"]
     assert snap.ok is True and snap.machine is None
+
+
+def test_stall_measured_here_is_not_picked_up_twice(fake_ssh, cfg2, items, tmp_path):
+    stall = ev(1, kind="stall", session="proj-a-x", minutes=45)
+    stall.pop("state"), stall.pop("text")
+    note = ev(2, kind="notice", level="warning", title="x: possibly stalled")
+    other = ev(3, kind="notice", level="warning", title="x: look")
+    for n in (note, other):
+        n.pop("state")
+    serve(fake_ssh, answer(events=[stall, note, other], offset=9))
+    run(cfg2, items, tmp_path)
+    assert [e["title"] for e in stored(tmp_path, "notice")] == ["x: look"] and stored(tmp_path, "stall") == []
+
+
+def test_images_of_a_workbench_review_are_fetched(fake_ssh, cfg2, items, tmp_path, monkeypatch):
+    import hashlib
+
+    from sf_status import effects, review
+    png = b"\x89PNG\r\n\x1a\nabc"
+    req = {"kind": "review_request", "strand": "x", "round": 1, "title": "Look", "time": "2026-12-07T09:01:00Z",
+           "project": "proj-a", "images": [{"name": "01.png", "caption": "c", "sha256": hashlib.sha256(png).hexdigest()}]}
+    serve(fake_ssh, answer(events=[req], offset=9))
+    monkeypatch.setattr(effects, "remote_state_dir", lambda wb: "/home/user/state")
+    content, asked = [None, b"broken", png], []
+
+    def copy(target, remote_path, local, timeout=30):
+        asked.append(remote_path)
+        data = content.pop(0)
+        if data is not None:
+            Path(local).write_bytes(data)
+        return data is not None
+    monkeypatch.setattr(effects, "scp_from", copy)
+    for _ in range(2):  # a failed copy, then a damaged one
+        assert run(cfg2, items, tmp_path)["server-b"].ok
+        with pytest.raises(ValueError):
+            review.image_bytes(tmp_path, "proj-a", "x", 1, "01.png")
+    run(cfg2, items, tmp_path)
+    assert review.image_bytes(tmp_path, "proj-a", "x", 1, "01.png") == png
+    run(cfg2, items, tmp_path)
+    assert asked == ["/home/user/state/reviews/proj-a/x/1/01.png"] * 3
