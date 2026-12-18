@@ -5,7 +5,9 @@ ever becomes a notice (level warning, strand server); nothing here raises out of
 """
 from __future__ import annotations
 
-import hashlib
+import json
+import shutil
+import tempfile
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -18,6 +20,7 @@ GROUP_MAX = 50
 COLLECTIONS_MAX = 3  # 3 db_list + 1 db_write + the answer = 5 of 6 turns, one left for a nextCursor page
 UPLOAD_MAX = 10
 FAIL_LIMIT = 3
+REPAIR_MAX = 2  # repeats of a write whose data did not match the order
 PAUSE = timedelta(minutes=30)
 NOTICE_TITLE = "Seite nicht beschreibbar"
 NOTICE_TEXT_MAX = 300
@@ -108,14 +111,105 @@ def _group_ok(res: claude.Result, group: list[dict]) -> tuple[bool, str]:
     return True, ""
 
 
-def _send(cfg: PageConfig, state_dir: Path, group: list[dict]) -> tuple[bool, str]:
-    data = {"collections": sorted({o["path"].split("/", 1)[0] for o in group}), "ops": group}
-    for attempt in (1, 2):
+def _same(a, b) -> bool:
+    """Equal JSON values; true and 1 differ, 5 and 5.0 do not."""
+    if isinstance(a, bool) or isinstance(b, bool):
+        return a is b
+    if isinstance(a, dict):
+        return isinstance(b, dict) and a.keys() == b.keys() and all(_same(a[k], b[k]) for k in a)
+    if isinstance(a, list):
+        return isinstance(b, list) and len(a) == len(b) and all(map(_same, a, b))
+    return a == b
+
+
+def _wrong(group: list[dict], writes: list[dict] | None, docs: dict[str, dict]) -> tuple[list[str], list[str]]:
+    """(paths whose sent data differs from the order, paths that got a page field) of one inline write.
+
+    board/* is left out: it is rewritten with every heartbeat and the model often miscopies its long lists.
+    A repeated `open` is fine when it has the right value."""
+    if writes is None:
+        return [], []
+    sent = {w.get("path"): w.get("data") for w in writes if w.get("op") != "delete"}
+    wrong, tainted = [], []
+    for o in group:
+        path = o["path"]
+        if o["op"] == "delete" or path.startswith("board/"):
+            continue
+        data = sent.get(path)
+        if not isinstance(data, dict):
+            wrong.append(path)
+            continue
+        if data.keys() & target_mod.PAGE_FIELDS:
+            tainted.append(path)
+        want = claude.strip_markers(o["data"])
+        if "open" in data and "open" not in want and "open" in docs.get(path, {}):
+            want = {**want, "open": docs[path]["open"]}
+        if not _same(want, data):
+            wrong.append(path)
+    return wrong, tainted
+
+
+def _send(cfg: PageConfig, state_dir: Path, group: list[dict], docs: dict[str, dict]) -> tuple[bool, str]:
+    """Write one group and compare the real call with the order; differing documents are sent again."""
+    if cfg.write_via == "files" and group[0]["op"] != "delete":
+        return _send_files(cfg, state_dir, group)
+    retried = False
+    repairs = 0
+    while True:
+        data = {"collections": sorted({o["path"].split("/", 1)[0] for o in group}), "ops": group}
         res = _call(cfg, state_dir, "write", data, claude.SCHEMA_WRITE, len(group))
         ok, reason = _group_ok(res, group)
-        if ok or attempt == 2 or "version_mismatch" not in reason:
-            return ok, reason
-    return False, reason  # pragma: no cover
+        if not ok:
+            if retried or "version_mismatch" not in reason:
+                return ok, reason
+            retried = True
+            continue
+        wrong, tainted = _wrong(group, res.writes, docs)
+        if not wrong and not tainted:
+            return True, ""
+        names = ", ".join(sorted({*wrong, *tainted}))
+        claude.log_call(state_dir, "verify", False, f"written differently than ordered: {names}", 0)
+        if tainted:  # an invented answer or decision must never be read back as the human's
+            drop = [{"op": "delete", "path": p} for p in tainted]
+            done, why = _send(cfg, state_dir, drop, docs)
+            if not done:
+                return False, f"page field written by the model and not removed: {', '.join(tainted)} ({why})"
+        if repairs == REPAIR_MAX:
+            return False, f"written differently than ordered: {names}"
+        repairs += 1
+        # whole documents: the wrong write may have changed any field, `open` included
+        group = [{**o, "data": {**o["data"], **{k: v for k, v in docs.get(o["path"], {}).items()
+                                                if k not in target_mod.PAGE_FIELDS}}}
+                 for o in group if o["path"] in wrong or o["path"] in tainted]
+
+
+def _send_files(cfg: PageConfig, state_dir: Path, group: list[dict]) -> tuple[bool, str]:
+    """Write one group with db_write_files: the data goes from files, the model only passes the paths on."""
+    folder = Path(tempfile.mkdtemp(prefix="sf-page-"))
+    try:
+        files = []
+        for o in group:
+            file = folder / (o["path"].replace("/", "--") + ".json")
+            file.write_text(json.dumps(o["data"], sort_keys=True, ensure_ascii=False), encoding="utf-8")
+            files.append({"op": o["op"], "path": o["path"], "file_path": str(file)})
+        data = {"collections": sorted({o["path"].split("/", 1)[0] for o in group}), "files": files}
+        want = {f["path"]: f["file_path"] for f in files}
+        ok, reason = False, ""
+        for _ in (1, 2):
+            res = _call(cfg, state_dir, "write_files", data, claude.SCHEMA_WRITE, len(group),
+                        read_files=tuple(want.values()), cwd=folder)
+            ok, reason = _group_ok(res, group)
+            if ok and res.writes is not None and {w.get("path"): w.get("file_path") for w in res.writes} != want:
+                ok, reason = False, "files were written to other documents than ordered"
+                claude.log_call(state_dir, "verify", False, reason, 0)
+                continue
+            if ok or "version_mismatch" not in reason:
+                break
+        return ok, reason
+    except (OSError, ValueError) as e:
+        return False, f"files not staged: {e}"
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
 
 
 def _chunks(part: list[dict]) -> list[list[dict]]:
@@ -242,7 +336,7 @@ def run(cfg: PageConfig, state_dir: Path, items: list[Project], state, now: date
     kept = dict(written)
     result = ""
     for group in _groups(all_ops):
-        ok, reason = _send(cfg, state_dir, group)
+        ok, reason = _send(cfg, state_dir, group, {p: target_mod._with_volatile(t, p) for p in t.docs})
         if not ok:
             result = _fail(cfg, state_dir, items, st, t.hash, reason, now)
             break

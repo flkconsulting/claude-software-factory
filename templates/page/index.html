@@ -175,6 +175,7 @@ a:focus-visible { outline: 2px solid var(--akzent); outline-offset: 2px; border-
 .mitteilung .text { font-size: 13.5px; color: var(--text); grid-column: 2; }
 .mitteilung .wo { font-size: 12px; color: var(--leise); grid-column: 2; }
 .mitteilung .wegklicken { grid-column: 2; justify-self: start; }
+.nachricht { display: grid; gap: 4px; padding: 0 0 10px; overflow-wrap: anywhere; }
 .art-approval { background: var(--ok-hell); color: var(--ok); }
 .art-decision { background: var(--akzent-hell); color: var(--akzent); }
 .art-info { background: var(--grau-hell); color: var(--leise); }
@@ -284,6 +285,11 @@ a:focus-visible { outline: 2px solid var(--akzent); outline-offset: 2px; border-
         <h2>Freigaben</h2>
         <div id="freigaben"></div>
       </section>
+      <section class="kasten fragen" id="nachricht-kasten" hidden>
+        <h2>Nachricht an den Supervisor</h2>
+        <p class="hinweis" style="margin:0 0 8px">F&uuml;r Hinweise und R&uuml;ckfragen. Freigaben gehen nur &uuml;ber den Knopf &bdquo;Freigeben&ldquo;, nie &uuml;ber eine Nachricht.</p>
+        <div id="nachrichten"></div>
+      </section>
       <section class="kasten fragen" id="tasks-kasten">
         <h2>F&uuml;r dich zu tun</h2>
         <div id="tasks"><p class="leer">Nichts zu tun &ndash; alles l&auml;uft ohne dich.</p></div>
@@ -314,7 +320,7 @@ a:focus-visible { outline: 2px solid var(--akzent); outline-offset: 2px; border-
 <script>
 const STATUS = { running: "arbeitet", waiting: "wartet", blocked: "blockiert", done: "fertig" };
 const KLASSE = { running: "s-laeuft", waiting: "s-wartet", blocked: "s-blockiert", done: "s-fertig" };
-const zustand = { state: null, strands: [], questions: [], events: [], notices: [], tasks: [], reviews: [], approvals: [], tomorrow: null, machines: null };
+const zustand = { state: null, strands: [], questions: [], events: [], notices: [], tasks: [], reviews: [], approvals: [], messages: [], tomorrow: null, machines: null };
 let dbRef = null, darfSchreiben = false;
 const PRIO = { high: 0, normal: 1, low: 2 };
 const PRIO_TEXT = { high: "jetzt", normal: "bald", low: "sp\u00e4ter" };
@@ -346,6 +352,7 @@ function zeichnePuls() {
 // Laufende Hilfsagenten je Strang: steht in board/state (mit jeder Aenderung oder dem Lebenszeichen), nicht im Strang-Dokument
 // null = unbekannt (Strang ohne Strang-Datei, z. B. Schalter aus), 0 = keine
 function helferVon(s) { const m = zustand.state && zustand.state.helpers; if (!m || typeof m !== "object") return 0; const k = s.project + "-" + s.strand; if (m[k] === null && k in m) return null; const n = Number(m[k]); return n > 0 ? n : 0; }
+function offeneFreigaben() { return zustand.approvals.filter((a) => a.open === true); }
 function offeneReviews() { return zustand.reviews.filter((r) => r.open === true); }
 function zeichneZaehler() {
   const z = document.getElementById("zaehler"); z.replaceChildren();
@@ -355,7 +362,7 @@ function zeichneZaehler() {
   const unbekannt = sicht.filter((x) => x.state === "running" && helferVon(x) === null).length;
   const helferSumme = sicht.reduce((n, x) => n + (helferVon(x) || 0), 0);
   zahl(unbekannt ? (helferSumme ? helferSumme + "+" : "?") : helferSumme, "Hilfsagenten");
-  zahl(zustand.tasks.length + offeneReviews().length + zustand.approvals.length, "Aufgaben · Abnahmen", true);
+  zahl(zustand.tasks.length + offeneReviews().length + offeneFreigaben().length, "Aufgaben · Abnahmen", true);
   zahl(sicht.filter((x) => x.state === "blocked" || x.stalled === true).length, "blockiert/h\u00e4ngt", true);
   zahl(sicht.filter((x) => x.state === "done").length, "fertig");
   const n = zustand.questions.length, e = document.getElementById("entscheid");
@@ -594,13 +601,29 @@ function zeichneReviews() {
     w.append(s);
   }
 }
+// Was aus einer entschiedenen Zeile wurde: Codes vom Server (approvals.outcome), hier als Satz
+const GRUND = {
+  "supervisor-off": "der Supervisor f\u00fcr dieses Projekt ausgeschaltet ist", "supervisor-paused": "der Supervisor angehalten ist",
+  parked: "der Supervisor nach mehreren Versuchen nicht weiterkam", question: "der Supervisor eine Frage dazu hat (siehe Fragen)",
+  "start-file": "die Startdatei noch fehlt (der Supervisor schreibt sie)", memory: "gerade zu wenig Arbeitsspeicher frei ist",
+  slot: "alle Pl\u00e4tze f\u00fcr Str\u00e4nge belegt sind", woken: "der Supervisor gerade pr\u00fcft und startet",
+  condition: "die Startbedingung noch nicht erf\u00fcllt ist", "no-row": "die Zeile nicht mehr im Wellenplan steht" };
+function freigabeStand(a) {
+  if (a.result === "started") return "Freigegeben und gestartet.";
+  if (a.result === "rejected") return "Abgelehnt.";
+  const g = GRUND[a.reason] || "der Supervisor die Zeile noch pr\u00fcft";
+  return "Freigegeben, wartet, weil " + g + (a.reason === "condition" && a.detail ? " (" + a.detail + ")" : "") + ".";
+}
 function zeichneFreigaben() {
   const k = document.getElementById("freigaben-kasten"), w = document.getElementById("freigaben"); w.replaceChildren();
-  k.hidden = !zustand.approvals.length;
-  for (const a of zustand.approvals) {
+  const entschieden = zustand.approvals.filter((a) => a.open !== true && a.result).sort((x, y) => String(y.decided || "").localeCompare(String(x.decided || "")));
+  k.hidden = !offeneFreigaben().length && !entschieden.length;
+  for (const a of [...offeneFreigaben(), ...entschieden]) {
     const d = el("div", "freigabe");
     d.append(el("span", "wer", (a.short || a.docId) + (a.strand ? " · " + a.strand : "")));
+    if (a.open !== true) { d.append(el("span", a.result === "waiting" ? "warum" : "gesendet", freigabeStand(a))); w.append(d); continue; }
     if (a.text) d.append(gliedere(a.text));
+    if (a.ready === false) d.append(el("span", "warum", "Noch nicht freigebbar: Die Startdatei fehlt, der Supervisor schreibt sie. Danach erscheint hier der Knopf."));
     const merkId = "freigabe-" + String(a.docId).replace(/[^a-z0-9]/gi, "-");
     if (lokalGesendet.has(merkId + "@" + (a.since || "")) || (a.decision && aktuell(a.decision.at, a.since))) { d.append(el("span", "gesendet", "Gesendet – der Server gibt die Entscheidung weiter.")); w.append(d); continue; }
     if (!kannSchreiben()) { d.append(el("span", "hinweis", "Entscheiden kannst du hier, wenn du die Seite angemeldet bei claude.ai \u00f6ffnest.")); w.append(d); continue; }
@@ -624,8 +647,43 @@ function zeichneFreigaben() {
       sende({ value: "approved", at: new Date().toISOString() }, ja);
     });
     nein.addEventListener("click", () => { const text = ta.value.trim(); if (!text) { ta.focus(); return; } sende({ value: "rejected", text, at: new Date().toISOString() }, nein); });
-    kn.append(ja, nein); box.append(lab, ta, kn); d.append(box); w.append(d);
+    if (a.ready !== false) kn.append(ja);
+    kn.append(nein); box.append(lab, ta, kn); d.append(box); w.append(d);
   }
+}
+function zeichneNachrichten() {
+  const k = document.getElementById("nachricht-kasten"), w = document.getElementById("nachrichten");
+  const feld = document.activeElement, fokus = feld && w.contains(feld) && feld.id ? [feld.id, feld.selectionStart, feld.selectionEnd] : null;
+  w.replaceChildren();
+  k.hidden = !zustand.messages.length;
+  for (const m of zustand.messages) {
+    const d = el("div", "frage");
+    if (zustand.messages.length > 1) d.append(el("span", "wer", m.project || m.docId));
+    for (const t of Array.isArray(m.thread) ? m.thread : []) {
+      const z = el("div", "nachricht");
+      z.append(el("span", "wer", "Du \u00b7 " + zeit(t.time)), gliedere(t.text));
+      if (t.reply) z.append(el("span", "wer", "Supervisor \u00b7 " + zeit(t.reply_time)), gliedere(t.reply));
+      else z.append(el("span", "warum", "Angekommen \u2013 der Supervisor antwortet hier."));
+      d.append(z);
+    }
+    if (m.message && aktuell(m.sent_at, m.since)) { d.append(el("span", "gesendet", "Gesendet: \u201e" + m.message + "\u201c \u2013 der Server holt sie beim n\u00e4chsten Durchgang.")); w.append(d); continue; }
+    if (!kannSchreiben()) { d.append(el("span", "warum", "Schreiben kannst du hier, wenn du die Seite angemeldet bei claude.ai \u00f6ffnest.")); w.append(d); continue; }
+    const box = el("div", "antwort"), id = "nachricht-" + String(m.docId).replace(/[^a-z0-9]/gi, "-");
+    const lab = el("label", null, "Deine Nachricht"); lab.htmlFor = id;
+    const ta = el("textarea"); ta.id = id; ta.maxLength = 1500; ta.value = lies(id) || "";
+    ta.addEventListener("input", () => merke(id, ta.value));
+    const b = el("button", "senden", "Nachricht senden"); b.type = "button";
+    b.addEventListener("click", async () => {
+      const text = ta.value.trim(); if (!text) { ta.focus(); return; }
+      b.disabled = true;
+      // nie aelter als die letzte uebernommene Nachricht, sonst gaelte sie bei nachgehender Uhr als erledigt
+      const jetzt = Math.max(Date.now(), (Date.parse(m.since) || 0) + 1000);
+      try { await dbRef.doc("messages/" + m.docId).update({ message: text, sent_at: new Date(jetzt).toISOString() }); merke(id, null); }
+      catch { b.disabled = false; b.textContent = "Nicht gesendet \u2013 erneut senden"; }
+    });
+    const kn = el("div", "knoepfe"); kn.append(b); box.append(lab, ta, kn); d.append(box); w.append(d);
+  }
+  if (fokus) { const f = document.getElementById(fokus[0]); if (f) { f.focus(); try { f.setSelectionRange(fokus[1], fokus[2]); } catch {} } }
 }
 function zeichneAufgaben() {
   const a = document.getElementById("tasks"); a.replaceChildren();
@@ -774,7 +832,7 @@ function zeigeStrang(n, r, opener) {
   dlg.showModal(); zu.focus();
 }
 document.getElementById("strang-detail").addEventListener("close", () => { const k = [...document.querySelectorAll("#maschinen .strangliste .strangknopf")].find((b) => b.dataset.strang === letzterSchluessel); if (k) k.focus(); });
-function alles() { zeichnePuls(); zeichneZaehler(); zeichneMorgen(); zeichneReviews(); zeichneFragen(); zeichneFreigaben(); zeichneAufgaben(); zeichneNotices(); zeichneHosts(); zeichneMaschinen(); zeichneWellen(); zeichneEreignisse(); }
+function alles() { zeichnePuls(); zeichneZaehler(); zeichneMorgen(); zeichneReviews(); zeichneFragen(); zeichneFreigaben(); zeichneNachrichten(); zeichneAufgaben(); zeichneNotices(); zeichneHosts(); zeichneMaschinen(); zeichneWellen(); zeichneEreignisse(); }
 alles();
 setInterval(zeichnePuls, 60000);
 document.getElementById("entscheid").addEventListener("click", () => { const k = document.getElementById("fragen-kasten"); if (!k.hidden) k.scrollIntoView({ behavior: "smooth", block: "start" }); });
@@ -798,7 +856,8 @@ document.getElementById("entscheid").addEventListener("click", () => { const k =
   abo("tasks", db.collection("tasks").where("open", "==", true));
   abo("notices", db.collection("notices"));
   abo("questions", db.collection("questions").where("open", "==", true));
-  abo("approvals", db.collection("approvals").where("open", "==", true));
+  abo("approvals", db.collection("approvals"));
+  abo("messages", db.collection("messages"));
 })();
 </script>
 </body>

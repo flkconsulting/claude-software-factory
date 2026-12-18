@@ -11,7 +11,7 @@ from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from . import devops_pr, devops_pull, events, train
+from . import approvals, devops_pr, devops_pull, events, start_files, train
 from .devops_client import DevopsError
 from .config import ServerConfig
 from .projects import Project
@@ -22,7 +22,7 @@ READER = "wake"
 DEBOUNCE = timedelta(hours=6)
 DEBOUNCED_STATES = ("done", "blocked")
 TIME_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
-STATE_KEYS = ("rows", "seen", "last_safety")
+STATE_KEYS = ("rows", "seen", "last_safety", "no_start_file", "file_asked")
 
 
 class Triggers(list):
@@ -71,6 +71,42 @@ def _approved_rows(project: Project) -> dict[str, str] | None:
     except OSError:
         return None
     return {r.row_hash: r.short for r in parse_wave_plan(text) if r.approved}
+
+
+def _start_file_triggers(project: Project, state_dir: Path, evs: list[dict], lacking: dict, asked: dict, add) -> None:
+    """Wake for start files: `start-file:<short>` once for a requested row without one, and `approved:<short>`
+    again when the file of an approved row that never started appears later.
+
+    `lacking` ({project/hash: true}, approved rows without a file) and `asked` (requested rows already reported)
+    are the marker entries of all projects; those of rows that left the plan are dropped."""
+    prefix = f"{project.name}/"
+    try:
+        text = (Path(project.folder) / project.wave_plan).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return
+    rows = parse_wave_plan(text)
+    keys = {prefix + r.row_hash for r in rows}
+    for marks in (lacking, asked):
+        for key in [k for k in marks if k.startswith(prefix) and k not in keys]:
+            del marks[key]
+    requested = {a["short"] for a in approvals.open_approvals(project, evs, state_dir)}
+    for row in rows:
+        key, short = prefix + row.row_hash, row.short.lower()
+        if not events.valid_id(short):
+            continue
+        ready = not start_files.problem(state_dir, project.name, row.short)
+        if row.approved:
+            if approvals.started(evs, row.short) is not None:
+                lacking.pop(key, None)
+            elif not ready:
+                lacking[key] = True
+            elif lacking.pop(key, None):
+                add(f"approved:{short}", False)
+        elif ready:
+            asked.pop(key, None)
+        elif row.short in requested and key not in asked:
+            asked[key] = True
+            add(f"start-file:{short}", False)
 
 
 def _plan_shorts(project: Project) -> set[str] | None:
@@ -153,6 +189,8 @@ def collect_triggers(cfg: ServerConfig, projects: list[Project], state_dir: Path
     rows: dict[str, bool] = dict(stored["rows"]) if isinstance(stored.get("rows"), dict) else {}
     seen = {k: v for k, v in (stored.get("seen") or {}).items()
             if isinstance(stored.get("seen"), dict) and (t := _parse(v)) and now - t < DEBOUNCE}
+    lacking, asked = ({k: True for k in stored[name]} if isinstance(stored.get(name), dict) else {}
+                      for name in ("no_start_file", "file_asked"))
     found = Triggers()
     found.notices = []
     found.train_notices = []
@@ -222,6 +260,7 @@ def collect_triggers(cfg: ServerConfig, projects: list[Project], state_dir: Path
         _memory_triggers(project, brake_marks, hosts_ok, found, add)
         if project.ticket_source == "azure-devops" and getattr(cfg, "role", "") == "main":
             _devops_triggers(project, state_dir, devops_client_for, found, add)
+        _start_file_triggers(project, state_dir, events.read(state_dir, project.name)[0], lacking, asked, add)
         approved = _approved_rows(project)
         if approved is None:
             continue
@@ -244,7 +283,7 @@ def collect_triggers(cfg: ServerConfig, projects: list[Project], state_dir: Path
         last_safety = _stamp(now)
 
     found.train_marks = train_marks
-    found.pending = {**new_offsets, "rows": rows, "seen": seen}
+    found.pending = {**new_offsets, "rows": rows, "seen": seen, "no_start_file": lacking, "file_asked": asked}
     if last_safety:
         found.pending["last_safety"] = last_safety
     return found

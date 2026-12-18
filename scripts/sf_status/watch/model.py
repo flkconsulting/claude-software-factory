@@ -227,11 +227,14 @@ def _approval_items(srv: str, data: dict) -> list[dict]:
     for a in _dicts(data.get("approvals")):
         p, short, strand = a.get("project"), a.get("short"), str(a.get("strand") or "")
         title = f"Freigabe {short}: {strand}" if strand else f"Freigabe {short}"
-        it = _item(f"{srv}/{p}/approval/{short}", p, "yours", "approval", title, a.get("why"),
+        why = a.get("why")
+        if a.get("start_file"):  # approving would start nothing
+            why = "\n".join(x for x in ("Startdatei fehlt noch, Freigabe danach.", _text(why)) if x)
+        it = _item(f"{srv}/{p}/approval/{short}", p, "yours", "approval", title, why,
                    a.get("since") or None, srv)
         it["ref"] = {"server": srv, "project": p, "short": short}
         if isinstance(short, str) and SHORT_RE.fullmatch(short):
-            it["actions"] = ["grant", "reject"]
+            it["actions"] = ["reject"] if a.get("start_file") else ["grant", "reject"]
         out.append(it)
     return out
 

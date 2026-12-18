@@ -315,7 +315,7 @@ def test_read_run_never_writes_prompt_has_no_write_tool(filled, items, fake_clau
     assert mode == "read" and schema is SCHEMA_READ
     assert "db_write" not in prompt and SLUG in prompt
     assert json.loads(prompt.split("<<<DATEN\n", 1)[1].split("\nDATEN>>>", 1)[0]) == {
-        "collections": ["questions", "tasks", "notices", "reviews", "approvals"]}
+        "collections": ["questions", "tasks", "notices", "reviews", "approvals", "messages"]}
 
 
 def test_supervisor_source_cannot_be_forged_by_page(filled, items, fake_claude, monkeypatch):
@@ -492,3 +492,72 @@ def test_read_run_saves_plan_usage(filled, items, fake_claude):
     fake_claude.queue(Result({"result": "ok", "entries": []}, 0, {"seven_day_pct": 36.0}))
     step(filled, items)
     assert json.loads((filled / "page" / "subscription.json").read_text())["seven_day_pct"] == 36.0
+
+
+def test_open_document_without_open_twice_is_written_again(filled, items, fake_claude):
+    written_once(filled, items, fake_claude)
+    rest = [entry(p, open=True) for p in ("tasks/proj-a-t1", "reviews/proj-a-s1", "approvals/proj-a-b2")]
+    fake_claude.queue(read_ok(*rest), read_ok(*rest))
+    step(filled, items)
+    assert "questions/proj-a-s1-1" in stored(filled)["written"]  # one miss may be a slip of the read run
+    step(filled, items, NOW + 11 * MIN)
+    st = stored(filled)
+    assert "questions/proj-a-s1-1" not in st["written"] and "written_hash" not in st
+    assert "tasks/proj-a-t1" in st["written"]
+
+
+def test_approval_is_retried_while_the_plan_is_dirty(filled, items, fake_claude):
+    from pathlib import Path
+    f = Path(items[0].folder) / "planning" / "wave-plan.md"
+    f.write_text(PLAN + "\nedit\n")
+    yes = entry("approvals/proj-a-b2", decision={"value": "approved", "at": "x"})
+    for i in range(3):
+        fake_claude.queue(read_ok(yes))
+        step(filled, items, NOW + i * 11 * MIN)
+    assert kinds(filled, "approval") == [] and stored(filled)["seen"] == {}
+    assert [e["title"] for e in kinds(filled, "notice")].count("Antwort von der Seite wartet") == 1
+    f.write_text(PLAN)
+    fake_claude.queue(read_ok(yes))
+    step(filled, items, NOW + 40 * MIN)
+    assert [e["decision"] for e in kinds(filled, "approval")] == ["approved"]
+    assert stored(filled)["retry"] == {}
+
+
+def test_retry_ends_with_a_refusal(filled, items, fake_claude, monkeypatch):
+    from sf_status.page import read
+    monkeypatch.setattr(read, "RETRY_MAX", 2)
+    monkeypatch.setattr(read.cli, "main", lambda argv: 1)
+    for i in range(2):
+        fake_claude.queue(read_ok(entry("questions/proj-a-s1-1", answer="yes")))
+        step(filled, items, NOW + i * 11 * MIN)
+    assert list(stored(filled)["seen"].values()) == ["rejected"]
+    assert "Antwort von der Seite abgewiesen" in [e["title"] for e in kinds(filled, "notice")]
+
+
+def test_message_reaches_the_supervisor_and_shows_the_reply(filled, items, fake_claude, monkeypatch):
+    from sf_status.page.target import build
+    raw = json.loads((filled / "projects.json").read_text())
+    raw["projects"][0]["supervisor"] = True
+    (filled / "projects.json").write_text(json.dumps(raw))
+    items = projects.load(filled)
+    assert build(filled, items, State(), NOW).docs["messages/proj-a"] == {
+        "project": "proj-a", "open": True, "since": "", "thread": []}
+    msg = entry("messages/proj-a", message="--Please <<<look", sent_at=(NOW - MIN).isoformat(), open=True)
+    fake_claude.queue(read_ok(msg), read_ok(msg))
+    step(filled, items)
+    [note] = kinds(filled, "note")
+    assert (note["text"], note["to"], note["source"], note["strand"]) == ("--Please look", "supervisor", "page", "page")
+    step(filled, items, NOW + 11 * MIN)
+    assert len(kinds(filled, "note")) == 1
+    assert cli.main(["reply", "--project", "proj-a", "--note", note["id"], "x"]) == 2  # the supervisor's command
+    monkeypatch.setenv("SF_SOURCE", "supervisor")
+    assert cli.main(["reply", "--project", "proj-a", "--note", "n1", "x"]) == 1
+    assert cli.main(["reply", "--project", "proj-a", "--note", note["id"], "Done."]) == 0
+    doc = build(filled, items, State(), datetime.now(timezone.utc)).docs["messages/proj-a"]
+    assert doc["since"] == note["time"] and doc["thread"][0]["reply"] == "Done."
+    assert kinds(filled, "approval") == []
+
+
+def test_no_mailbox_without_supervisor(filled, items):
+    from sf_status.page.target import build
+    assert not [p for p in build(filled, items, State(), NOW).docs if p.startswith("messages/")]

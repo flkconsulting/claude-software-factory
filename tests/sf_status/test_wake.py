@@ -383,3 +383,36 @@ def test_memory_marker_cleaned_when_row_gone(cfg, state, proj):
     got = run(cfg, [proj], state, T0)
     assert "memory:alpha" not in got and "memory:beta" in got
     assert json.loads((state / "markers" / "brake.json").read_text()) == {"alpha/beta": True, "other/alpha": True}
+
+
+def start_file(state, short):
+    f = state / "start" / "alpha" / f"{short}.md"
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text("**Model:** sonnet\n")
+
+
+def test_late_start_file_wakes_again_once(cfg, state, proj):
+    plan(proj, "| w1 | api | yes | now | b | - | - |")
+    assert "approved:w1" in run(cfg, [proj], state, T0)
+    assert "approved:w1" not in run(cfg, [proj], state, T0 + timedelta(minutes=3))
+    start_file(state, "w1")
+    assert "approved:w1" in run(cfg, [proj], state, T0 + timedelta(minutes=6))
+    assert "approved:w1" not in run(cfg, [proj], state, T0 + timedelta(minutes=9))
+
+
+def test_late_start_file_of_a_started_strand_wakes_nobody(cfg, state, proj):
+    plan(proj, "| w1 | api | yes | now | b | - | - |")
+    run(cfg, [proj], state, T0)
+    start_file(state, "w1")
+    events.append(state, "alpha", {"kind": "start", "strand": "w1", "topic": "t", "text": "x"}, T0)
+    assert "approved:w1" not in run(cfg, [proj], state, T0 + timedelta(minutes=3))
+
+
+def test_requested_row_without_start_file_asks_for_it_once(cfg, state, proj):
+    plan(proj, "| w1 | api | requested | now | b | - | - |", "| w2 | x | no | now | b | - | - |",
+         "| zug-1 | x | requested | now | b | - | - |")
+    got = run(cfg, [proj], state, T0)
+    assert [t for t in got if t.startswith("start-file:")] == ["start-file:w1"]
+    assert "start-file:w1" not in run(cfg, [proj], state, T0 + timedelta(minutes=3))
+    from sf_status.supervisor import TRIGGER_RE
+    assert TRIGGER_RE.match("start-file:w1")

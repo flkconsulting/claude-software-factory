@@ -577,7 +577,7 @@ def collect(cfg: ServerConfig, projects: list[Project], now: float,
         evs = load_events(p.name)
         all_events.extend(evs)
         reviews.extend(review_mod.open_reviews(evs))
-        approvals.extend(approvals_mod.open_approvals(p, evs))
+        approvals.extend(approvals_mod.open_approvals(p, evs, state_dir))
         by_strand: dict[str, list[dict]] = {}
         last_start: dict[str, dict] = {}
         for e in evs:

@@ -10,7 +10,7 @@ from dataclasses import fields
 from pathlib import Path
 from typing import Callable
 
-from . import approvals, brake, budget, checks, cleanup, collect, devops_cli, dockerroot, effects, events, export, launch, nudge, page, pickup, planning, prepare, projects, render, review, slots, supervisor, train, wake
+from . import approvals, brake, budget, checks, cleanup, collect, devops_cli, dockerroot, effects, events, export, launch, nudge, page, pickup, plan_push, planning, prepare, projects, render, review, slots, supervisor, train, wake
 from .config import DEFAULT_STATE_DIR, ServerConfig, Workbench, load_server_config
 from .page.config import PAGE_MODELS, SLUG_RE, load_page_config
 from .planning import load_releases, load_tickets
@@ -347,6 +347,7 @@ def _add_note(sub) -> None:
     p = sub.add_parser("note", help="leave a note on the board, or for the supervisor (--to supervisor)")
     _common(p)
     p.add_argument("--to", choices=("supervisor",), help="deliver to the supervisor; prints the note id")
+    _add_source(p)
     _text(p)
 
 
@@ -362,7 +363,7 @@ def _note_id(history: list[dict]) -> str:
 
 
 def _run_note(args) -> int:
-    ev = {"kind": "note", "strand": args.strand, "text": args.text}
+    ev = _with_source({"kind": "note", "strand": args.strand, "text": args.text}, args)
     if args.to is None:
         return _finish(_emit(args, ev))
     got = _local_history(args)
@@ -382,6 +383,23 @@ def _run_note(args) -> int:
         return result
     print(ev["id"])
     return 0
+
+
+def _add_reply(sub) -> None:
+    p = sub.add_parser("reply", help="answer a note of the human (supervisor only); shown on the phone page")
+    _common(p, strand_required=False)
+    p.add_argument("--note", required=True, help="id of the note, as in the trigger note:<id>")
+    _text(p)
+
+
+def _run_reply(args) -> int:
+    got = _local_history(args)
+    if isinstance(got, int):
+        return got
+    if not any(e.get("kind") == "note" and e.get("to") == "supervisor" and e.get("id") == args.note for e in got[1]):
+        print(f"sf-status: no note {args.note!r} to the supervisor in project {args.project!r}", file=sys.stderr)
+        return 1
+    return _finish(_emit(args, {"kind": "reply", "strand": "supervisor", "note_id": args.note, "text": args.text}))
 
 
 def _add_quota(sub) -> None:
@@ -885,6 +903,8 @@ def _setting_changes(args) -> dict:
         out["ports"] = args.ports
     if args.budget_usd_day is not None:
         out["budget_usd_day"] = args.budget_usd_day
+    if getattr(args, "push_plan", None) is not None:
+        out["push_plan"] = args.push_plan == "on"
     if getattr(args, "clear_budget", False):
         out["budget_usd_day"] = None
     return out
@@ -922,6 +942,8 @@ def _add_project(sub) -> None:
     st.add_argument("--project", required=True)
     _train_options(st)
     _setting_options(st, clearable=True)
+    st.add_argument("--push-plan", choices=("on", "off"),
+                    help="push the planning repository after each approval (needs a repository of its own)")
     st.add_argument("--ticket-source", choices=projects.TICKET_SOURCES, help="where the tickets come from")
     st.add_argument("--devops-json", help="file with the azure-devops settings (JSON object)")
     r = ps.add_parser("remove", help="unregister a project (its event file stays)")
@@ -949,7 +971,7 @@ def _run_project(args) -> int:
             changes = {**_train_changes(args), **_setting_changes(args), **_source_changes(args)}
             if not changes:
                 print("sf-status: project set needs at least one option (--train, --train-day, "
-                      "--train-time, --train-tz, --train-skip, --docker-prefix, --ports, --budget-usd-day, --clear-budget, --ticket-source, --devops-json)",
+                      "--train-time, --train-tz, --train-skip, --docker-prefix, --ports, --budget-usd-day, --clear-budget, --push-plan, --ticket-source, --devops-json)",
                       file=sys.stderr)
                 return 2
             projects.update(state_dir, args.project, changes)
@@ -964,6 +986,8 @@ def _run_project(args) -> int:
                     line += f"\tdocker={p.docker_prefix}"
                 if p.ports:
                     line += f"\tports={p.ports}"
+                if p.push_plan:
+                    line += "\tpush-plan=on"
                 if p.ticket_source != "manual":
                     line += f"\tsource={p.ticket_source}"
                 if p.budget_usd_day is not None:
@@ -1136,6 +1160,7 @@ def _run_run(args) -> int:
             review.process(cfg, items, state_dir, now)  # never raises
             nudge.run(cfg, items, state_dir, now)  # never raises; only with server.nudge
             _page_step(state_dir, "read", lambda c, sd, *a: page.read_step(c, sd, *a), items, state, now)
+            plan_push.run(items, state_dir, now, _log)  # never raises; after the answers of train and page
         triggers = wake.collect_triggers(cfg, items, state_dir, now, devops_client_for=devops_cli.wake_client_for)
         if args.dry_run:
             _log(state_dir, f"dry run: would raise {len(triggers)} triggers: {', '.join(triggers) or 'none'}")
@@ -1547,6 +1572,7 @@ COMMANDS: dict[str, tuple[Callable, Callable[[argparse.Namespace], int]]] = {
     "notice": (_add_notice, _run_notice),
     "dismiss": (_add_dismiss, _run_dismiss),
     "note": (_add_note, _run_note),
+    "reply": (_add_reply, _run_reply),
     "quota": (_add_quota, _run_quota),
     "tomorrow": (_add_tomorrow, _run_tomorrow),
     "follow-up": (_add_follow_up, _run_follow_up),

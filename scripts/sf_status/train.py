@@ -13,7 +13,7 @@ from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from . import collect, effects, events, plan_edit, planning, wave_plan
+from . import collect, effects, events, plan_edit, plan_push, planning, wave_plan
 from .config import ServerConfig
 from .planning import Releases, Version
 from .projects import TIME_RE, TRAIN_DAYS, Project
@@ -314,6 +314,7 @@ def _handle(project: Project, state_dir: Path, now: datetime, entry: dict, q: di
                 f"Your answer to {qid} suspends the train of {date_}.")
         return
     short = short_for(version)
+    plan_push.pull(project)
     path = Path(project.folder) / project.wave_plan
     try:
         original = path.read_bytes()

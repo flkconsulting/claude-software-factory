@@ -309,3 +309,13 @@ def test_train_uses_devops_state_for_mirrored_projects():
     text = read("train-start.md")
     assert "devops state" in text and "in-train" in text and "shipped" in text
     assert len(text.encode("utf-8")) <= 4096
+
+
+def test_supervisor_writes_missing_start_files_and_replies():
+    task, rule = read("supervisor-task.md"), read("supervisor-start-file.md")
+    assert "`start-file:<short>`" in task and "<state-dir>/supervisor/start-file.md" in task
+    assert "sf-status reply" in task and "never an approval" in task
+    assert "invent nothing" in rule and "**Model:**" in rule and "Never overwrite" in rule
+    assert len(rule.encode("utf-8")) <= 3072 and "{{" not in rule
+    setup = (ROOT / "commands" / "setup-workflow.md").read_text(encoding="utf-8")
+    assert "supervisor-start-file.md" in setup and "supervisor/start-file.md" in setup

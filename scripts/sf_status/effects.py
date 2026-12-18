@@ -36,6 +36,11 @@ def read_meminfo(host: "Workbench | None" = None) -> str | None:
         return None
 
 
+def git(folder: Path, *args: str, timeout: int = 30) -> subprocess.CompletedProcess | None:
+    """One git command in `folder`, never asking for a password; None if git is missing or times out."""
+    return _run(["git", "-C", str(folder), *args], timeout=timeout, env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
+
+
 def git_config(folder: Path, key: str) -> str | None:
     """Value of a git config key in a repository; None if unset or git is missing."""
     r = _run(["git", "-C", str(folder), "config", "--get", key])

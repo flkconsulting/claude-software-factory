@@ -41,7 +41,7 @@ def test_every_mode_is_tool_locked(mode):
     # No --tools: any value keeps the CLI from starting the artifact server (2.1.318).
     # The built-in tools are removed through --disallowedTools instead.
     argv = build_argv(mode, "haiku", SCHEMA_WRITE)
-    expected = "auto" if mode in ("write", "upload", "init", "update") else "dontAsk"
+    expected = "auto" if mode in ("write", "write_files", "upload", "init", "update") else "dontAsk"
     assert argv[argv.index("--permission-mode") + 1] == expected
     assert "--tools" not in argv
     denied = set(argv[argv.index("--disallowedTools") + 1].split(","))
@@ -155,7 +155,7 @@ def test_invoke_failures_return_none(monkeypatch, tmp_path, outcome):
 def test_invoke_success_and_denials(monkeypatch, tmp_path):
     out = _stream({"structured_output": {"result": "ok", "written": 2}, "permission_denials": [{}, {}]})
     res, seen = _run_with(monkeypatch, tmp_path, _Proc(out))
-    assert res == Result({"result": "ok", "written": 2}, 2)
+    assert res == Result({"result": "ok", "written": 2}, 2, None, [])
     assert seen["argv"][seen["argv"].index("--output-format") + 1] == "stream-json" and "--verbose" in seen["argv"]
     assert seen["input"] == "p" and seen["timeout"] == 120 and seen["env"]["CLAUDE_CODE_ARTIFACT"] == "1"
     assert (tmp_path / "page").is_dir() and seen["cwd"] == str(tmp_path / "page")

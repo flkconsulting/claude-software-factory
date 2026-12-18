@@ -19,7 +19,7 @@ TRAIN_KEYS = ("train", "train_day", "train_time", "train_tz", "train_skip")
 TIME_RE = re.compile(r"([01][0-9]|2[0-3]):([0-5][0-9])", re.ASCII)  # use fullmatch
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 PORTS_RE = re.compile(r"(\d{1,5})-(\d{1,5})", re.ASCII)  # use fullmatch
-SETTING_KEYS = ("docker_prefix", "ports", "budget_usd_day")
+SETTING_KEYS = ("docker_prefix", "ports", "budget_usd_day", "push_plan")
 TICKET_SOURCES = ("manual", "azure-devops")
 SOURCE_KEYS = ("ticket_source", "devops")
 
@@ -46,6 +46,7 @@ class Project:
     docker_prefix: str = ""
     ports: str = ""  # "A-B", the port range the project's containers may use
     budget_usd_day: float | None = None
+    push_plan: bool = False  # push the planning repository after an approval, see plan_push
     ticket_source: str = "manual"  # manual | azure-devops
     devops: dict = field(default_factory=dict)  # settings of azure-devops, see devops_settings.parse
 
@@ -72,6 +73,8 @@ def _from_dict(d: dict) -> Project:
         raise ValueError("supervisor must be true or false")
     if not isinstance(p.train, bool):
         raise ValueError("train must be true or false")
+    if not isinstance(p.push_plan, bool):
+        raise ValueError("push_plan must be true or false")
     for key in ("title", "main_branch", "wave_plan", "train_day", "train_time", "train_tz"):
         if not isinstance(getattr(p, key), str):
             raise ValueError(f"{key} must be a string")
@@ -302,6 +305,11 @@ def update(state_dir: Path, name: str, changes: dict) -> Project:
     if new.ticket_source not in TICKET_SOURCES:
         raise ProjectError(f"ticket source must be one of {', '.join(TICKET_SOURCES)}")
     check_devops(new)
+    if new.push_plan and not old.push_plan:
+        from . import plan_push  # imports this module
+        reason = plan_push.check(new)
+        if reason:
+            raise ProjectError(f"push plan on: {reason}")
     _save(state_dir, [new if p.name == name else p for p in items])
     return new
 

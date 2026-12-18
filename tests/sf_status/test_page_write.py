@@ -426,3 +426,120 @@ def test_write_run_saves_plan_usage(state, items, fake_claude):
     fake_claude.queue(Result({"result": "ok", "written": 2}, 0, {"seven_day_pct": 36.0}))
     run(CFG, state, items, make_state(), NOW)
     assert json.loads((state / "page" / "subscription.json").read_text())["seven_day_pct"] == 36.0
+
+
+# ---- what was really sent (16.12.: a question document got the fields of its strand, reported as "ok") ----
+
+def add_question(state):
+    events.append(state, "proj-a", {"kind": "question", "strand": "s1", "id": "s1-3", "question": "Accept?",
+                                    "background": "b", "recommendation": "r"}, NOW - MIN)
+
+
+class Copying:
+    """fake_claude that reports what it "sent": `change(ops)` alters the copy like a model that miscopies."""
+
+    def __init__(self, fake, *changes):
+        self.fake, self.changes, self.sent = fake, list(changes), []
+
+    def __call__(self, prompt, *, mode, **kw):
+        data = block(prompt)
+        sent = json.loads(json.dumps(data.get("ops") or data.get("files")))
+        if self.changes:
+            self.changes.pop(0)(sent)
+        self.sent.append((mode, sent, data, kw))
+        return Result({"result": "ok", "written": len(sent)}, 0, None, sent)
+
+
+def swap_question(sent):
+    by = {o["path"]: o for o in sent}
+    by["questions/proj-a-s1-3"]["data"] = by["strands/proj-a-s1"]["data"]
+
+
+@pytest.fixture
+def copying(monkeypatch):
+    def make(*changes):
+        fake = Copying(None, *changes)
+        monkeypatch.setattr("sf_status.page.claude.invoke", fake)
+        return fake
+    return make
+
+
+def test_swapped_document_is_sent_again_whole(state, items, copying):
+    add_question(state)
+    fake = copying(swap_question)
+    assert run(CFG, state, items, make_state(), NOW).startswith("page write: 3 ops")
+    assert len(fake.sent) == 2
+    [again] = fake.sent[1][1]
+    assert again["path"] == "questions/proj-a-s1-3" and again["data"]["question"] == "Accept?"
+    assert again["data"]["open"] is True
+    assert "written differently" in (state / "page" / "calls.jsonl").read_text()
+
+
+def test_lasting_mismatch_is_a_failure_and_not_stored(state, items, copying):
+    add_question(state)
+
+    def broken(sent):
+        next(o for o in sent if o["path"].startswith("questions/"))["data"]["question"] = "Other?"
+    copying(broken, broken, broken)
+    assert run(CFG, state, items, make_state(), NOW).startswith("page write: failed (written differently")
+    assert "questions/proj-a-s1-3" not in stored(state).get("written", {}) and "written_hash" not in stored(state)
+
+
+def test_board_copy_errors_do_not_fail_and_open_repeat_is_fine(state, items, copying):
+    add_question(state)
+
+    def board(sent):
+        next(o for o in sent if o["path"] == "board/state")["data"]["runs"] = [1]
+    fake = copying(board)
+    assert run(CFG, state, items, make_state(), NOW).startswith("page write: 3 ops")
+    assert len(fake.sent) == 1
+
+
+def test_invented_decision_is_deleted_before_the_document_is_sent_again(state, items, copying):
+    add_question(state)
+
+    def invented(sent):
+        next(o for o in sent if o["path"].startswith("questions/"))["data"]["answer"] = "yes"
+    fake = copying(invented)
+    assert run(CFG, state, items, make_state(), NOW).startswith("page write: 3 ops")
+    assert fake.sent[1][1] == [{"op": "delete", "path": "questions/proj-a-s1-3"}]
+    assert [o["path"] for o in fake.sent[2][1]] == ["questions/proj-a-s1-3"] and "answer" not in fake.sent[2][1][0]["data"]
+
+
+def test_files_mode_passes_paths_only(state, items, monkeypatch):
+    add_question(state)
+    seen = {}
+
+    def invoke(prompt, *, mode, read_files=(), cwd=None, **kw):
+        files = block(prompt)["files"]
+        seen.update({f["path"]: json.loads(Path(f["file_path"]).read_text(encoding="utf-8")) for f in files})
+        assert mode == "write_files" and set(read_files) == {f["file_path"] for f in files}
+        assert "Accept?" not in prompt and Path(cwd).is_dir()
+        seen["cwd"] = cwd
+        return Result({"result": "ok", "written": len(files)}, 0, None, files)
+    monkeypatch.setattr("sf_status.page.claude.invoke", invoke)
+    assert run(PageConfig(slug=SLUG, write_via="files"), state, items, make_state(), NOW).startswith("page write: 3 ops")
+    assert seen["questions/proj-a-s1-3"]["question"] == "Accept?" and not Path(seen["cwd"]).exists()
+
+
+def test_files_mode_detects_mixed_up_paths(state, items, copying):
+    def mixed(sent):
+        sent[0]["file_path"], sent[1]["file_path"] = sent[1]["file_path"], sent[0]["file_path"]
+    copying(mixed, mixed)
+    r = run(PageConfig(slug=SLUG, write_via="files"), state, items, make_state(), NOW)
+    assert r.startswith("page write: failed (files were written to other documents")
+
+
+def test_parse_writes_takes_only_successful_calls():
+    from sf_status.page.claude import ARTIFACT, parse_writes
+
+    def use(i, ops):
+        return json.dumps({"type": "assistant", "message": {"content": [
+            {"type": "tool_use", "id": i, "name": ARTIFACT + "db_write", "input": {"ops": ops}}]}})
+
+    def result(i, bad):
+        return json.dumps({"type": "user", "message": {"content": [
+            {"type": "tool_result", "tool_use_id": i, "is_error": bad, "content": "x"}]}})
+    a, b = [{"op": "merge", "path": "tasks/a", "data": {}}], [{"op": "merge", "path": "tasks/b", "data": {}}]
+    out = "\n".join([use("1", a), result("1", True), use("2", json.dumps(b)), result("2", False), "junk"])
+    assert parse_writes(out) == b and parse_writes(None) == []

@@ -4,6 +4,21 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+### Added
+- Phone page: a decided approval keeps its card and shows "gestartet" or "wartet" with the reason.
+- Phone page: box "Nachricht an den Supervisor" with replies (`sf-status note --source page`, new command `sf-status reply`). A message is never an approval.
+- Supervisor writes missing start files: trigger `start-file:<short>` for requested rows, new template `supervisor-start-file.md`.
+- Project switch `project set --push-plan on|off` (default off): `run` pushes approvals of a separate planning repository (fast-forward, own commits only, `gitleaks` hook required).
+- `page.write_via` `files`: page data goes through `db_write_files` instead of being copied by the model (needs a `claude` CLI with that tool).
+
+### Changed
+- `approval request` refuses a row without a start file that names its model (rows `zug-...` excepted); page and Watcher show a requested row without a start file without the approve button.
+- A start file that appears after the approval wakes the supervisor again (`approved:<short>`).
+
+### Fixed
+- Phone page: documents miscopied by the write run (a question stored with the fields of its strand) are detected from the real tool call and sent again; damaged open documents are rewritten.
+- Phone page: an answer or approval that could not be recorded for a passing reason was dropped silently; it is now retried, with a notice.
+
 ## [0.20.0]
 
 ### Added
