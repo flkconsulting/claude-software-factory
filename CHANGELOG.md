@@ -4,6 +4,14 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+## [0.21.1]
+
+### Fixed
+- An `azure-devops` project whose code is not in Azure Repos (only its tickets are) was bound to the main server by 0.21.0; its strands may run on workbenches again. Decisive is the host of `origin` in the project folder; an unreadable `origin` still means main server only.
+
+### Update steps
+- Coming from 0.20.0 or older: follow the update steps of 0.21.0, with this version.
+
 ## [0.21.0]
 
 ### Added
