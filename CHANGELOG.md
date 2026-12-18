@@ -4,6 +4,8 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+## [0.21.0]
+
 ### Added
 - Phone page: a decided approval keeps its card and shows "gestartet" or "wartet" with the reason.
 - Phone page: box "Nachricht an den Supervisor" with replies (`sf-status note --source page`, new command `sf-status reply`). A message is never an approval.
@@ -31,6 +33,13 @@ All notable changes to this project are documented in this file.
 - Watcher: the button that takes over the recommendation sends the whole recommendation, not the shortened display text.
 - Several refused or delayed page entries of one run give one notice each; notices with the same time and title can be dismissed.
 - A stalled workbench strand is reported once, not by both servers.
+
+### Update steps
+- Main server and workbenches need the same version.
+- Copy the new template `supervisor-start-file.md` to `<state-dir>/supervisor/start-file.md` and carry the changes of `supervisor-task.md` (`start-file:<short>`, `reply`, missing start file) into the live supervisor task file.
+- Run `sf-status page update` on the server that owns the phone page.
+- Optional, both off until set: `project set --push-plan on` and `page.write_via` `files`.
+- No data migration.
 
 ## [0.20.0]
 
