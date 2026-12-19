@@ -1,7 +1,7 @@
 """Approvals of wave-plan rows: the supervisor asks, the human grants or rejects.
 
-A grant writes `yes (<by>, <UTC date>, <source>)` into the approval cell of the row and commits that
-file locally (see plan_edit). A rejection changes nothing in the plan; it is an event that wakes the supervisor.
+A grant writes `yes (<by>, <UTC date>, <source>)`, from a chat followed by the human's words, into the
+approval cell of the row and commits that file locally (see plan_edit). A rejection changes nothing in the plan; it is an event that wakes the supervisor.
 """
 import re
 from datetime import datetime, timedelta, timezone
@@ -11,6 +11,7 @@ from . import events, plan_edit, plan_push, start_files
 from .projects import SYSTEM_STRAND, Project
 from .wave_plan import WaveRow, parse_wave_plan, set_cell
 
+QUOTE_MAX = 200  # characters of a chat quote in the plan; the event keeps the whole text
 WOKEN_MINUTES = 10  # until then a grant may still wait for the next run to wake the supervisor
 
 
@@ -75,7 +76,14 @@ def request(state_dir: Path, project: Project, short: str, text: str, strand: st
                          {"kind": "approval_request", "strand": strand, "short": short, "text": text}, now)
 
 
-def grant(state_dir: Path, project: Project, short: str, by: str, source: str, now: datetime) -> str | None:
+def _quote(text: str) -> str:
+    """The human's words as one table cell: no pipe, no line break, no inner double quote."""
+    words = " ".join(text.split()).replace("|", "/").replace('"', "'")
+    return words if len(words) <= QUOTE_MAX else words[:QUOTE_MAX] + "\u2026"
+
+
+def grant(state_dir: Path, project: Project, short: str, by: str, source: str, now: datetime,
+          text: str | None = None) -> str | None:
     """None on success; "already approved" (ignored); "error: <reason>" when nothing could be written."""
     plan_push.pull(project)
     try:
@@ -85,6 +93,8 @@ def grant(state_dir: Path, project: Project, short: str, by: str, source: str, n
     if row.approved:
         return "already approved"
     value = f"yes ({by}, {now.astimezone(timezone.utc).date().isoformat()}, {source})"
+    if source == "chat" and text:
+        value += f' - "{_quote(text)}"'
     try:
         new_text = _set(original.decode("utf-8", errors="replace"), short, value)
     except ValueError as e:
@@ -93,6 +103,8 @@ def grant(state_dir: Path, project: Project, short: str, by: str, source: str, n
     if reason is not None:
         return f"error: {reason}"
     event = {"kind": "approval", "strand": SYSTEM_STRAND, "short": short, "decision": "approved", "by": by}
+    if text:
+        event["text"] = text
     if source != "cli":
         event["source"] = source
     events.append(Path(state_dir), project.name, event, now)

@@ -4,6 +4,15 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+### Added
+- Approval in a chat: `sf-status approval decide --source chat "<quote>"` records an approval the human gave in their own chat session. The wave plan shows `yes (<by>, <date>, chat) - "<quote>"`, the event keeps the whole text; refused without a quote and inside a strand. `delegate-work` tells the session when to use it and to check the approval cell before calling a row approved.
+
+### Changed
+- `approval decide --decision approved` keeps a given text in the event with every channel (it was dropped silently).
+
+### Update steps
+- Main server first, then the chat sessions: an older server refuses `--source chat`.
+
 ## [0.21.1]
 
 ### Fixed

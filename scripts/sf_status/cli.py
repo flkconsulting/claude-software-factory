@@ -87,9 +87,9 @@ def _finish(result) -> int:
     return result if isinstance(result, int) else 0
 
 
-def _add_source(p) -> None:
-    p.add_argument("--source", choices=events.SOURCES, default="cli",
-                   help="channel of the action (default cli; the watcher sends watcher)")
+def _add_source(p, choices=events.SOURCES, more: str = "") -> None:
+    p.add_argument("--source", choices=choices, default="cli",
+                   help=f"channel of the action (default cli; the watcher sends watcher{more})")
 
 
 def _with_source(ev: dict, args) -> dict:
@@ -542,7 +542,7 @@ def _add_approval(sub) -> None:
     d.add_argument("--short", required=True)
     d.add_argument("--decision", required=True, choices=events.DECISIONS)
     d.add_argument("--by", default="human", help="who decides (default human)")
-    _add_source(d)
+    _add_source(d, events.APPROVAL_SOURCES, "; chat: TEXT is the human's message, word for word")
     _text(d, required=False)
 
 
@@ -563,6 +563,13 @@ def _run_approval(args) -> int:
     if decide and args.text is not None and len(args.text.encode("utf-8")) > 3000:
         print("sf-status: the text is longer than 3000 bytes (UTF-8)", file=sys.stderr)
         return 2
+    if decide and args.source == "chat":
+        if os.environ.get("SF_STRAND"):
+            print("sf-status: a strand never records an approval; only the human's own chat session does", file=sys.stderr)
+            return 2
+        if not (args.text or "").strip():
+            print("sf-status: --source chat needs the human's words as quote", file=sys.stderr)
+            return 2
     if not decide and args.strand in ("supervisor", projects.SYSTEM_STRAND):
         print(f"sf-status: strand id {args.strand!r} is reserved", file=sys.stderr)
         return 2
@@ -579,7 +586,7 @@ def _run_approval(args) -> int:
             approvals.request(state_dir, project, args.short, args.text, args.strand, now)
             return 0
         if args.decision == "approved":
-            result = approvals.grant(state_dir, project, args.short, args.by, args.source, now)
+            result = approvals.grant(state_dir, project, args.short, args.by, args.source, now, args.text)
         else:
             result = approvals.reject(state_dir, project, args.short, args.text, args.by, args.source, now)
     except ValueError as e:

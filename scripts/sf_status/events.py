@@ -18,6 +18,7 @@ STATES = ("running", "waiting", "blocked", "done")
 LEVELS = ("approval", "decision", "info", "warning")
 
 SOURCES = ("cli", "watcher", "page")
+APPROVAL_SOURCES = (*SOURCES, "chat")  # chat: a Claude session records the human's own words
 IMAGE_NAME_RE = re.compile(r"^(0[1-9]|1[0-2])\.png$")
 SHORT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$")  # wave-plan short as used in keys and argv; never starts with "-"
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
@@ -166,7 +167,8 @@ def _validate_link(link) -> None:
 
 
 def _validate_new_kinds(kind: str, event: dict) -> None:
-    if "source" in event and kind != "report" and event["source"] not in SOURCES:
+    if "source" in event and kind != "report" and event["source"] not in (
+            APPROVAL_SOURCES if kind in ("approval", "ignored") else SOURCES):
         raise ValueError(f"invalid source: {event['source']!r}")
     if kind == "start":
         order = event.get("order")

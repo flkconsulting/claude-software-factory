@@ -141,6 +141,7 @@ def env(project_repo, state, monkeypatch):
     projects.add(state, Project(name="proj-a", title="A", folder=str(repo)))
     monkeypatch.setattr(cli, "_config", lambda: ServerConfig(enabled=True, state_dir=state, usage_report=False))
     monkeypatch.delenv("SF_SOURCE", raising=False)
+    monkeypatch.delenv("SF_STRAND", raising=False)
     return project, repo, state
 
 
@@ -187,6 +188,56 @@ def test_reject_already_decided_is_ignored(env):
 def test_cli_reject_text_limited_in_bytes(env):
     base = ["approval", "decide", "--project", "proj-a", "--short", "a", "--decision", "rejected"]
     assert cli.main([*base, "\u00fc" * 1501]) == 2  # 3002 bytes
+
+
+CHAT = ["approval", "decide", "--project", "proj-a", "--short", "a", "--source", "chat"]
+
+
+def test_cli_chat_approval_keeps_the_quote(env):
+    project, repo, state = env
+    assert cli.main([*CHAT, "--decision", "approved", 'row a: "yes", start | now\nplease']) == 0
+    cell = next(r for r in plan(repo).read_text().splitlines() if r.startswith("| a |")).split("|")[3].strip()
+    assert cell.startswith("yes (human, ") and cell.endswith(', chat) - "row a: \'yes\', start / now please"')
+    [e] = evs(state, "approval")
+    assert e["source"] == "chat" and e["text"] == 'row a: "yes", start | now\nplease'
+    [row] = [r for r in approvals._rows(project)[1] if r.short == "a"]
+    assert row.approved and row.starts_when == "later"
+
+
+def test_cli_chat_approval_shortens_a_long_quote_in_the_plan_only(env):
+    _, repo, state = env
+    assert cli.main([*CHAT, "--decision", "approved", "w" * 500]) == 0
+    assert "w" * 200 + '\u2026"' in plan(repo).read_text() and "w" * 201 not in plan(repo).read_text()
+    assert evs(state, "approval")[0]["text"] == "w" * 500
+
+
+@pytest.mark.parametrize("quote", [[], [" \n "]])
+def test_cli_chat_approval_needs_a_quote(env, capsys, quote):
+    _, repo, state = env
+    assert cli.main([*CHAT, "--decision", "approved", *quote]) == 2
+    assert "quote" in capsys.readouterr().err
+    assert plan(repo).read_text() == PLAN and evs(state, "approval") == []
+
+
+def test_cli_chat_decision_refused_inside_a_strand(env, monkeypatch, capsys):
+    _, repo, state = env
+    monkeypatch.setenv("SF_STRAND", "s1")
+    assert cli.main([*CHAT, "--decision", "approved", "yes"]) == 2
+    assert "strand" in capsys.readouterr().err
+    assert plan(repo).read_text() == PLAN and evs(state, "approval") == []
+
+
+def test_cli_chat_rejection(env):
+    project, _, state = env
+    approvals.request(state, project, "a", "w", "s1", NOW)
+    assert cli.main([*CHAT, "--decision", "rejected", "not now"]) == 0
+    [e] = evs(state, "approval")
+    assert (e["decision"], e["source"], e["text"]) == ("rejected", "chat", "not now")
+
+
+def test_chat_is_a_channel_of_approvals_only(env, capsys):
+    assert cli.main(["answer", "--project", "proj-a", "--id", "s1-1", "--source", "chat", "x"]) == 2
+    assert "invalid choice" in capsys.readouterr().err
 
 
 # ---- start file before the approval, outcome after it ----
