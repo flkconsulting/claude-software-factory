@@ -694,7 +694,7 @@ Policy per branch:
 
 | Branch | Policy |
 | --- | --- |
-| `main` and `feature/vX.Y` | Branch policy with match kind `exact` (a `prefix` on `feature/` would also lock the agents' own branches): PR required, branch not deletable; plus **Require a minimum number of reviewers** on, 1 reviewer, **Allow requestors to approve their own changes** off, and under **When new changes are pushed** **Reset all approval votes (does not reset votes to reject or wait)**. The agent account then cannot approve or complete the PR alone (alternative: the owner as a required reviewer). |
+| `main` and `feature/vX.Y` | Branch policy with match kind `exact` (a `prefix` on `feature/` would also lock the agents' own branches): PR required, branch not deletable; plus **Require a minimum number of reviewers** on, 1 reviewer, **Allow requestors to approve their own changes** off, and under **When new changes are pushed** **Reset all approval votes (does not reset votes to reject or wait)**. A single agent account then cannot approve or complete the PR alone. With several agent accounts one could approve the PR of another: add the owner as a required reviewer. |
 | `release/<version>` | No policy (variant b): the agents may push it for the release train. Variants: (a) policy like `feature/vX.Y`, then no direct pushes; (c) a `prefix` policy on `release/`. |
 | The agents' own `feature/...` branches | No policy. |
 
@@ -709,8 +709,8 @@ Rights per role:
 Branch creators: Microsoft documents that the creator of a branch gets explicit Allow for Contribute, Force push, Manage permissions (when the repository setting **Permissions management** is on) and Remove others' locks ("Set branch permissions"). So:
 
 - The owner creates `main` and `feature/vX.Y`, never the agent account; otherwise it could grant itself `Bypass policies when pushing` there and the table above would be false for that branch. Also turn off **Permissions management** or remove the creator's explicit Allow.
-- `release/<version>` is cut by the strand (variant b), so the agent account gets `Force push` on it and can rewrite or delete it. Either set `Force push` to Deny for `<agents-group>` on `release/` or accept that variant b leaves release branches unprotected on the Azure side.
-- Verify in the portal's permission view for the branch (Branch security > effective permissions); whether Deny beats the creator's explicit Allow was not verified live.
+- `release/<version>` is cut by the strand (variant b), so the agent account gets `Force push` on it and can rewrite or delete it. Variant b therefore leaves release branches unprotected on the Azure side. Do not rely on a `Force push` Deny for `<agents-group>` on the `release/` folder: the creator's permissions are set directly on the branch and, according to Microsoft, override inherited ones. If you want protection, turn off **Permissions management** first (otherwise the creator can grant the right again), then either the owner creates `release/<version>` (the agents can still push to it) or the owner removes the agent account's explicit `Force push` Allow on that branch after each cut.
+- Check the result under Repos > Branches > ... > **Branch security**: select the agent account and read the state of `Force push` and `Manage permissions`. How an inherited Deny and the creator's explicit Allow combine was not verified live.
 
 Where to set it: in the portal under Repos > Branches > ... > Branch policies, and under Project settings > Repositories > Security (Microsoft Learn: "Branch policies and settings", "Set Git repository permissions"). Check a branch: `az repos policy list --repository-id <id> --branch main`. Check the secret scan: `ls <hooks-dir>/pre-push.gitleaks` (executable file present).
 
