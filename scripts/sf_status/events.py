@@ -57,13 +57,14 @@ SCHEMA: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
     "follow_up_due": (("follow_up_id",), ()),
     "nudge": (("case", "text"), ("delivered",)),
     "undelivered": (("seq",), ()),
-    "note": (("text",), ("to", "id")),
+    "note": (("text",), ("to", "id", "source")),
+    "reply": (("note_id", "text"), ()),
     "quota": (("text",), ()),
     "tomorrow": (("lines",), ()),
 }
 COMMON_FIELDS = ("kind", "strand", "time", "project", "host", "picked_at")  # host, picked_at: optional on every kind
 TIME_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
-ID_FIELDS = ("id", "question_id", "request_id", "follow_up_id")
+ID_FIELDS = ("id", "question_id", "request_id", "follow_up_id", "note_id")
 
 
 def valid_id(value) -> bool:
@@ -226,6 +227,8 @@ def _validate_new_kinds(kind: str, event: dict) -> None:
         _text(event, "text")
         if "to" in event and event["to"] != "supervisor":
             raise ValueError(f"invalid note target: {event['to']!r}")
+    elif kind == "reply":
+        _text(event, "text")
     elif kind == "quota":
         if not isinstance(event["text"], str):
             raise ValueError("text must be a string (empty clears)")

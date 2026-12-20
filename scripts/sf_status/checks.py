@@ -210,6 +210,17 @@ def backport_findings(project: Project, releases: Releases) -> tuple[list[Findin
     return _unique(out), tuple(keep)
 
 
+def role_findings(project: Project, role: str) -> list[Finding]:
+    """An azure-devops project on a server without a role: nothing is mirrored, and nothing else would say so."""
+    if project.ticket_source != "azure-devops" or role in ("main", "workbench"):
+        return []
+    name = project.name
+    return [Finding("devops/role-missing", "devops-role-missing", "warning", f"{name}: tickets are not mirrored",
+                    f"{name}: ticket source azure-devops needs a server role, this server has role {role!r}. "
+                    'Set "role": "main" in the server section of ~/.claude/software-factory.json on the main server, '
+                    '"role": "workbench" on a workbench.')]
+
+
 EXPIRY_DAYS = 14
 FAILED_RUNS = 3
 

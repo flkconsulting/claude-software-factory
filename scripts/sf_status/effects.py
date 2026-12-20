@@ -36,6 +36,11 @@ def read_meminfo(host: "Workbench | None" = None) -> str | None:
         return None
 
 
+def git(folder: Path, *args: str, timeout: int = 30) -> subprocess.CompletedProcess | None:
+    """One git command in `folder`, never asking for a password; None if git is missing or times out."""
+    return _run(["git", "-C", str(folder), *args], timeout=timeout, env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
+
+
 def git_config(folder: Path, key: str) -> str | None:
     """Value of a git config key in a repository; None if unset or git is missing."""
     r = _run(["git", "-C", str(folder), "config", "--get", key])
@@ -122,6 +127,17 @@ def ssh(target: str, command: str, timeout: int = 30, stdin: str | None = None) 
 def scp(target: str, local: Path, remote_path: str, timeout: int = 30) -> bool:
     """Copy one local file to `remote_path` on another server; False on any failure."""
     argv = ["scp", *_SSH_OPTIONS, "--", str(local), f"{target}:{remote_path}"]
+    try:
+        r = subprocess.run(argv, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                           timeout=timeout, stdin=subprocess.DEVNULL)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return False
+    return r.returncode == 0
+
+
+def scp_from(target: str, remote_path: str, local: Path, timeout: int = 30) -> bool:
+    """Copy one file of another server to `local`; False on any failure."""
+    argv = ["scp", *_SSH_OPTIONS, "--", f"{target}:{remote_path}", str(local)]
     try:
         r = subprocess.run(argv, capture_output=True, text=True, encoding="utf-8", errors="replace",
                            timeout=timeout, stdin=subprocess.DEVNULL)

@@ -81,8 +81,13 @@ def problems(state_dir: Path, project: str, strand: str, cwd: Path,
     if code != 0:
         raise GateError("git rev-parse HEAD failed")
     code, upstream = _git(cwd, deadline, "rev-parse", "@{u}")
-    if code != 0:
-        out.append("branch has no upstream")
-    elif upstream != head:
-        out.append("branch not pushed: HEAD differs from @{u}")
+    if code == 0 and upstream == head:
+        return out
+    tracked = code == 0
+    code, branch = _git(cwd, deadline, "rev-parse", "--abbrev-ref", "HEAD")
+    if code == 0 and branch != "HEAD":  # a push without -u sets no upstream, but it does move this ref
+        code, pushed = _git(cwd, deadline, "rev-parse", "--verify", "--quiet", f"refs/remotes/origin/{branch}")
+        if code == 0 and pushed == head:
+            return out
+    out.append("branch not pushed: HEAD differs from @{u}" if tracked else "branch has no upstream")
     return out

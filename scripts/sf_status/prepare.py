@@ -4,14 +4,14 @@ import sys
 
 from . import effects, events
 from .config import ServerConfig, find_workbench
-from .projects import Project
+from .projects import Project, main_only
 
 EXIT_NO_BASE = 3
 
 
 def worktree_script(folder: str, worktree: str, branch: str, base: str) -> str:
     """POSIX sh that makes `worktree` for `branch`: an existing worktree stays as it is, an existing local branch
-    is checked out without -b, otherwise the branch starts at origin/<base> (exit 3 if that does not exist).
+    is checked out without -b, otherwise the branch starts at origin/<base> (exit 3 if that does not exist), which is not its upstream.
     Every value goes through shlex.quote and is only used as a quoted variable."""
     return "\n".join([
         f"F={shlex.quote(folder)}; WT={shlex.quote(worktree)}; BR={shlex.quote(branch)}; BASE={shlex.quote(base)}",
@@ -25,7 +25,7 @@ def worktree_script(folder: str, worktree: str, branch: str, base: str) -> str:
         'if ! git -C "$F" show-ref --verify --quiet "refs/remotes/origin/$BASE"; then',
         f'  echo "origin/$BASE does not exist" >&2; exit {EXIT_NO_BASE}',
         "fi",
-        'exec git -C "$F" worktree add -b "$BR" "$WT" "origin/$BASE"',
+        'exec git -C "$F" worktree add --no-track -b "$BR" "$WT" "origin/$BASE"',
     ])
 
 
@@ -50,6 +50,8 @@ def prepare(cfg: ServerConfig, project: Project, host: str | None, short: str, b
         wb = find_workbench(cfg, host)
         if wb is None or wb.project != project.name:
             return _fail(f"{host!r} is not a workbench of project {project.name!r}")
+        if main_only(project):
+            return _fail(f"strands of project {project.name!r} run on {cfg.name} only: ticket source azure-devops, and the access to its code in Azure Repos is only there")
     folder = str(wb.clone) if wb else project.folder.rstrip("/")
     worktree = f"{folder}-{short}"
     script = worktree_script(folder, worktree, branch, base)

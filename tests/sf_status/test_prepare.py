@@ -96,6 +96,18 @@ def test_unknown_host_refused(cfg, project, fake_ssh):
     assert fake_ssh.calls == []
 
 
+def test_azure_devops_worktree_only_on_the_main_server(cfg, project, repo, fake_ssh, capsys):
+    wb = Workbench("server-b", "user@server-b", "proj-a", Path("/srv/proj-a"))
+    cfg = dataclasses.replace(cfg, workbenches=(wb,))
+    project = dataclasses.replace(project, ticket_source="azure-devops")
+    origin = git("remote", "get-url", "origin", cwd=repo)
+    git("remote", "set-url", "origin", "https://dev.azure.com/org/p/_git/r", cwd=repo)
+    assert prepare.prepare(cfg, project, "server-b", "alpha", "feature/alpha", "dev") == (1, "")
+    assert "azure-devops" in capsys.readouterr().err and not fake_ssh.calls
+    git("remote", "set-url", "origin", origin, cwd=repo)
+    assert prepare.prepare(cfg, project, None, "alpha", "feature/alpha", "dev")[0] == 0
+
+
 def test_values_are_quoted():
     import shlex
     branch = "feat x; touch /tmp/pwned"
@@ -110,3 +122,10 @@ def test_cli_prepare_prints_worktree_path(cfg, project, repo, monkeypatch, capsy
     monkeypatch.setattr(cli, "_project", lambda name, state_dir: project)
     assert cli.main(["prepare", "--project", "proj-a", "--short", "alpha", "--branch", "feature/alpha"]) == 0
     assert capsys.readouterr().out.strip() == f"{repo}-alpha"
+
+
+def test_new_branch_does_not_track_the_base(cfg, project, repo):
+    code, path = prepare.prepare(cfg, project, None, "alpha", "feature/alpha", "main")
+    assert code == 0
+    got = subprocess.run(["git", "rev-parse", "--abbrev-ref", "@{u}"], cwd=path, capture_output=True, text=True)
+    assert got.returncode != 0

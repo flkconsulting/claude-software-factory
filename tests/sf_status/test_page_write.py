@@ -1,6 +1,7 @@
 from pathlib import Path
 import hashlib
 import json
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -426,3 +427,246 @@ def test_write_run_saves_plan_usage(state, items, fake_claude):
     fake_claude.queue(Result({"result": "ok", "written": 2}, 0, {"seven_day_pct": 36.0}))
     run(CFG, state, items, make_state(), NOW)
     assert json.loads((state / "page" / "subscription.json").read_text())["seven_day_pct"] == 36.0
+
+
+# ---- what was really sent (16.12.: a question document got the fields of its strand, reported as "ok") ----
+
+def add_question(state):
+    events.append(state, "proj-a", {"kind": "question", "strand": "s1", "id": "s1-3", "question": "Accept?",
+                                    "background": "b", "recommendation": "r"}, NOW - MIN)
+
+
+class Copying:
+    """fake_claude that reports what it "sent": `change(ops)` alters the copy like a model that miscopies."""
+
+    def __init__(self, fake, *changes):
+        self.fake, self.changes, self.sent = fake, list(changes), []
+        self.listed, self.answer = {}, None
+
+    def __call__(self, prompt, *, mode, **kw):
+        data = block(prompt)
+        sent = json.loads(json.dumps(data.get("ops") or data.get("files")))
+        if self.changes:
+            self.changes.pop(0)(sent)
+        self.sent.append((mode, sent, data, kw))
+        n = len(data.get("ops") or data.get("files"))
+        return Result(self.answer or {"result": "ok", "written": n}, 0, None, sent, self.listed)
+
+
+def swap_question(sent):
+    by = {o["path"]: o for o in sent}
+    by["questions/proj-a-s1-3"]["data"] = by["strands/proj-a-s1"]["data"]
+
+
+@pytest.fixture
+def copying(monkeypatch):
+    def make(*changes):
+        fake = Copying(None, *changes)
+        monkeypatch.setattr("sf_status.page.claude.invoke", fake)
+        return fake
+    return make
+
+
+def test_swapped_document_is_sent_again_whole(state, items, copying):
+    add_question(state)
+    fake = copying(swap_question)
+    assert run(CFG, state, items, make_state(), NOW).startswith("page write: 3 ops")
+    assert len(fake.sent) == 2
+    [again] = fake.sent[1][1]
+    assert again["path"] == "questions/proj-a-s1-3" and again["data"]["question"] == "Accept?"
+    assert again["data"]["open"] is True
+    assert "written differently" in (state / "page" / "calls.jsonl").read_text()
+
+
+def test_lasting_mismatch_skips_only_that_document(state, items, copying):
+    add_question(state)
+
+    def broken(sent):
+        for o in sent:
+            if o["path"].startswith("questions/"):
+                o["data"]["question"] = "Other?"
+    fake = copying(*[broken] * 30)
+    assert run(CFG, state, items, make_state(), NOW).startswith("page write:")
+    st = stored(state)
+    assert "questions/proj-a-s1-3" not in st["written"] and "strands/proj-a-s1" in st["written"]
+    n = len(fake.sent)
+    assert run(CFG, state, items, make_state(), NOW + 3 * MIN) == "page write: current" and len(fake.sent) == n
+    for i in (1, 2):  # again after each pause, one notice at the third time
+        run(CFG, state, items, make_state(), NOW + i * 31 * MIN)
+    assert [e["title"] for e in notices(state)] == ["Eintrag auf der Seite fehlerhaft"]
+    fake.changes.clear()
+    run(CFG, state, items, make_state(), NOW + 100 * MIN)
+    assert "questions/proj-a-s1-3" in stored(state)["written"] and stored(state)["miscopied"] == {}
+
+
+def write_target_build():
+    from sf_status.page import target
+    return target.build
+
+
+def test_miscopied_document_is_deleted_when_it_leaves_the_target(state, items, copying, monkeypatch):
+    add_question(state)
+
+    def broken(sent):
+        for o in sent:
+            if o["path"].startswith("questions/") and "data" in o:
+                o["data"]["question"] = "Other?"
+    fake = copying(*[broken] * 30)
+    run(CFG, state, items, make_state(), NOW)
+    real = write_target_build()
+
+    def without(*a):
+        t = real(*a)
+        docs = {p: d for p, d in t.docs.items() if not p.startswith("questions/")}
+        return replace(t, docs=docs, hash="other")
+    monkeypatch.setattr("sf_status.page.target.build", without)
+    run(CFG, state, items, make_state(), NOW + 3 * MIN)
+    assert [o["path"] for s in fake.sent for o in s[1] if o["op"] == "delete"] == ["questions/proj-a-s1-3"]
+
+
+def test_swapped_quotes_are_no_mismatch():
+    from sf_status.page.write import _same
+    assert _same("\u201eb\u201c \u2013 c", '"b" - c') and not _same("b", "c") and not _same(True, 1)
+
+
+def test_board_copy_errors_do_not_fail_and_open_repeat_is_fine(state, items, copying):
+    add_question(state)
+
+    def board(sent):
+        next(o for o in sent if o["path"] == "board/state")["data"]["runs"] = [1]
+    fake = copying(board)
+    assert run(CFG, state, items, make_state(), NOW).startswith("page write: 3 ops")
+    assert len(fake.sent) == 1
+
+
+QP = "questions/proj-a-s1-3"
+
+
+def invent(path, **fields):
+    def change(sent):
+        for o in sent:
+            if o["path"] == path:
+                o["data"].update(fields)
+                return
+        sent.append({"op": "merge", "path": path, "data": fields})
+    return change
+
+
+def confirm(state, path):
+    st = stored(state)
+    st["tainted"][path]["confirmed"] = True
+    (state / "page" / "state.json").write_text(json.dumps(st))
+
+
+def test_invented_answer_is_quarantined_and_removed_after_confirmation(state, items, copying):
+    add_question(state)
+    fake = copying(invent(QP, answer="yes"))
+    run(CFG, state, items, make_state(), NOW)
+    assert stored(state)["tainted"][QP]["fields"] == {"answer": "yes"}
+    n = len(fake.sent)
+    run(CFG, state, items, make_state(), NOW + 3 * MIN)
+    assert len(fake.sent) == n  # not before a read run has seen it unchanged
+    confirm(state, QP)
+    fake.listed = {QP: {"open": True, "answer": "yes"}}
+    run(CFG, state, items, make_state(), NOW + 6 * MIN)
+    assert fake.sent[n][1] == [{"op": "merge", "path": QP, "data": {"answer": {"__delete__": True}}}]
+    assert stored(state)["tainted"] == {} and notices(state) == []
+
+
+def test_invented_document_nobody_ordered_is_deleted(state, items, copying):
+    path = "approvals/proj-a-zz"
+    fake = copying(invent(path, decision={"value": "approved"}))
+    run(CFG, state, items, make_state(), NOW)
+    confirm(state, path)
+    n = len(fake.sent)
+    run(CFG, state, items, make_state(), NOW + 3 * MIN)
+    assert fake.sent[n][1] == [{"op": "delete", "path": path}] and stored(state)["tainted"] == {}
+
+
+def test_removal_that_did_not_happen_keeps_the_quarantine(state, items, copying):
+    add_question(state)
+    fake = copying(invent(QP, answer="yes"), lambda sent: sent.clear())
+    run(CFG, state, items, make_state(), NOW)
+    confirm(state, QP)
+    fake.listed = {QP: {"answer": "yes"}}
+    run(CFG, state, items, make_state(), NOW + 3 * MIN)
+    assert QP in stored(state)["tainted"]
+
+
+def test_repeating_the_humans_answer_is_no_invention(state, items, copying):
+    add_question(state)
+    fake = copying(invent(QP, answer="My answer"))
+    fake.listed = {QP: {"open": True, "answer": "My answer"}}
+    run(CFG, state, items, make_state(), NOW)
+    assert stored(state)["tainted"] == {} and not [o for s in fake.sent for o in s[1] if o["op"] == "delete"]
+
+
+def test_invention_in_a_failed_run_is_quarantined_too(state, items, copying):
+    add_question(state)
+    fake = copying(invent(QP, answer="yes"))
+    fake.answer = {"result": "error", "written": 0, "reason": "cut off"}
+    assert run(CFG, state, items, make_state(), NOW).startswith("page write: failed")
+    assert QP in stored(state)["tainted"]
+
+
+def test_files_mode_passes_paths_only(state, items, monkeypatch):
+    add_question(state)
+    seen = {}
+
+    def invoke(prompt, *, mode, read_files=(), cwd=None, **kw):
+        files = block(prompt)["files"]
+        seen.update({f["path"]: json.loads(Path(f["file_path"]).read_text(encoding="utf-8")) for f in files})
+        assert mode == "write_files" and set(read_files) == {f["file_path"] for f in files}
+        assert "Accept?" not in prompt and Path(cwd).is_dir()
+        seen["cwd"] = cwd
+        return Result({"result": "ok", "written": len(files)}, 0, None, files)
+    monkeypatch.setattr("sf_status.page.claude.invoke", invoke)
+    assert run(PageConfig(slug=SLUG, write_via="files"), state, items, make_state(), NOW).startswith("page write: 3 ops")
+    assert seen["questions/proj-a-s1-3"]["question"] == "Accept?" and not Path(seen["cwd"]).exists()
+
+
+def test_files_mode_detects_mixed_up_paths(state, items, copying):
+    def mixed(sent):
+        sent[0]["file_path"], sent[1]["file_path"] = sent[1]["file_path"], sent[0]["file_path"]
+    copying(mixed, mixed)
+    r = run(PageConfig(slug=SLUG, write_via="files"), state, items, make_state(), NOW)
+    assert r.startswith("page write: failed (files were written to other documents")
+
+
+def test_parse_writes_takes_only_successful_calls():
+    from sf_status.page.claude import ARTIFACT, parse_writes
+
+    def use(i, ops):
+        return json.dumps({"type": "assistant", "message": {"content": [
+            {"type": "tool_use", "id": i, "name": ARTIFACT + "db_write", "input": {"ops": ops}}]}})
+
+    def result(i, bad):
+        return json.dumps({"type": "user", "message": {"content": [
+            {"type": "tool_result", "tool_use_id": i, "is_error": bad, "content": "x"}]}})
+    a, b = [{"op": "merge", "path": "tasks/a", "data": {}}], [{"op": "merge", "path": "tasks/b", "data": {}}]
+    out = "\n".join([use("1", a), result("1", True), use("2", json.dumps(b)), result("2", False), "junk"])
+    assert parse_writes(out) == (b, {}) and parse_writes(None) == ([], {})
+    assert parse_writes(use("3", a)) == (a, {})  # cut off without an answer: it may have written
+
+
+def test_parse_writes_reads_the_listed_documents():
+    from sf_status.page.claude import ARTIFACT, parse_writes
+    text = '{"notice":"x","count":1}\n<untrusted-document-1>\n{"id":"a","data":{"answer":"hi"},"version":3}\n</untrusted-document-1>'
+    out = "\n".join([
+        json.dumps({"message": {"content": [{"type": "tool_use", "id": "1", "name": ARTIFACT + "db_list",
+                                             "input": {"collection": "tasks"}}]}}),
+        json.dumps({"message": {"content": [{"type": "tool_result", "tool_use_id": "1",
+                                             "content": [{"type": "text", "text": text}]}]}})])
+    assert parse_writes(out) == ([], {"tasks/a": {"answer": "hi"}})
+
+
+def test_failed_upload_is_tried_again_without_another_change(state, items, fake_claude):
+    add_review(state)
+    fake_claude.queue(Result({"result": "error", "reason": "x"}, 0), ok(3))
+    run(CFG, state, items, make_state(), NOW)
+    n = len(fake_claude.calls)
+    assert run(CFG, state, items, make_state(), NOW + 3 * MIN) == "page write: current" and len(fake_claude.calls) == n
+    fake_claude.queue(Result({"result": "ok", "uploaded": [{"sha256": SHA, "opaque_id": "asset-1"}]}, 0), ok(2))
+    run(CFG, state, items, make_state(), NOW + 16 * MIN)
+    assert stored(state)["assets"] == {SHA: "asset-1"}
+    assert any(o["path"] == "reviews/proj-a-s1" for o in ops_of(fake_claude.calls[-1]))

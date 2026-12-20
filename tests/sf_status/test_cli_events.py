@@ -282,6 +282,14 @@ def test_dismiss_by_time_ambiguous_needs_title(env, capsys):
     assert [n["title"] for n in _shown(env)] == ["one"]
 
 
+def test_dismiss_two_notices_of_the_same_second_and_title(env):
+    t = _recent_time()
+    _notice("a", "one", t, env)
+    _notice("b", "one", t, env)
+    assert cli.main(["dismiss", "--project", "p", "--time", t[:19] + "Z", "--title", "one"]) == 0
+    assert _shown(env) == []
+
+
 def test_dismiss_by_strand_and_all(env):
     _notice("a", "one", _recent_time(), env)
     _notice("a", "two", _recent_time(), env)

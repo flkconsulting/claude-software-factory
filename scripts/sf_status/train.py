@@ -13,7 +13,7 @@ from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from . import collect, effects, events, plan_edit, planning, wave_plan
+from . import collect, effects, events, plan_edit, plan_push, planning, wave_plan
 from .config import ServerConfig
 from .planning import Releases, Version
 from .projects import TIME_RE, TRAIN_DAYS, Project
@@ -247,6 +247,13 @@ def _header(text: str) -> list[str]:
     return list(DEFAULT_COLUMNS)
 
 
+def _finished(state_dir: Path, project: Project, short: str) -> bool:
+    try:
+        return collect.strand_states(events.read(state_dir, project.name)[0]).get(short) in collect.FINISHED
+    except (OSError, ValueError):
+        return False
+
+
 def process_answers(cfg: ServerConfig, projects: list[Project], state_dir: Path, now: datetime) -> None:
     """Evaluate answers to train questions and write the approval row; see the plan, Task 3.
 
@@ -314,6 +321,7 @@ def _handle(project: Project, state_dir: Path, now: datetime, entry: dict, q: di
                 f"Your answer to {qid} suspends the train of {date_}.")
         return
     short = short_for(version)
+    plan_push.pull(project)
     path = Path(project.folder) / project.wave_plan
     try:
         original = path.read_bytes()
@@ -322,6 +330,8 @@ def _handle(project: Project, state_dir: Path, now: datetime, entry: dict, q: di
         return
     text = original.decode("utf-8", errors="replace")
     done = any(r.short == short and r.approved for r in wave_plan.parse_wave_plan(text))
+    again = done and _finished(state_dir, project, short)
+    done = done and not again
     if not done:  # an existing row means a repeat after a crash: nothing to write
         busy = open_train_strands(project, state_dir)
         if busy:
@@ -349,7 +359,10 @@ def _handle(project: Project, state_dir: Path, now: datetime, entry: dict, q: di
             "short": short, "strand": f"Release train {version}", "approval": f'yes - "{words}"',
             "starts when": "immediately", "branch": f"release/{version}", "base": line,
             "migrations": "none", "may change": f"release/{version}"})
-        reason = plan_edit.write_and_commit(project, _insert_row(text, row), original,
+        new_text = _insert_row(text, row)
+        if again:  # the train of this version ran and ended: approve its row anew, the changed row wakes the supervisor
+            new_text = wave_plan.set_cell(text, short, "approval", f'yes - "{words}" ({now:%Y-%m-%dT%H:%MZ})') or new_text
+        reason = plan_edit.write_and_commit(project, new_text, original,
                                             f"chore(planning): approve train {version}")
         if reason == plan_edit.UNWRITABLE:
             _wait(state_dir, project, now, q, date_, reason, f"Cannot write {project.wave_plan}.")

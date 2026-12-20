@@ -161,14 +161,19 @@ def check_delivery(cfg: ServerConfig, items: list[Project], state_dir: Path, mar
                     first.setdefault(k, t)
             elif e.get("kind") == "delivered":
                 resolved.add(k)
+            elif e.get("kind") == "start":  # a new strand of that name counts its follow-ups from 1 again
+                first = {x: t for x, t in first.items() if x[0] != k[0]}
+                resolved = {x for x in resolved if x[0] != k[0]}
         for (strand, seq), t0 in first.items():
             key = f"{project.name}/{strand}/{seq}"
             entry = delivery.get(key)
+            if entry is not None and entry.setdefault("t0", t0) != t0:
+                entry = None  # the same follow-up number of an earlier strand
             if entry is None:
                 if first_run or ts - t0 > WINDOW:
-                    delivery[key] = {"done": True}
+                    delivery[key] = {"done": True, "t0": t0}
                     continue
-                entry = delivery[key] = {}
+                entry = delivery[key] = {"t0": t0}
             if entry.get("done"):
                 continue
             if (strand, seq) in resolved or ts - t0 > WINDOW:

@@ -231,6 +231,17 @@ def test_launched_strand_without_report_is_not_reported_gone(cfg, state, project
     assert of_kind(state, "notice") == []
 
 
+def test_server_strand_that_died_is_reported_gone(cfg, state, projects, fake):
+    start = {"kind": "start", "topic": "t", "text": "started", "model": "sonnet"}
+    events.append(state, "alpha", {**start, "strand": "early"}, _at(NOW - 600))  # never reported
+    events.append(state, "alpha", {**start, "strand": "fresh"}, _at(NOW - 60))
+    events.append(state, "alpha", {**start, "strand": "old"}, _at(NOW - 3 * 86400))
+    report(state, "a")
+    write_report(state, "a", "A IN PROGRESS")  # strands keep this line while they work
+    collect.collect(cfg, projects, NOW)
+    assert sorted(n["strand"] for n in of_kind(state, "notice")) == ["a", "early"]
+
+
 def _at(ts):
     from datetime import datetime, timezone
     return datetime.fromtimestamp(ts, timezone.utc)
@@ -822,8 +833,10 @@ def test_state_hosts_rows(tmp_path, state, wprojects, fake):
     assert got["server-c"]["brake"] == "unreachable" and got["server-c"]["free_gb"] is None
     assert got["server-d"]["brake"] == "ok"
     hosts = json.loads((state / "markers" / "hosts.json").read_text())
-    assert hosts == {"server-a": {"free_gb": 12.0, "ok": True}, "server-b": {"free_gb": 4.0, "ok": False},
-                     "server-c": {"free_gb": None, "ok": False}, "server-d": {"free_gb": 12.0, "ok": True}}
+    assert hosts == {"server-a": {"free_gb": 12.0, "ok": True, "slot": True},
+                     "server-b": {"free_gb": 4.0, "ok": False, "slot": True},
+                     "server-c": {"free_gb": None, "ok": False, "slot": False},
+                     "server-d": {"free_gb": 12.0, "ok": True, "slot": True}}
 
 
 def test_state_hosts_unreadable_memory_is_unknown(wcfg, state, wprojects, fake, monkeypatch):

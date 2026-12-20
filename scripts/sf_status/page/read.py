@@ -19,17 +19,23 @@ from .. import cli, events
 from ..projects import Project
 from . import claude, target as target_mod
 from .config import PageConfig, page_dir
-from .write import FAIL_LIMIT, PAUSE, _num, _save, load_state, notify
+from .write import FAIL_LIMIT, PAUSE, _num, _same, _save, load_state, notify
 
-COLLECTIONS = ["questions", "tasks", "notices", "reviews", "approvals"]
+COLLECTIONS = ["questions", "tasks", "notices", "reviews", "approvals", "messages"]
 HIT_MINUTES = 5
 ANSWER_MAX = 3200  # "Einverstanden mit der Empfehlung zu Frage <id>: " + a recommendation of up to 3000 characters
 REMARK_MAX = 1000
 REJECT_MAX = 1000
+MESSAGE_MAX = 1500
+RETRY_NOTICE = 3  # tries until the notice; the action is tried on until RETRY_MAX
+RETRY_MAX = 20
+SAME_MESSAGE_MINUTES = 2
 ANSWER_BYTES = 3500  # an answer may carry a whole recommendation; the rest of its event line stays well below 500 bytes
 LINE_BYTES = 3000  # an event line may hold 4000 bytes in all; counted on the JSON-escaped text
 NOTICE_TITLE = "Antworten von der Seite kommen nicht an"
 REFUSED_TITLE = "Antwort von der Seite abgewiesen"
+DELAYED_TITLE = "Antwort von der Seite wartet"
+RETRY = -1
 _CONTROL = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029\u200b-\u200f\u202a-\u202e\u2066-\u2069]")
 
 
@@ -38,6 +44,7 @@ class Action:
     key: str
     argv: list[str]
     value: str
+    sent_at: str = ""  # messages only
 
 
 def clean_text(text: str, limit: int, max_bytes: int = LINE_BYTES) -> str:
@@ -108,6 +115,10 @@ def _action(path: str, kind: str, project: str, key: str, extra: dict, fields: d
         text = _text(fields.get("answer"), ANSWER_MAX, ANSWER_BYTES)
         if text:
             return ["answer", "--project", project, "--id", key, *src, *_positional(text)], text
+    elif kind == "message":
+        text = _text(fields.get("message"), MESSAGE_MAX)
+        if text and _moment(fields.get("sent_at")) and fields["sent_at"] != extra.get("handled"):
+            return ["note", "--project", project, "--strand", "page", "--to", "supervisor", *src, *_positional(text)], text
     elif kind == "task":
         if fields.get("done") is True and extra.get("strand"):
             return ["task", "--project", project, "--strand", extra["strand"], "--done", key, *src], "done"
@@ -162,8 +173,48 @@ def parse(entries: list, index: dict) -> tuple[list[Action], int]:
             continue
         argv, value = made
         digest = hashlib.sha256(value.encode("utf-8")).hexdigest()[:12]
+        if kind == "message":  # its own time is the key: `since` moves with every recorded note
+            actions.append(Action(f"{path}|{fields['sent_at']}|{digest}", argv, value, fields["sent_at"]))
+            continue
         actions.append(Action(f"{path}|{extra.get('since', '')}|{digest}", argv, value))
     return actions, dropped
+
+
+def drop_invented(entries: list, st: dict) -> list:
+    """Entries without the page fields the write model invented (see write._note_invented). An entry that differs
+    from them was changed by the human since: it counts, and the quarantine ends."""
+    tainted = st.get("tainted") if isinstance(st.get("tainted"), dict) else {}
+    out = []
+    for entry in entries:
+        path = entry.get("path") if isinstance(entry, dict) else None
+        fields = entry.get("fields") if isinstance(entry, dict) else None
+        if not isinstance(path, str) or path not in tainted or not isinstance(fields, dict):
+            out.append(entry)
+            continue
+        mine = {k: v for k, v in fields.items() if k in target_mod.PAGE_FIELDS}
+        if all(k in tainted[path]["fields"] and _same(tainted[path]["fields"][k], v) for k, v in mine.items()):
+            tainted[path]["confirmed"] = True
+            out.append({**entry, "fields": {k: v for k, v in fields.items() if k not in target_mod.PAGE_FIELDS}})
+        else:
+            del tainted[path]
+            out.append(entry)
+    return out
+
+
+def _repeated(st: dict, action: Action) -> bool:
+    """The same message again because the read run miscopied its time by a little."""
+    last = (st.get("mailbox") or {}).get(action.key.split("|")[0])
+    if not isinstance(last, dict) or last.get("text") != action.key.rsplit("|", 1)[1]:
+        return False
+    a, b = _moment(last.get("sent_at")), _moment(action.sent_at)
+    return a is not None and b is not None and abs(a - b) < timedelta(minutes=SAME_MESSAGE_MINUTES)
+
+
+def _handled(st: dict, action: Action) -> None:
+    """Remember the time of a taken message: the page frees its field when `handled` equals its own `sent_at`."""
+    if action.sent_at:
+        path, _, digest = action.key.split("|")
+        st.setdefault("mailbox", {})[path] = {"sent_at": action.sent_at, "text": digest}
 
 
 def heal(entries: list, st: dict) -> int:
@@ -180,6 +231,17 @@ def heal(entries: list, st: dict) -> int:
         if isinstance(old, dict) and isinstance(old.get("open"), bool) and old["open"] != fields["open"]:
             del written[path]
             healed += 1
+    # an open document without `open` on the page is damaged (16.12.: a question got the fields of a strand)
+    whole = {e["path"] for e in entries if isinstance(e, dict) and isinstance(e.get("path"), str)
+             and isinstance(e.get("fields"), dict) and isinstance(e["fields"].get("open"), bool)}
+    before = st.get("absent") if isinstance(st.get("absent"), list) else []
+    absent = [p for p, d in written.items() if p.split("/", 1)[0] in COLLECTIONS and p not in whole
+              and isinstance(d, dict) and d.get("open") is True]
+    for path in [p for p in absent if p in before]:  # twice in a row: the read run may skip one by mistake
+        absent.remove(path)
+        del written[path]
+        healed += 1
+    st["absent"] = absent
     if healed:
         st.pop("written_hash", None)
     return healed
@@ -213,7 +275,13 @@ def _fetch(cfg: PageConfig, state_dir: Path) -> tuple[list | None, str]:
     return so["entries"], ""
 
 
+def _name(action: Action) -> str:
+    """Document name for a notice title: two notices of one run must differ, a notice is told by time and title."""
+    return action.key.split("|")[0].split("/", 1)[-1][:60]
+
+
 def _record(state_dir: Path, action: Action) -> int:
+    """Exit code of the command; RETRY when it failed for a reason that can pass (exit 1 without "ignored")."""
     err = io.StringIO()
     try:
         with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
@@ -223,7 +291,7 @@ def _record(state_dir: Path, action: Action) -> int:
         err.write(f"{type(e).__name__}: {e}")
     claude.log_call(state_dir, "record", rc in (0, 1), f"{action.argv[0]} {action.key.split('|')[0]} rc={rc} "
                     f"{' '.join(err.getvalue().split())}"[:200], 0)
-    return rc
+    return RETRY if rc == 1 and "; ignored" not in err.getvalue() else rc
 
 
 def _fail(state_dir: Path, items: list[Project], st: dict, reason: str, now: datetime) -> str:
@@ -253,26 +321,46 @@ def _read(cfg: PageConfig, state_dir: Path, items: list[Project], state, now: da
         return result
     st.pop("read_fail", None)
     st.pop("read_pause_until", None)
+    entries = drop_invented(entries, st)
     healed = heal(entries, st)
     index = target_mod.build(state_dir, items, state, now).index
     actions, dropped = parse(entries, index)
     seen = st["seen"] if isinstance(st.get("seen"), dict) else {}
     st["seen"] = seen
     only_mark = only_mark or bool(st.get("mute"))
+    retry = st["retry"] if isinstance(st.get("retry"), dict) else {}
+    waiting: dict[str, int] = {}
     recorded = 0
     for action in actions:
         if action.key in seen:
             continue
         if only_mark:
             seen[action.key] = "baseline"
+            _handled(st, action)
+            continue
+        if action.sent_at and _repeated(st, action):
+            seen[action.key] = "repeated"
+            _handled(st, action)
             continue
         rc = _record(state_dir, action)
+        if rc == RETRY:  # for example an approval while the wave plan has local changes: must not get lost
+            tries = int(_num(retry.get(action.key))) + 1
+            if tries == RETRY_NOTICE:
+                notify(state_dir, items, f"{DELAYED_TITLE}: {_name(action)}",
+                       f"{action.argv[0]} {action.key.split('|')[0]}: noch nicht uebernommen, sf-status versucht es "
+                       "weiter (Grund in page/calls.jsonl).", now)
+            if tries < RETRY_MAX:
+                waiting[action.key] = tries
+                continue
+            rc = 2
         seen[action.key] = "rejected" if rc == 2 else "done"
+        _handled(st, action)
         if rc == 2:  # the page already says "angekommen": say loudly that it was not taken
-            notify(state_dir, items, REFUSED_TITLE,
+            notify(state_dir, items, f"{REFUSED_TITLE}: {_name(action)}",
                    f"{action.argv[0]} {action.key.split('|')[0]}: sf-status hat die Angabe abgewiesen; "
                    "bitte im Terminal oder im Watcher erneut senden (Grund in page/calls.jsonl).", now)
         recorded += 1
+    st["retry"] = waiting
     st.pop("mute", None)
     if recorded:
         st["last_hit"] = now.timestamp()

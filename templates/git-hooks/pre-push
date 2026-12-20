@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# Scan the commits about to be pushed with gitleaks; a finding or an incomplete scan stops the push (fail closed).
+# Copy to the hooks folder of the clone (git rev-parse --git-path hooks) as an executable file `pre-push`.
+set -euo pipefail
+
+null=0000000000000000000000000000000000000000
+root=$(git rev-parse --show-toplevel)
+
+if ! command -v gitleaks >/dev/null 2>&1; then
+  echo "pre-push: gitleaks is missing. Push aborted." >&2
+  exit 1
+fi
+
+# gitleaks 8.30 exits 0 when its git call fails ("stderr is not empty"): the scan is then
+# incomplete, so an ERR line in its output aborts the push as well (fail closed).
+log=$(mktemp)
+trap 'rm -f "$log"' EXIT
+
+# A colored diff (color.ui=always) hides every finding from gitleaks, and git log shows no diff for merge commits:
+# --remerge-diff shows what a merge itself added; git before 2.35 gets -m, which also repeats the merged branch.
+show="--no-color -m"
+if git log -1 --remerge-diff --format= >/dev/null 2>&1; then show="--no-color --remerge-diff"; fi
+
+failed=0
+while read -r _local_ref local_sha _remote_ref remote_sha; do
+  [ "$local_sha" = "$null" ] && continue # branch deletion: nothing to scan
+  if [ "$remote_sha" != "$null" ] && git cat-file -e "$remote_sha^{commit}" 2>/dev/null; then
+    range="$remote_sha..$local_sha"
+  else
+    range="$local_sha --not --remotes" # new branch: only commits not on any remote branch
+  fi
+  if ! gitleaks git --redact --verbose --no-banner --no-color --log-level warn --log-opts="$show $range" "$root" >"$log" 2>&1; then
+    cat "$log" >&2
+    echo "pre-push: gitleaks reports possible secrets (values redacted, see above)." >&2
+    failed=1
+  else
+    cat "$log" >&2
+  fi
+  if grep -qE '^[^ ]+ ERR ' "$log"; then
+    echo "pre-push: gitleaks reported an error, scan incomplete (see above)." >&2
+    failed=1
+  fi
+done
+
+if [ "$failed" -ne 0 ]; then
+  echo "pre-push: push aborted." >&2
+  exit 1
+fi

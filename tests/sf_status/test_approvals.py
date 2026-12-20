@@ -1,5 +1,5 @@
 import subprocess
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -37,7 +37,15 @@ def project_repo(tmp_path):
 def state(tmp_path):
     d = tmp_path / "state"
     d.mkdir()
+    start_file(d, "a")
     return d
+
+
+def start_file(state, short, text="# Start file\n\n**Model:** sonnet\n"):
+    f = state / "start" / "proj-a" / f"{short}.md"
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(text)
+    return f
 
 
 def plan(repo):
@@ -97,11 +105,11 @@ def test_reject_needs_open_request_and_wakes(project_repo, state):
     assert plan(repo).read_text() == PLAN
     [e] = evs(state, "approval")
     assert (e["decision"], e["text"], e["source"]) == ("rejected", "too early", "page")
-    assert [a["short"] for a in approvals.open_approvals(project, evs(state))] == ["b"]
+    assert [a["short"] for a in approvals.open_approvals(project, evs(state), state)] == ["b"]
     cfg = ServerConfig(enabled=True, state_dir=state, usage_report=False)
     assert "rejected:a" in wake.collect_triggers(cfg, [project], state, NOW)
     approvals.request(state, project, "a", "again", "s1", NOW)  # a new request opens it again
-    assert [a["short"] for a in approvals.open_approvals(project, evs(state))] == ["a", "b"]
+    assert [a["short"] for a in approvals.open_approvals(project, evs(state), state)] == ["a", "b"]
 
 
 def test_request_checks_row(project_repo, state):
@@ -116,15 +124,15 @@ def test_request_checks_row(project_repo, state):
 
 def test_open_approvals_from_cell_and_event(project_repo, state):
     project, _ = project_repo
-    assert approvals.open_approvals(project, evs(state)) == [
-        {"project": "proj-a", "short": "b", "strand": "", "why": "", "since": ""}]
+    assert approvals.open_approvals(project, evs(state), state) == [
+        {"project": "proj-a", "short": "b", "strand": "", "why": "", "since": "", "start_file": "missing"}]
     approvals.request(state, project, "a", "needed for the release", "s1", NOW)
-    got = approvals.open_approvals(project, evs(state))
+    got = approvals.open_approvals(project, evs(state), state)
     assert got[0] == {"project": "proj-a", "short": "a", "strand": "s1", "why": "needed for the release",
-                      "since": "2026-12-01T23:30:00Z"}
+                      "since": "2026-12-01T23:30:00Z", "start_file": ""}
     assert [g["short"] for g in got] == ["a", "b"]
     approvals.grant(state, project, "a", "human", "cli", NOW)
-    assert [g["short"] for g in approvals.open_approvals(project, evs(state))] == ["b"]
+    assert [g["short"] for g in approvals.open_approvals(project, evs(state), state)] == ["b"]
 
 
 @pytest.fixture
@@ -179,3 +187,85 @@ def test_reject_already_decided_is_ignored(env):
 def test_cli_reject_text_limited_in_bytes(env):
     base = ["approval", "decide", "--project", "proj-a", "--short", "a", "--decision", "rejected"]
     assert cli.main([*base, "\u00fc" * 1501]) == 2  # 3002 bytes
+
+
+# ---- start file before the approval, outcome after it ----
+
+def test_request_needs_a_start_file_with_model(project_repo, state):
+    project, _ = project_repo
+    f = start_file(state, "a", "**Model:** <haiku|sonnet|opus>\n")  # the unfilled template
+    with pytest.raises(ValueError, match="no line"):
+        approvals.request(state, project, "a", "w", "s1", NOW)
+    f.unlink()
+    with pytest.raises(ValueError, match="does not exist; write it first"):
+        approvals.request(state, project, "a", "w", "s1", NOW)
+    assert evs(state) == []
+    start_file(state, "a", "**Model:** sonnet (screenshots only)\n")
+    approvals.request(state, project, "a", "w", "s1", NOW)
+
+
+def test_train_rows_need_no_start_file_before_the_approval(project_repo, state):
+    project, repo = project_repo
+    plan(repo).write_text(PLAN + "| zug-1-0 | Train | requested | now | release/1.0 |\n")
+    assert {a["short"]: a["start_file"] for a in approvals.open_approvals(project, [], state)} == {
+        "b": "missing", "zug-1-0": ""}
+
+
+def outcome(project, state, now=NOW, on=True):
+    return approvals.outcome(state, project, evs(state), evs(state, "approval")[-1], now, on)
+
+
+def test_outcome_names_the_reason_until_the_strand_starts(project_repo, state):
+    project, _ = project_repo
+    approvals.grant(state, project, "a", "human", "page", NOW)
+    assert outcome(project, state) == {"result": "waiting", "reason": "condition", "detail": "later"}
+    (state / "start" / "proj-a" / "a.md").unlink()
+    assert outcome(project, state)["reason"] == "start-file"
+    events.append(state, "proj-a", {"kind": "question", "strand": "supervisor", "id": "supervisor-1",
+                                    "question": "Row a: which tickets?", "background": "b", "recommendation": "r"}, NOW)
+    assert (outcome(project, state)["reason"], outcome(project, state)["detail"]) == ("question", "supervisor-1")
+    events.append(state, "proj-a", {"kind": "start", "strand": "a", "topic": "t", "text": "x"}, NOW)
+    assert outcome(project, state)["result"] == "started"
+
+
+def test_outcome_wait_marks_triggers_and_pause(project_repo, state):
+    project, _ = project_repo
+    approvals.grant(state, project, "a", "human", "page", NOW)
+    events.save_json(state / "supervisor" / "triggers.json", {"open": [{"id": "approved:a"}], "parked": []})
+    assert outcome(project, state)["reason"] == "woken"
+    events.save_json(state / "markers" / "slots.json", {"proj-a/a": True})
+    assert outcome(project, state)["reason"] == "slot"
+    events.save_json(state / "supervisor" / "triggers.json", {"open": [], "parked": [{"id": "approved:a"}]})
+    assert outcome(project, state)["reason"] == "parked"
+    (state / "supervisor" / "pause").write_text("")
+    assert outcome(project, state)["reason"] == "supervisor-paused"
+    project.supervisor = False
+    assert outcome(project, state)["reason"] == "supervisor-off"
+
+
+def test_outcome_rejected(project_repo, state):
+    project, _ = project_repo
+    approvals.reject(state, project, "b", "no", "human", "page", NOW)
+    assert outcome(project, state)["result"] == "rejected"
+
+
+def test_old_start_of_the_same_short_is_not_started(project_repo, state):
+    project, _ = project_repo
+    events.append(state, "proj-a", {"kind": "start", "strand": "a", "topic": "t", "text": "x"}, NOW - timedelta(days=5))
+    approvals.grant(state, project, "a", "human", "page", NOW)
+    assert outcome(project, state)["result"] == "waiting"
+    events.append(state, "proj-a", {"kind": "report", "strand": "a", "state": "running", "text": "x"}, NOW)
+    assert outcome(project, state)["result"] == "started"
+
+
+def test_outcome_checked_supervisor_off_and_reopened_trigger(project_repo, state):
+    project, repo = project_repo
+    plan(repo).write_text(PLAN.replace("| no | later |", "| requested | now |"))
+    git(repo, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-am", "x")
+    approvals.grant(state, project, "a", "human", "page", NOW)
+    assert outcome(project, state)["reason"] == "woken"
+    assert outcome(project, state, NOW + timedelta(minutes=11))["reason"] == "checked"
+    assert outcome(project, state, on=False)["reason"] == "supervisor-off"
+    both = [{"id": "approved:a"}]
+    events.save_json(state / "supervisor" / "triggers.json", {"open": both, "parked": both})
+    assert outcome(project, state)["reason"] == "woken"

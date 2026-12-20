@@ -137,6 +137,62 @@ def test_install_chains_gitleaks_hook(tmp_path):
     assert projects.has_gitleaks_pre_push(repo)
 
 
+SECRET_SCAN = Path(devops_hooks.__file__).resolve().parents[2] / "templates" / "git-hooks" / "pre-push"
+
+
+@pytest.mark.parametrize("before", ["no pre-push", "devops check without a scan"])
+def test_install_brings_the_secret_scan(tmp_path, before):
+    from sf_status import projects
+    repo = make_repo(tmp_path)
+    hooks = repo / ".git" / "hooks"
+    hooks.mkdir(exist_ok=True)
+    if before != "no pre-push":  # left by an install before 0.21.0
+        (hooks / "pre-push").write_text((TEMPLATES / "pre-push").read_text())
+        (hooks / "pre-push").chmod(0o755)
+    first = devops_hooks.install(repo)
+    assert (hooks / "pre-push.gitleaks").read_text() == SECRET_SCAN.read_text()
+    assert os.access(hooks / "pre-push.gitleaks", os.X_OK)
+    assert (hooks / "pre-push").read_text() == (TEMPLATES / "pre-push-chained").read_text()
+    assert hooks / "pre-push.gitleaks" in first
+    assert projects.has_gitleaks_pre_push(repo) and devops_hooks.skipped(repo) == []
+    devops_hooks.install(repo)
+    assert (hooks / "pre-push.gitleaks").read_text() == SECRET_SCAN.read_text()
+
+
+def test_install_leaves_the_scan_out_behind_a_foreign_hook_and_says_so(tmp_path, capsys):
+    repo = make_repo(tmp_path)
+    hooks = repo / ".git" / "hooks"
+    hooks.mkdir(exist_ok=True)
+    (hooks / "pre-push").write_text("#!/bin/sh\necho foreign\n")
+    assert devops_cli.hook_install(str(repo)) == 0
+    assert not (hooks / "pre-push.gitleaks").exists()
+    assert "no secret scan" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("case", ["hooksPath without pre-push", "scan not executable", "chained file scans nothing"])
+def test_install_reports_a_missing_scan(tmp_path, capsys, case):
+    repo, hooks = _gitleaks_repo(tmp_path)
+    code = 0
+    if case == "hooksPath without pre-push":
+        (repo / ".githooks").mkdir()
+        run_git(repo, "config", "core.hooksPath", ".githooks")
+        code = 2
+    elif case == "scan not executable":
+        (hooks / "pre-push").chmod(0o644)
+    else:
+        (hooks / "pre-push").unlink()
+        (hooks / "pre-push.gitleaks").write_text("#!/bin/sh\nexit 0\n")
+        (hooks / "pre-push.gitleaks").chmod(0o755)
+    assert devops_cli.hook_install(str(repo)) == code
+    assert "no secret scan" in capsys.readouterr().err
+
+
+def test_install_with_a_scan_reports_nothing(tmp_path, capsys):
+    repo, _ = _gitleaks_repo(tmp_path)
+    assert devops_cli.hook_install(str(repo)) == 0
+    assert capsys.readouterr().err == ""
+
+
 def test_install_does_not_overwrite_existing_chained(tmp_path):
     repo, hooks = _gitleaks_repo(tmp_path)
     (hooks / "pre-push.gitleaks").write_text("#!/bin/sh\n# other gitleaks\n")

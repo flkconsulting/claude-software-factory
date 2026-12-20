@@ -60,3 +60,12 @@ def test_used_main_counts_symlinked_registration(tmp_path):
     items = [Project("proj-a", "A", str(link))]
     listing = [("proj-a-s1", str(real) + "-s1")]  # tmux reports resolved paths
     assert slots.used(_cfg(tmp_path), items, "server-a", listing) == 1
+
+
+def test_follow_up_and_restart_take_the_slot_again():
+    from sf_status.collect import strand_states
+    done = {"kind": "report", "strand": "a", "state": "done"}
+    assert strand_states([done]) == {"a": "done"}
+    assert strand_states([done, {"kind": "delivered", "strand": "a", "seq": 1}]) == {"a": "running"}
+    assert strand_states([done, {"kind": "start", "strand": "a"}]) == {"a": "running"}
+    assert strand_states([done, {"kind": "delivered", "strand": "a", "seq": 1}, done]) == {"a": "done"}

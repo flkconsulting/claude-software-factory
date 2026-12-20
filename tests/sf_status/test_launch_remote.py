@@ -1,6 +1,7 @@
 import dataclasses
 import json
 import shlex
+import subprocess
 import threading
 import time
 from datetime import datetime, timedelta, timezone
@@ -151,15 +152,85 @@ def test_refuses_name_running_on_target_itself(env, fake_ssh, capsys):
     assert "proj-a-alpha already exists" in capsys.readouterr().err
 
 
-def test_refuses_when_other_host_unreachable_for_name_check(env, fake_ssh, capsys):
-    start_file(env.cfg)
+def _second_bench_down(env, fake_ssh):
     second = Workbench("server-c", "user@server-c", "proj-a", Path("/srv/proj-a"))
     env.cfg = dataclasses.replace(env.cfg, workbenches=(*env.cfg.workbenches, second))
     fake_ssh.sessions[TARGET] = []
     fake_ssh.sessions["user@server-c"] = None
+
+
+def _started(env, host, short="alpha"):
+    event = {"kind": "start", "strand": short, "topic": "t", "text": "x"}
+    events.append(Path(env.cfg.state_dir), "proj-a", {**event, "host": host} if host else event)
+
+
+def test_other_workbench_down_does_not_block_the_start(env, fake_ssh):
+    start_file(env.cfg)
+    _second_bench_down(env, fake_ssh)
+    _started(env, "server-c", "beta")  # another strand there does not matter
+    assert go(env) == 0
+    assert launch.strand_host(env.cfg, env.project, "alpha") == "server-b"
+
+
+def test_strand_last_started_on_the_silent_workbench_is_not_started_twice(env, fake_ssh, capsys):
+    start_file(env.cfg)
+    _second_bench_down(env, fake_ssh)
+    _started(env, "server-c")
     assert go(env) == 1
-    assert "cannot check server-c" in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert "cannot check server-c" in err and "alpha was last started there" in err
     assert not [c for c in fake_ssh.calls if c[0] == "scp"]
+    _started(env, None)  # started again on the main server since: the silent workbench no longer counts
+    assert go(env) == 0
+
+
+@pytest.mark.parametrize("lost", ["ssh answer", "start event"])
+def test_start_without_event_on_a_workbench_that_falls_silent(env, fake_ssh, remote, capsys, monkeypatch, lost):
+    start_file(env.cfg)
+    _second_bench_down(env, fake_ssh)
+    with monkeypatch.context() as m:
+        if lost == "ssh answer":
+            remote.tmux_exit = 255
+        else:
+            real = events.append
+
+            def fail(state_dir, project, event, *a):
+                if event["kind"] == "start":
+                    raise OSError("disk full")
+                return real(state_dir, project, event, *a)
+            m.setattr(events, "append", fail)
+        assert go(env) == 1
+    remote.tmux_exit = 0
+    fake_ssh.sessions[TARGET], fake_ssh.sessions["user@server-c"] = None, []
+    capsys.readouterr()
+    assert go(env, worktree="/srv/proj-a-alpha", host="server-c") == 1
+    assert "cannot check server-b" in capsys.readouterr().err
+    fake_ssh.sessions[TARGET] = []  # answers again, no session there: the start goes on and clears the mark
+    fake_ssh.routes["user@server-c"] = remote
+    assert go(env, worktree="/srv/proj-a-alpha", host="server-c") == 0
+    assert json.loads((Path(env.cfg.state_dir) / "markers" / "start-attempts.json").read_text()) == {}
+
+
+def test_unreadable_history_refuses_while_a_workbench_is_silent(env, fake_ssh, capsys, monkeypatch):
+    start_file(env.cfg)
+    _second_bench_down(env, fake_ssh)
+
+    def broken(*a, **k):
+        raise OSError("denied")
+    monkeypatch.setattr(events, "read", broken)
+    assert go(env) == 1
+    assert "event file cannot be read" in capsys.readouterr().err
+
+
+def test_azure_devops_strand_starts_only_on_the_main_server(env, fake_ssh, capsys, tmp_path):
+    start_file(env.cfg)
+    env.project = dataclasses.replace(env.project, ticket_source="azure-devops")
+    assert go(env) == 1
+    err = capsys.readouterr().err
+    assert "azure-devops" in err and "server-a only" in err
+    assert not fake_ssh.calls
+    (tmp_path / "repo-alpha").mkdir()
+    assert go(env, worktree=tmp_path / "repo-alpha", host="server-a") == 0
 
 
 def _running(env, fake_ssh, local, remote_n):
@@ -364,6 +435,32 @@ def test_pick_host_prefers_more_free_memory_and_skips_failing(pick, capsys):
     pick.mem["server-b"] = None
     assert cli.main(["pick-host", "--project", "proj-a", "--short", "alpha"]) == 0
     assert capsys.readouterr().out.strip() == "server-a"
+
+
+def _azure(pick):
+    path = Path(cli._config().state_dir) / "projects.json"
+    data = json.loads(path.read_text())
+    data["projects"][0]["ticket_source"] = "azure-devops"
+    path.write_text(json.dumps(data))
+
+
+def test_pick_host_azure_devops_only_main_server(pick, fake_ssh, capsys):
+    _azure(pick)
+    pick.mem.update({"server-a": 10, "server-b": 30})
+    assert cli.main(["pick-host", "--project", "proj-a", "--short", "alpha"]) == 0
+    assert capsys.readouterr().out.strip() == "server-a"
+    assert pick.asked == ["server-a"] and not fake_ssh.calls
+    pick.mem["server-a"] = 2  # waits for the main server, even with room on a workbench
+    assert cli.main(["pick-host", "--project", "proj-a", "--short", "alpha"]) == 75
+    assert [n["title"] for n in notices(cli._config().state_dir)] == ["alpha: waiting for memory"]
+
+
+def test_pick_host_azure_devops_tickets_with_code_elsewhere_uses_workbenches(pick, capsys):
+    _azure(pick)
+    subprocess.run(["git", "init", "-q", pick.folder], check=True)
+    subprocess.run(["git", "-C", pick.folder, "remote", "add", "origin", "https://github.com/org/r.git"], check=True)
+    assert cli.main(["pick-host", "--project", "proj-a", "--short", "alpha"]) == 0
+    assert capsys.readouterr().out.strip() == "server-b"
 
 
 def test_pick_host_wait_notice_once_per_phase(pick, capsys):

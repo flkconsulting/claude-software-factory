@@ -1,4 +1,5 @@
 import json
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 
 from pathlib import Path
@@ -383,3 +384,90 @@ def test_memory_marker_cleaned_when_row_gone(cfg, state, proj):
     got = run(cfg, [proj], state, T0)
     assert "memory:alpha" not in got and "memory:beta" in got
     assert json.loads((state / "markers" / "brake.json").read_text()) == {"alpha/beta": True, "other/alpha": True}
+
+
+def start_file(state, short):
+    f = state / "start" / "alpha" / f"{short}.md"
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text("**Model:** sonnet\n")
+
+
+def test_late_start_file_wakes_again_once(cfg, state, proj):
+    plan(proj, "| w1 | api | yes | now | b | - | - |")
+    assert "approved:w1" in run(cfg, [proj], state, T0)
+    assert "approved:w1" not in run(cfg, [proj], state, T0 + timedelta(minutes=3))
+    start_file(state, "w1")
+    assert "approved:w1" in run(cfg, [proj], state, T0 + timedelta(minutes=6))
+    assert "approved:w1" not in run(cfg, [proj], state, T0 + timedelta(minutes=9))
+
+
+def test_late_start_file_of_a_started_strand_wakes_nobody(cfg, state, proj):
+    plan(proj, "| w1 | api | yes | now | b | - | - |")
+    run(cfg, [proj], state, T0)
+    start_file(state, "w1")
+    events.append(state, "alpha", {"kind": "start", "strand": "w1", "topic": "t", "text": "x"}, T0)
+    assert "approved:w1" not in run(cfg, [proj], state, T0 + timedelta(minutes=3))
+
+
+def test_requested_row_without_start_file_asks_for_it_once(cfg, state, proj):
+    plan(proj, "| w1 | api | requested | now | b | - | - |", "| w2 | x | no | now | b | - | - |",
+         "| zug-1 | x | requested | now | b | - | - |")
+    got = run(cfg, [proj], state, T0)
+    assert [t for t in got if t.startswith("start-file:")] == ["start-file:w1"]
+    assert "start-file:w1" not in run(cfg, [proj], state, T0 + timedelta(minutes=3))
+    from sf_status.supervisor import TRIGGER_RE
+    assert TRIGGER_RE.match("start-file:w1")
+
+
+def test_fast_forward_still_asks_for_a_missing_start_file(cfg, state, proj):
+    plan(proj, "| w1 | api | requested | now | b | - | - |")
+    wake.fast_forward(cfg, [proj], state, T0)
+    assert "start-file:w1" in run(cfg, [proj], state, T0 + timedelta(minutes=3))
+
+
+def test_memory_wake_comes_again_soon_and_needs_a_slot(cfg, state, proj):
+    plan(proj, "| alpha | api | yes | now | b | - | - |")
+    run(cfg, [proj], state, T0)
+    brake_marker(state, "alpha/alpha")
+    f = state / "markers" / "hosts.json"
+    f.write_text(json.dumps({"server-a": {"ok": True, "slot": False}, "server-b": {"ok": False, "slot": True}}))
+    assert "memory:alpha" not in run(cfg, [proj], state, T0 + timedelta(minutes=3))
+    hosts_marker(state, **{"server-a": 20})
+    assert "memory:alpha" in run(cfg, [proj], state, T0 + timedelta(minutes=6))
+    assert "memory:alpha" not in run(cfg, [proj], state, T0 + timedelta(minutes=12))
+    assert "memory:alpha" in run(cfg, [proj], state, T0 + timedelta(minutes=27))
+
+
+def test_azure_devops_row_waits_for_the_main_server_only(cfg, state, proj):
+    cfg = replace(cfg, name="server-a")
+    proj = replace(proj, ticket_source="azure-devops")
+    plan(proj, "| alpha | api | yes | now | b | - | - |")
+    run(cfg, [proj], state, T0)
+    brake_marker(state, "alpha/alpha")
+    hosts_marker(state, **{"server-a": 2, "server-b": 20})
+    assert "memory:alpha" not in run(cfg, [proj], state, T0 + timedelta(minutes=3))
+    hosts_marker(state, **{"server-a": 20, "server-b": 2})
+    assert "memory:alpha" in run(cfg, [proj], state, T0 + timedelta(minutes=6))
+
+
+def test_row_waiting_for_a_slot_wakes_when_a_host_has_one(cfg, state, proj):
+    plan(proj, "| Alpha | api | yes | now | b | - | - |")
+    run(cfg, [proj], state, T0)
+    slots = state / "markers" / "slots.json"
+    slots.write_text(json.dumps({"alpha/alpha": True, "alpha/gone": True}))
+    hosts_marker(state, **{"server-a": 20})
+    assert "memory:alpha" in run(cfg, [proj], state, T0 + timedelta(minutes=3))
+    assert json.loads(slots.read_text()) == {"alpha/alpha": True}
+
+
+def test_done_after_a_follow_up_wakes_again(cfg, state, proj):
+    plan(proj)
+
+    def add(minute, **e):
+        events.append(state, "alpha", {"strand": "w1", **e}, T0 + timedelta(minutes=minute))
+        return run(cfg, [proj], state, T0 + timedelta(minutes=minute))
+    run(cfg, [proj], state, T0)
+    assert "done:w1" in add(3, kind="report", state="done", text="x")
+    assert "done:w1" not in add(6, kind="report", state="done", text="x")
+    add(9, kind="delivered", seq=1)
+    assert "done:w1" in add(12, kind="report", state="done", text="x")

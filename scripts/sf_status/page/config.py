@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 PAGE_MODELS = ("haiku", "sonnet", "opus")
+WRITE_VIA = ("inline", "files")  # files: db_write_files, needs a claude CLI that offers it (2.1.346 does, 2.1.318 not)
 SLUG_RE = re.compile(r"^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$")
 
 
@@ -14,6 +15,7 @@ class PageConfig:
     write_minutes: int = 20
     read_minutes: int = 10
     model: str = "haiku"
+    write_via: str = "inline"
 
     @property
     def enabled(self) -> bool:
@@ -41,6 +43,7 @@ def load_page_config(home: Path | None = None) -> PageConfig:
         write_minutes=section["write_minutes"] if _positive_int(section.get("write_minutes")) else d.write_minutes,
         read_minutes=section["read_minutes"] if _positive_int(section.get("read_minutes")) else d.read_minutes,
         model=section["model"] if section.get("model") in PAGE_MODELS else d.model,
+        write_via=section["write_via"] if section.get("write_via") in WRITE_VIA else d.write_via,
     )
 
 

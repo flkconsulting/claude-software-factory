@@ -208,10 +208,9 @@ def test_doc_own_org_branch_policy_section():
         assert needle in section, needle
 
 
-def test_doc_secret_scan_needs_chained_hook():
+def test_doc_secret_scan_is_installed_with_the_hooks():
     text = _doc()
     section = text.split("### Hooks in the customer clone", 1)[1].split("\n### ", 1)[0]
-    near = section.split("both modes", 1)[0][-400:] + section.split("both modes", 1)[1][:400]
-    assert "pre-push.gitleaks" in near
-    assert "no secret scan" in near
-    assert "without a gitleaks hook" in near
+    assert "without one it writes the plugin's template (`templates/git-hooks/pre-push`)" in section
+    assert "the secret scan in `pre-push.gitleaks` still runs in both modes" in section
+    assert "A clone set up before 0.21.0 without the gitleaks hook has no secret scan" in section

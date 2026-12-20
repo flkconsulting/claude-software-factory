@@ -7,13 +7,13 @@ HTML = (ROOT / "templates" / "page" / "index.html").read_text(encoding="utf-8")
 
 def test_template_uses_only_schema_collections():
     used = set(re.findall(r'(?:collection|doc)\("([a-z]+)(?:/[a-z]*)?"', HTML))
-    assert used == {"board", "strands", "questions", "tasks", "notices", "reviews", "approvals"}
+    assert used == {"board", "strands", "questions", "tasks", "notices", "reviews", "approvals", "messages"}
     assert {"board/state", "board/tomorrow", "board/machines"} <= set(re.findall(r'doc\("(board/[a-z]+)"\)', HTML))
 
 
 def test_template_writes_only_page_fields():
     written = set(re.findall(r"\.update\(\{\s*([a-z_]+)", HTML))
-    assert written == {"answer", "done", "dismissed", "decision"}
+    assert written == {"answer", "done", "dismissed", "decision", "message"}
 
 
 def test_template_has_no_source_names():
@@ -31,7 +31,7 @@ def test_template_filters_open_and_shows_decision_buttons():
     for needle in ('where("open", "==", true)', "Freigeben", "Ablehnen", "Passt so",
                    "Anmerkungen senden", "Wegklicken", "Erledigt"):
         assert needle in HTML
-    assert HTML.count('where("open", "==", true)') == 4
+    assert HTML.count('where("open", "==", true)') == 3  # approvals: decided ones stay with their result
 
 
 def test_template_german_ui_texts_are_escaped_not_literal():
@@ -135,3 +135,19 @@ def test_template_subscription_shows_stand_and_hides_after_one_hour():
     body = HTML[HTML.index("function abozeile"):HTML.index("function serverBlock")]
     assert "minuten(sub.time)" in body and "> 60" in body
     assert '"Stand " + zeit(sub.time)' in body
+
+
+def test_template_shows_what_became_of_an_approval():
+    from sf_status import approvals
+    import inspect
+    reasons = set(re.findall(r'"waiting", (?:reason|"([a-z-]+)")', inspect.getsource(approvals.outcome))) - {""} | {"memory", "slot"}
+    table = HTML.split("const GRUND = {")[1].split("};")[0]
+    for reason in reasons:
+        assert re.search(rf'"?{reason}"?: "', table), reason
+    assert "Freigegeben und gestartet." in HTML and "a.ready !== false" in HTML
+
+
+def test_template_message_box_says_it_is_no_approval():
+    box = HTML.split('id="nachricht-kasten"')[1].split("</section>")[0]
+    assert "nie &uuml;ber eine Nachricht" in box
+    assert "update({ message: text, sent_at:" in HTML

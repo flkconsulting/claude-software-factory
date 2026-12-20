@@ -18,6 +18,7 @@ NULL = "0" * 40
 HOOK_NAMES = ("commit-msg", "pre-commit", "pre-push")
 FILE_GLOB = "docs/**/*.md and .factory/devops-zerlegung.json"  # planning files checked for calculation data
 TEMPLATE_DIR = Path(__file__).resolve().parents[2] / "templates" / "server" / "devops-hooks"
+SECRET_SCAN = Path(__file__).resolve().parents[2] / "templates" / "git-hooks" / "pre-push"
 _OURS = "devops hook"  # marker of our own hook scripts
 
 
@@ -179,9 +180,23 @@ def _git_common_dir(folder: Path) -> Path:
     return Path(os.path.realpath(p if p.is_absolute() else Path(folder) / p))
 
 
+def _make_executable(path: Path) -> None:
+    path.chmod(path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+
+
+def no_scan(folder: Path) -> bool:
+    """No executable hook of the clone runs gitleaks before a push (our pre-push hands over to pre-push.gitleaks)."""
+    d = _hooks_dir(folder)
+    p = d / "pre-push"
+    scan = d / "pre-push.gitleaks" if _is_ours(p) else p
+    return not all(os.access(x, os.X_OK) for x in (p, scan)) or not _runs_gitleaks(scan)
+
+
 def install(folder: Path) -> list[Path]:
     """Install the hooks into the clone; a foreign hook is left alone (see skipped). Repeatable.
 
+    The clone always gets a secret scan: an existing gitleaks pre-push is chained, without one the plugin's own
+    template becomes pre-push.gitleaks. Only behind a foreign pre-push nothing can be chained.
     Refuses (HooksPathError, nothing changed) a hooks folder outside the git directory.
     """
     d = _hooks_dir(folder)
@@ -196,12 +211,17 @@ def install(folder: Path) -> list[Path]:
     done = []
     if _chainable(d):  # the factory's secret scan keeps running: devops check first, then pre-push.gitleaks
         (d / "pre-push").replace(d / "pre-push.gitleaks")
+    scan = d / "pre-push.gitleaks"
+    if not scan.exists() and (not (d / "pre-push").exists() or _is_ours(d / "pre-push")):
+        scan.write_text(SECRET_SCAN.read_text(encoding="utf-8"), encoding="utf-8")
+        _make_executable(scan)
+        done.append(scan)
     for name in HOOK_NAMES:
         target = d / name
         if target.exists() and not _is_ours(target):
             continue
         template = "pre-push-chained" if name == "pre-push" and (d / "pre-push.gitleaks").exists() else name
         target.write_text((TEMPLATE_DIR / template).read_text(encoding="utf-8"), encoding="utf-8")
-        target.chmod(target.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+        _make_executable(target)
         done.append(target)
     return done

@@ -17,6 +17,7 @@ PROMPTS = Path(__file__).resolve().parent / "prompts"
 
 ALLOWED = {
     "write": ("db_list", "db_get", "db_write", "upload_asset"),
+    "write_files": ("db_list", "db_write_files"),
     "upload": ("upload_asset",),
     "read": ("db_list", "db_get"),
     "init": ("publish_files", "declare_capabilities", "read_declaration", "db_list"),
@@ -27,16 +28,16 @@ ALLOWED = {
 # Writing modes run under "auto": db_write, upload_asset and declare_capabilities are refused under dontAsk
 # and default without a human (2.1.318); the earlier page has written under auto for weeks. Reading stays
 # dontAsk: only the --allowedTools entries run, every other call is a permission denial.
-PERMISSION_MODE = {"write": "auto", "upload": "auto", "init": "auto", "update": "auto", "read": "dontAsk",
+PERMISSION_MODE = {"write": "auto", "write_files": "auto", "upload": "auto", "init": "auto", "update": "auto", "read": "dontAsk",
                    "verify": "dontAsk", "info": "dontAsk"}
 # A file named in a Read rule: absolute, no rule syntax (comma, brackets, wildcards), no "..".
 _READ_PATH = re.compile(r"^/[A-Za-z0-9._/@+-]+$")
-MAX_TURNS = {"write": 6, "upload": 6, "read": 10, "init": 6, "verify": 4, "update": 6, "info": 3}
-TIMEOUT = {"write": 120, "upload": 120, "read": 240, "init": 240, "verify": 120, "update": 240, "info": 120}
+MAX_TURNS = {"write": 6, "write_files": 6, "upload": 6, "read": 10, "init": 6, "verify": 4, "update": 6, "info": 3}
+TIMEOUT = {"write": 120, "write_files": 120, "upload": 120, "read": 240, "init": 240, "verify": 120, "update": 240, "info": 120}
 
 ALL_ARTIFACT_TOOLS = (
     "copy_asset", "copy_file", "create_from_type", "db_get", "db_list", "db_profiles", "db_query",
-    "db_rules_get", "db_str_replace", "db_usage", "db_whoami", "db_write", "declare_capabilities",
+    "db_rules_get", "db_str_replace", "db_usage", "db_whoami", "db_write", "db_write_files", "declare_capabilities",
     "delete_artifact", "delete_asset", "describe_capabilities", "describe_type", "edit_version",
     "get_artifact", "guide", "list_artifacts", "list_assets", "list_files", "list_types", "pin_artifact",
     "publish_files", "publish_version", "read_artifact", "read_asset", "read_comments", "read_declaration",
@@ -79,6 +80,8 @@ class Result:
     structured: dict | None
     denied: int
     limits: dict | None = None  # plan usage reported by the run (see parse_stream)
+    writes: list | None = None  # entries of the write calls (see parse_writes); None: unknown
+    listed: dict | None = None  # documents the run saw before it wrote
 
 
 def read_rules(read_files) -> list[str]:
@@ -152,16 +155,20 @@ def invoke(prompt: str, *, mode: str, model: str, schema: dict, cwd: Path, read_
                            timeout=TIMEOUT[mode], cwd=str(cwd),
                            env={**os.environ, "CLAUDE_CODE_ARTIFACT": "1"})
         d, limits = parse_stream(r.stdout)
+        seen = parse_writes(r.stdout)
+    except subprocess.TimeoutExpired as e:  # it may have written before it was cut off
+        out = e.stdout.decode("utf-8", errors="replace") if isinstance(e.stdout, bytes) else e.stdout
+        return Result(None, 0, None, *parse_writes(out))
     except (OSError, subprocess.SubprocessError, ValueError):
         return Result(None, 0)
     if not isinstance(d, dict):
-        return Result(None, 0, limits)
+        return Result(None, 0, limits, *seen)
     pd = d.get("permission_denials")
     denied = len(pd) if isinstance(pd, list) else 0
     so = d.get("structured_output")
     if r.returncode != 0 or d.get("is_error") or not isinstance(so, dict):
-        return Result(None, denied, limits)
-    return Result(so, denied, limits)
+        return Result(None, denied, limits, *seen)
+    return Result(so, denied, limits, *seen)
 
 
 def _pct(window) -> float | None:
@@ -190,6 +197,58 @@ def parse_stream(stdout) -> tuple[dict | None, dict | None]:
                 if pct is not None:
                     limits[f"{key}_pct"] = pct
     return result, limits or None
+
+
+def _blocks(stdout):
+    for line in (stdout or "").splitlines():
+        try:
+            d = json.loads(line)
+        except ValueError:
+            continue
+        message = d.get("message") if isinstance(d, dict) else None
+        content = message.get("content") if isinstance(message, dict) else None
+        yield from (x for x in (content if isinstance(content, list) else []) if isinstance(x, dict))
+
+
+def parse_writes(stdout) -> tuple[list[dict], dict[str, dict]]:
+    """(entries sent by db_write / db_write_files, documents seen by db_list as {path: data}) from stream-json output.
+
+    The model copies the data into the call by hand and reports "ok" even when it copied wrongly, so the call
+    itself is the only evidence of what was written. Calls answered with an error are left out; a call without an
+    answer (the run was cut off) stays in, it may have written."""
+    calls: dict[str, list] = {}
+    lists: dict[str, str] = {}
+    listed: dict[str, dict] = {}
+    for part in _blocks(stdout):
+        kind, args = part.get("type"), part.get("input")
+        if kind == "tool_use" and isinstance(args, dict):
+            uid = str(part.get("id"))
+            if part.get("name") == ARTIFACT + "db_list":
+                lists[uid] = str(args.get("collection"))
+            elif part.get("name") in (ARTIFACT + "db_write", ARTIFACT + "db_write_files"):
+                entries = args.get("ops") or args.get("files")
+                if isinstance(entries, str):
+                    try:
+                        entries = json.loads(entries)
+                    except ValueError:
+                        entries = None
+                calls[uid] = [e for e in entries if isinstance(e, dict)] if isinstance(entries, list) else []
+        elif kind == "tool_result":
+            uid = str(part.get("tool_use_id"))
+            if part.get("is_error"):
+                calls.pop(uid, None)
+            elif uid in lists:
+                content = part.get("content")
+                texts = [content] if isinstance(content, str) else [
+                    c.get("text") for c in content or [] if isinstance(c, dict)]
+                for line in "\n".join(x for x in texts if isinstance(x, str)).splitlines():
+                    try:
+                        d = json.loads(line)
+                    except ValueError:
+                        continue
+                    if isinstance(d, dict) and isinstance(d.get("id"), str) and isinstance(d.get("data"), dict):
+                        listed[f"{lists[uid]}/{d['id']}"] = d["data"]
+    return [e for entries in calls.values() for e in entries], listed
 
 
 def save_limits(state_dir: Path, limits: dict | None) -> None:

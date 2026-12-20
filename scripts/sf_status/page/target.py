@@ -11,17 +11,23 @@ from pathlib import Path
 from .. import approvals as approvals_mod, collect, events, render, review as review_mod
 from ..projects import Project
 
-PAGE_FIELDS = frozenset({"answer", "answered_at", "done", "done_at", "dismissed", "dismissed_at", "decision"})
+PAGE_FIELDS = frozenset({"answer", "answered_at", "done", "done_at", "dismissed", "dismissed_at", "decision", "message", "sent_at"})
 CLOSED_HOURS = 24  # closed items and finished strands stay on the page this long
 TOMORROW_HOURS = 20
 INFO_MAX = 30
+WAITING_DAYS = 7  # an approved row that has not started stays on the page this long
+THREAD_MAX = 5
+THREAD_HOURS = 72
+MESSAGE_LINE_MAX = 300
+MESSAGE_SHOWN_MAX = 600
+REPLY_SHOWN_MAX = 1500
 TIME_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 NOTICE_TIME = "%Y%m%d-%H%M%S"
 BOARD_STATE = "board/state"
 MACHINES = "board/machines"
 NOTICES = "notices/"
 # deleted once they leave the target; the read run also takes closed ones, so they must not stay for ever
-DELETABLE = (NOTICES, "questions/", "tasks/", "approvals/", "reviews/", MACHINES)  # MACHINES: removed when the strand view is off
+DELETABLE = (NOTICES, "questions/", "tasks/", "approvals/", "reviews/", "messages/", MACHINES)  # MACHINES: removed when the strand view is off
 
 
 @dataclass
@@ -155,12 +161,14 @@ def _reviews(p: Project, evs: list[dict], cutoff: str, assets: dict, t: Target) 
         t.index[path] = ("review", p.name, strand, {"round": req["round"]})
 
 
-def _approvals(p: Project, evs: list[dict], cutoff: str, t: Target) -> None:
-    open_ = {a["short"]: a for a in approvals_mod.open_approvals(p, evs)}
+def _approvals(p: Project, evs: list[dict], cutoff: str, t: Target, state_dir: Path, now: datetime,
+               supervisor_on: bool) -> None:
+    open_ = {a["short"]: a for a in approvals_mod.open_approvals(p, evs, state_dir)}
     for short, a in open_.items():
         path = f"approvals/{p.name}-{short}"
         t.docs[path] = {"project": p.name, "short": short, "strand": a["strand"],
-                        "text": render._long(a["why"]), "open": True, "since": str(a["since"])}
+                        "text": render._long(a["why"]), "open": True, "since": str(a["since"]),
+                        "ready": not a["start_file"], "supervised": p.supervisor and supervisor_on}
         t.index[path] = ("approval", p.name, short, {"since": str(a["since"])})
     requests: dict[str, dict] = {}
     decisions: dict[str, dict] = {}
@@ -170,13 +178,43 @@ def _approvals(p: Project, evs: list[dict], cutoff: str, t: Target) -> None:
         elif e.get("kind") == "approval" and isinstance(e.get("short"), str):
             decisions[e["short"]] = e
     for short, d in decisions.items():
-        if short in open_ or str(d.get("time", "")) < cutoff:
+        if short in open_:
+            continue
+        since = str(d.get("time", ""))
+        if since < _iso(now - timedelta(days=WAITING_DAYS)):
+            continue
+        result = approvals_mod.outcome(state_dir, p, evs, d, now, supervisor_on)
+        if since < cutoff and result["result"] != "waiting":
             continue
         req = requests.get(short, {})
         path = f"approvals/{p.name}-{short}"
         t.docs[path] = {"project": p.name, "short": short, "strand": req.get("strand", ""),
-                        "text": render._long(req.get("text", "")), "open": False, "since": str(req.get("time", ""))}
+                        "text": render._long(req.get("text", "")), "open": False, "since": str(req.get("time", "")),
+                        "result": result["result"], "reason": result["reason"],
+                        "detail": render._line(result["detail"], render.WATCH_TEXT_MAX), "decided": since}
         t.index[path] = ("approval", p.name, short, {"since": str(req.get("time", ""))})
+
+
+def _messages(p: Project, evs: list[dict], now: datetime, t: Target, mailbox: dict) -> None:
+    """One mailbox per supervised project: the page writes `message` and `sent_at`; `handled` (the
+    `sent_at` the server took last) frees the field again, `thread` shows the latest notes to the supervisor with their replies."""
+    if not p.supervisor:
+        return
+    cutoff = _iso(now - timedelta(hours=THREAD_HOURS))
+    replies = {e["note_id"]: e for e in evs if e.get("kind") == "reply" and isinstance(e.get("note_id"), str)}
+    notes = [e for e in evs if e.get("kind") == "note" and e.get("to") == "supervisor"]
+    thread = []
+    for e in [n for n in notes if str(n.get("time", "")) >= cutoff][-THREAD_MAX:]:
+        r = replies.get(e.get("id"), {})
+        thread.append({"id": str(e.get("id", "")), "time": str(e.get("time", "")),
+                       "text": render._long(e.get("text"), MESSAGE_LINE_MAX, MESSAGE_SHOWN_MAX),
+                       "reply": render._long(r.get("text", ""), MESSAGE_LINE_MAX, REPLY_SHOWN_MAX),
+                       "reply_time": str(r.get("time", ""))})
+    path = f"messages/{p.name}"
+    last = mailbox.get(path)
+    handled = str(last.get("sent_at", "")) if isinstance(last, dict) else ""
+    t.docs[path] = {"project": p.name, "open": True, "handled": handled, "thread": thread}
+    t.index[path] = ("message", p.name, p.name, {"handled": handled})
 
 
 def _board(all_events: list[dict], data: dict, now: datetime, t: Target) -> None:
@@ -212,7 +250,9 @@ def build(state_dir: Path, items: list[Project], state, now: datetime) -> Target
     t = Target()
     now = now.astimezone(timezone.utc)
     cutoff = _iso(now - timedelta(hours=CLOSED_HOURS))
-    assets = events.load_json(Path(state_dir) / "page" / "state.json").get("assets")
+    stored = events.load_json(Path(state_dir) / "page" / "state.json")
+    mailbox = stored.get("mailbox") if isinstance(stored.get("mailbox"), dict) else {}
+    assets = stored.get("assets")
     assets = assets if isinstance(assets, dict) else {}
     all_events: list[dict] = []
     for p in items:
@@ -221,7 +261,8 @@ def build(state_dir: Path, items: list[Project], state, now: datetime) -> Target
         _questions(p, evs, cutoff, t)
         _tasks(p, evs, cutoff, t)
         _reviews(p, evs, cutoff, assets, t)
-        _approvals(p, evs, cutoff, t)
+        _approvals(p, evs, cutoff, t, Path(state_dir), now, getattr(state, "supervisor_on", True))
+        _messages(p, evs, now, t, mailbox)
     all_events = collect.sort_events(all_events)
     data = render.watch_data(state, now, None, items)  # same numbers as the Watcher
     _strands(data, cutoff, t)

@@ -70,7 +70,8 @@ def test_paths_follow_the_schema(filled, items):
     assert t.docs["strands/proj-a-s1"]["waiting_for"] == ["human", "heavy-run"]
     assert "usd" not in t.docs["strands/proj-a-s1"] and t.volatile["strands/proj-a-s1"] == {"usd": 1.0}
     assert t.docs["approvals/proj-a-b2"] == {"project": "proj-a", "short": "b2", "strand": "s1", "text": "ok?",
-                                             "open": True, "since": "2026-11-29T11:00:00Z"}
+                                             "open": True, "since": "2026-11-29T11:00:00Z", "ready": False,
+                                             "supervised": False}
 
 
 def test_closed_item_written_open_false(filled, items):
@@ -333,3 +334,15 @@ def test_page_question_long_text_cut_at_3000():
     out = render._long(text, render.QUESTION_LINE_MAX, render.QUESTION_LONG_MAX)
     assert len(out) == 3000 and out.endswith("...")
     assert len(render._long(text)) == 803  # 4 lines of 200 + 3 newlines; default limits (watcher, strand tiles) unchanged
+
+
+def test_waiting_approval_stays_until_the_strand_starts(filled, items, tmp_path):
+    (tmp_path / "repo" / "planning" / "wave-plan.md").write_text(PLAN.replace("requested", "yes (human, 2026-11-29, page)"))
+    add(filled, {"kind": "approval", "strand": "server", "short": "b2", "decision": "approved"}, timedelta(minutes=5))
+    late = NOW + timedelta(days=2)
+    doc = build(filled, items, make_state(), late).docs["approvals/proj-a-b2"]
+    assert doc["open"] is False and doc["result"] == "waiting" and doc["reason"] and "ready" not in doc
+    assert "approvals/proj-a-b2" not in build(filled, items, make_state(), NOW + timedelta(days=8)).docs
+    add(filled, {"kind": "start", "strand": "b2", "topic": "t", "text": "x"}, timedelta(minutes=1))
+    assert build(filled, items, make_state(), NOW).docs["approvals/proj-a-b2"]["result"] == "started"
+    assert "approvals/proj-a-b2" not in build(filled, items, make_state(), late).docs

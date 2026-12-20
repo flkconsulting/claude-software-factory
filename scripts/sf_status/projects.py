@@ -18,9 +18,10 @@ SYSTEM_STRAND = "server"  # strand id used for registry events
 TRAIN_DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 TRAIN_KEYS = ("train", "train_day", "train_time", "train_tz", "train_skip")
 TIME_RE = re.compile(r"([01][0-9]|2[0-3]):([0-5][0-9])", re.ASCII)  # use fullmatch
+AZURE_GIT_HOSTS = ("dev.azure.com", "ssh.dev.azure.com")
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 PORTS_RE = re.compile(r"(\d{1,5})-(\d{1,5})", re.ASCII)  # use fullmatch
-SETTING_KEYS = ("docker_prefix", "ports", "budget_usd_day")
+SETTING_KEYS = ("docker_prefix", "ports", "budget_usd_day", "push_plan")
 TICKET_SOURCES = ("manual", "azure-devops")
 SOURCE_KEYS = ("ticket_source", "devops")
 PLAN_KEYS = ("wave_plan",)
@@ -48,6 +49,7 @@ class Project:
     docker_prefix: str = ""
     ports: str = ""  # "A-B", the port range the project's containers may use
     budget_usd_day: float | None = None
+    push_plan: bool = False  # push the planning repository after an approval, see plan_push
     ticket_source: str = "manual"  # manual | azure-devops
     devops: dict = field(default_factory=dict)  # settings of azure-devops, see devops_settings.parse
 
@@ -74,6 +76,8 @@ def _from_dict(d: dict) -> Project:
         raise ValueError("supervisor must be true or false")
     if not isinstance(p.train, bool):
         raise ValueError("train must be true or false")
+    if not isinstance(p.push_plan, bool):
+        raise ValueError("push_plan must be true or false")
     for key in ("title", "main_branch", "wave_plan", "train_day", "train_time", "train_tz"):
         if not isinstance(getattr(p, key), str):
             raise ValueError(f"{key} must be a string")
@@ -195,6 +199,18 @@ def has_gitleaks_pre_push(folder: Path) -> bool:
     return _runs_gitleaks(hook)
 
 
+def main_only(project: Project) -> bool:
+    """Strands of the project run on the main server only: the access to Azure Repos lives there and nowhere else, so
+    a workbench could neither fetch nor push. An azure-devops project whose code is hosted elsewhere (only the tickets
+    are in Azure) may use workbenches. An origin that cannot be read counts as Azure."""
+    if project.ticket_source != "azure-devops":
+        return False
+    r = effects.git(Path(project.folder), "remote", "get-url", "origin")
+    url = r.stdout.strip().lower() if r is not None and r.returncode == 0 else ""
+    host = re.sub(r"^(?:[a-z+]+://)?(?:[^@/]*@)?([^:/]*).*$", r"\1", url)
+    return not host or host in AZURE_GIT_HOSTS or host.endswith(".visualstudio.com")
+
+
 def check_train(p: Project) -> None:
     if p.train_day not in TRAIN_DAYS:
         raise ProjectError(f"train day must be one of {', '.join(TRAIN_DAYS)}")
@@ -302,8 +318,8 @@ def check(project: Project, existing: list[Project]) -> None:
     check_devops(project)
     if not has_gitleaks_pre_push(folder):
         raise ProjectError("the repository has no executable pre-push hook containing gitleaks "
-                           "(core.hooksPath or .git/hooks); install scripts/git-hooks/pre-push "
-                           "from the plugin and enable it first")
+                           "(core.hooksPath or .git/hooks); copy templates/git-hooks/pre-push "
+                           "from the plugin there and make it executable first")
 
 
 def add(state_dir: Path, project: Project) -> None:
@@ -330,6 +346,11 @@ def update(state_dir: Path, name: str, changes: dict) -> Project:
     if new.ticket_source not in TICKET_SOURCES:
         raise ProjectError(f"ticket source must be one of {', '.join(TICKET_SOURCES)}")
     check_devops(new)
+    if new.push_plan and not old.push_plan:
+        from . import plan_push  # imports this module
+        reason = plan_push.check(new)
+        if reason:
+            raise ProjectError(f"push plan on: {reason}")
     _save(state_dir, [new if p.name == name else p for p in items])
     return new
 

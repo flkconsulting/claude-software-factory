@@ -9,8 +9,59 @@ All notable changes to this project are documented in this file.
 - `project set` warns (exit code unchanged) when a customer-mode `azure-devops` project uses a hooks folder outside the git directory without the devops check.
 - Docs: own-org PR path, branch policy and rights table (`### Branch policy in own-org`).
 
+## [0.21.1]
+
 ### Fixed
-- Docs: the secret scan runs only if the gitleaks `pre-push` existed before `hook install` (chained as `pre-push.gitleaks`); how to add it afterwards.
+- An `azure-devops` project whose code is not in Azure Repos (only its tickets are) was bound to the main server by 0.21.0; its strands may run on workbenches again. Decisive is the host of `origin` in the project folder; an unreadable `origin` still means main server only.
+
+### Update steps
+- Coming from 0.20.0 or older: follow the update steps of 0.21.0, with this version.
+
+## [0.21.0]
+
+### Added
+- Phone page: a decided approval keeps its card and shows "gestartet" or "wartet" with the reason.
+- Phone page: box "Nachricht an den Supervisor" with replies (`sf-status note --source page`, new command `sf-status reply`). A message is never an approval.
+- Supervisor writes missing start files: trigger `start-file:<short>` for requested rows, new template `supervisor-start-file.md`.
+- Project switch `project set --push-plan on|off` (default off): `run` pushes approvals of a separate planning repository (fast-forward, own commits only, `gitleaks` hook required).
+- `page.write_via` `files`: page data goes through `db_write_files` instead of being copied by the model (needs a `claude` CLI with that tool).
+- Template `templates/git-hooks/pre-push`: secret scan with gitleaks for any project. `/setup-workflow` offers it in both variants (step 7 (a)).
+
+### Changed
+- `approval request` refuses a row without a start file that names its model (rows `zug-...` excepted); page and Watcher show a requested row without a start file without the approve button.
+- A start file that appears after the approval wakes the supervisor again (`approved:<short>`).
+- Strands of a project with ticket source `azure-devops` run on the main server only: `pick-host` leaves workbenches out, `prepare` and `launch` refuse them.
+
+### Fixed
+- Phone page: documents miscopied by the write run (a question stored with the fields of its strand) are detected from the real tool call and sent again; damaged open documents are rewritten.
+- Phone page: an answer or approval that could not be recorded for a passing reason was dropped silently; it is now retried, with a notice.
+- Phone page: page fields invented by the write run are never recorded and are removed again; one document that stays wrong no longer stops the others.
+- A row waiting for memory or a strand slot is tried again 20 minutes after a failed try (was 6 hours), also when a workbench answers again, when the main server is full, and when its short has capital letters.
+- A second `done` or `blocked` within 6 hours wakes the supervisor when the strand worked again in between (follow-up, restart).
+- A strand reopened by a follow-up takes its strand slot again.
+- Done gate: a branch pushed without `-u` counts as pushed; `prepare` no longer makes `origin/<base>` the upstream of a new branch.
+- A strand whose tmux session vanished is reported also with a report file still `IN PROGRESS` and before its first report.
+- Follow-up 1 of a restarted strand is resent and reported like any other when it does not arrive.
+- Train: an unclear answer from the page wakes the supervisor in the same run; a version approved again after its train ended starts again.
+- Image reviews asked for on a workbench: the main server fetches the images, so page and Watcher can show them.
+- Phone page: a failed image upload is tried again after 15 minutes even if nothing else changes.
+- Watcher: the button that takes over the recommendation sends the whole recommendation, not the shortened display text.
+- Several refused or delayed page entries of one run give one notice each; notices with the same time and title can be dismissed.
+- A stalled workbench strand is reported once, not by both servers.
+- `devops hook install` in a clone without a gitleaks `pre-push` left pushes without a secret scan; it now installs the template as `pre-push.gitleaks`.
+- Pre-push secret scan: a secret passed with `color.ui=always`, and one added while resolving a merge conflict passed always. Template and the hook of this repository now scan both.
+- `devops hook install` says when no secret scan runs before a push (no, a foreign or a non-executable hook).
+- One workbench that does not answer no longer blocks starts on the other workbenches, unless the strand was last started there.
+- An `azure-devops` project on a server without role `main` gives a notice instead of silently mirroring nothing.
+
+### Update steps
+- Main server and workbenches need the same version.
+- Copy the new template `supervisor-start-file.md` to `<state-dir>/supervisor/start-file.md` and carry the changes of `supervisor-task.md` (`start-file:<short>`, `reply`, missing start file) into the live supervisor task file.
+- Run `sf-status page update` on the server that owns the phone page.
+- Optional, both off until set: `project set --push-plan on` and `page.write_via` `files`.
+- No data migration.
+- Customer clones set up without a gitleaks `pre-push`: run `sf-status devops hook install --folder <clone>` once more.
+- Clones with the hook text of earlier docs: replace it by `templates/git-hooks/pre-push` (in customer clones the file `pre-push.gitleaks`); install does not overwrite it.
 
 ## [0.20.0]
 
