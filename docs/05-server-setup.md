@@ -587,7 +587,7 @@ The factory mirrors the tickets, posts assessments as comments and opens pull re
    Without a registered project the helper has no settings and the fetch fails. The empty `credential.helper=` clears helpers set globally (for example a keychain): git asks them first, and a stored password would answer instead of the token.
 4. The `project set` of step 3 validates the settings at once. The way back is `--ticket-source manual`; the mirrored file then stays as a normal `TICKETS.md`.
 5. Set the git credential helper in the customer clone so that `git` uses the token instead of a stored password: first `git -C <folder> config credential.helper ''` (clears global helpers for this clone), then `git -C <folder> config credential.https://dev.azure.com.helper '!sf-status devops git-credential --project proj-a'`. The helper answers `get` for `dev.azure.com` with the user `flk-agent` and a fresh token; `store` and `erase` do nothing.
-6. Install the hooks: `sf-status devops hook install --folder <customer-clone>` (see "Hooks in the customer clone"). The gitleaks `pre-push` hook from step 3 is moved to `pre-push.gitleaks` and chained: both the internals check and the secret scan run on every push.
+6. Install the hooks: `sf-status devops hook install --folder <customer-clone>` (see "Hooks in the customer clone"). The gitleaks `pre-push` hook from step 3 is moved to `pre-push.gitleaks` and chained: both the internals check and the secret scan run on every push. Without a gitleaks hook in the clone, install writes the plugin's template as `pre-push.gitleaks`.
 
 ### Mirror: pull
 
@@ -682,15 +682,15 @@ Flow:
 
 1. The agent pushes its own branch (D-, Q- and F-numbers are allowed in `own-org`) and creates the draft: `sf-status devops pr create --project proj-a --source <branch> --target feature/vX.Y [--ticket T-<id>] --title <title> --body-file <file>` (as in "Pull requests").
 2. The owner reviews the draft and votes 5 or 10.
-3. `sf-status devops pr publish <pr-id> --project proj-a` leaves draft; no reviewer is entered.
+3. `sf-status devops pr publish <pr-id> --project proj-a` leaves draft; no reviewer is entered. The step is still needed: a draft cannot be completed, and `pr publish` checks the owner's vote before it lifts the draft. The strand runs it after the wake-up `owner-vote`.
 4. The owner completes the PR. The factory never completes it.
-5. Rework: a new push resets the approval votes (policy setting below); the owner votes again before `pr publish`.
+5. Rework: a new push resets the approval votes (policy setting below); the owner votes again, before `pr publish` if the PR is still a draft, otherwise before completing it (`pr publish` refuses a PR that is no longer a draft).
 
 Policy per branch:
 
 | Branch | Policy |
 | --- | --- |
-| `main` and `feature/vX.Y` | Branch policy with match kind `exact` (a `prefix` on `feature/` would also lock the agents' own branches): PR required, branch not deletable; plus **Require a minimum number of reviewers** on, 1 reviewer, **Allow requestors to approve their own changes** off, and under **When new changes are pushed** **Reset all approval votes (does not reset votes to reject or wait)**. A single agent account then cannot approve or complete the PR alone. With several agent accounts one could approve the PR of another: add the owner as a required reviewer. |
+| `main` and `feature/vX.Y` | Branch policy with match kind `exact` (a `prefix` on `feature/` would also lock the agents' own branches): turn **Require a minimum number of reviewers** on, 1 reviewer, **Allow requestors to approve their own changes** off, and under **When new changes are pushed** **Reset all approval votes (does not reset votes to reject or wait)**. There is no separate switch for "PR required" and "branch not deletable": Azure Repos enforces both as soon as a required policy is set on the branch. A single agent account then cannot approve or complete the PR alone. With several agent accounts one could approve the PR of another: in the same branch policies select **+** next to **Automatically included reviewers**, enter the owner, choose **Required** and leave the path filter empty (all PRs). |
 | `release/<version>` | No policy (variant b): the agents may push it for the release train. Variants: (a) policy like `feature/vX.Y`, then no direct pushes; (c) a `prefix` policy on `release/`. |
 | The agents' own `feature/...` branches | No policy. |
 
@@ -704,7 +704,7 @@ Rights per role:
 
 Branch creators: Microsoft documents that the creator of a branch gets explicit Allow for Contribute, Force push, Manage permissions (when the repository setting **Permissions management** is on) and Remove others' locks ("Set branch permissions"). So:
 
-- The owner creates `main` and `feature/vX.Y`, never the agent account; otherwise it could grant itself `Bypass policies when pushing` there and the table above would be false for that branch. Also turn off **Permissions management** or remove the creator's explicit Allow.
+- The owner creates `main` and `feature/vX.Y`, never the agent account; otherwise it could grant itself `Bypass policies when pushing` there and the table above would be false for that branch. Turn off **Permissions management** as well; if the agent account did create such a branch, turn it off first and then remove the account's explicit Allow entries on that branch.
 - `release/<version>` is cut by the strand (variant b), so the agent account gets `Force push` on it and can rewrite or delete it. Variant b therefore leaves release branches unprotected on the Azure side. Do not rely on a `Force push` Deny for `<agents-group>` on the `release/` folder: the creator's permissions are set directly on the branch and, according to Microsoft, override inherited ones. If you want protection, turn off **Permissions management** first (otherwise the creator can grant the right again), then either the owner creates `release/<version>` (the agents can still push to it) or the owner removes the agent account's explicit `Force push` Allow on that branch after each cut.
 - Check the result under Repos > Branches > ... > **Branch security**: select the agent account and read the state of `Force push` and `Manage permissions`. How an inherited Deny and the creator's explicit Allow combine was not verified live.
 
