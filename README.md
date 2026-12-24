@@ -93,7 +93,7 @@ Per-user settings live in `~/.claude/software-factory.json`; hook state in `~/.c
 - `mode`: `block` (default) enforces the rules; `warn` only shows hints.
 - `context_thresholds`: two increasing token counts. The first asks for a handover at the next natural break, the second asks for one immediately.
 - `reminders_file`: path of the reminders file (default `~/.claude/reminders.md`). Give an absolute path or one starting with `~/`; relative paths resolve against the working folder of the process. A missing file means no output. Format: see [Reminders](#reminders).
-- `chats` (optional): the [chat overview](#chat-overview), a section `{"enabled": false, "notify": true, "silent_minutes": 10, "editor": "auto"}`. `enabled` (default `false`) switches it on; `notify` switches the notifications; `silent_minutes` is the quiet time after which a working chat is shown as "still"; `editor` is `auto`, `cursor` or `vscode` and picks the window link.
+- `chats` (optional): the [chat overview](#chat-overview), a section `{"enabled": false, "notify": true, "silent_minutes": 10, "editor": "auto", "questions": false}`. `enabled` (default `false`) switches it on; `notify` switches the notifications; `silent_minutes` is the quiet time after which a working chat is shown as "still"; `editor` is `auto`, `cursor` or `vscode` and picks the window link; `questions` (default `false`) tells questions, finished chats and API errors apart, see [Questions, finished chats and API errors](#questions-finished-chats-and-api-errors).
 - `watcher` (optional): the [Software-Factory-Watcher](#software-factory-watcher), a section with `interval_seconds`, `ssh`, `ssh_timeout_seconds`, `person`, `servers` and `projects`. Without it the watcher shows nothing.
 - `server` (optional, variant B): a section with `enabled` (default `false`) and further settings; see the [settings table in the server setup](docs/05-server-setup.md#server-settings). Without it nothing of Stage 2 is active.
 
@@ -178,8 +178,40 @@ It takes effect in new sessions (hooks are read at session start). `/software-fa
 - The "still" rule: a working chat with no open tool call and no event for `silent_minutes` (default 10) is shown as `still seit <N> Min`. With a tool call still open (for example a long build) it stays `arbeitet`, and from `silent_minutes` on it reads `arbeitet: <tool> seit <N> Min`. A failed tool call closes the tool like a finished one.
 - Window link: the project name links to the folder in the editor window (`cursor://file/<path>?windowId=_blank` or `vscode://file/<path>?windowId=_blank`), which brings that window forward; a folder that is not open gets a new window instead of replacing the project in the last active one. `editor: auto` takes Cursor when Cursor's environment variables are set and VS Code otherwise; `cursor` or `vscode` fixes it. Chats started in a terminal (`CLAUDE_CODE_ENTRYPOINT=cli`) get no link.
 - Notifications: when a chat starts waiting for a permission, one desktop notification `Claude-Chats` / `<project>: wartet auf Freigabe (<tool>)` appears, at most one per chat every 30 seconds; `notify: false` turns them off. macOS: `osascript` (like the reminders, macOS lists them under "Script Editor"; allow notifications for it in System Settings, Notifications). Linux: `notify-send`; without it, no notification. Windows: a toast through PowerShell without extra modules (not tested by hand).
-- What is stored, per chat in `~/.claude/software-factory/chats/<session>.json`: the last event, tool name, working folder, project name (folder name), times, `CLAUDE_CODE_ENTRYPOINT` and the editor. Never prompts, commands, tool input or messages. The hook prints nothing, always ends with exit 0 and records failures only as event name, tool name and error class in `chats/errors.log` (last 200 lines). The hook decides nothing about permissions. Files of chats without an event for 24 hours are deleted. Way back: `"enabled": false`; optionally delete `~/.claude/software-factory/chats/`.
-- Limits: the `Notification` event does not arrive from the editor extension and is not used; waiting is derived from `PermissionRequest`, `AskUserQuestion` and `Stop`. Closing a Cursor window ends its chat (`SessionEnd`) and removes the row (checked on macOS); a chat that ends without `SessionEnd` is removed at the next page rebuild after 24 hours. On Windows, `python3` must be on the `PATH`; this applies to all hooks of the plugin.
+- What is stored, per chat in `~/.claude/software-factory/chats/<session>.json`: the last event, tool name, working folder, project name (folder name), times, `CLAUDE_CODE_ENTRYPOINT` and the editor. With `questions` also the kind of an API error and the times of the last question, failure and background work. Never prompts, commands, tool input or messages. The hook prints nothing, always ends with exit 0 and records failures only as event name, tool name and error class in `chats/errors.log` (last 200 lines). The hook decides nothing about permissions. Files of chats without an event for 24 hours are deleted. Way back: `"enabled": false`; optionally delete `~/.claude/software-factory/chats/`.
+- Limits: the `Notification` event does not arrive from the editor extension and is not used; waiting is derived from `PermissionRequest`, `AskUserQuestion`, `Stop` and, with `questions`, `StopFailure`. Closing a Cursor window ends its chat (`SessionEnd`) and removes the row (checked on macOS); a chat that ends without `SessionEnd` is removed at the next page rebuild after 24 hours. On Windows, `python3` must be on the `PATH`; this applies to all hooks of the plugin.
+
+### Questions, finished chats and API errors
+
+Without this setting every answer that ends reads `wartet auf dich`, whether Claude asks something or is just done, and only permissions raise a notification. With it, a chat that needs you says so once, and a chat that is only finished stays silent:
+
+```json
+{
+  "chats": {"enabled": true, "questions": true}
+}
+```
+
+| What happens | Page | Notification |
+| --- | --- | --- |
+| The answer ends with a question, or Claude opens a choice dialog (`AskUserQuestion`) | `wartet auf dich (Frage)` | `<project>: Frage an dich` |
+| The answer ends without a question | `fertig` (last in the list, not counted in the tab title) | none |
+| The same, but background work still runs | `arbeitet (Hintergrund)`, never `still` | none |
+| The answer breaks off with an API error | `abgebrochen (<cause>)`; cause: `Anmeldung`, `Limit`, `Abrechnung`, `Serverfehler` or `Fehler` | `<project>: abgebrochen (<cause>)` |
+
+- Closing line: the hook looks for the last line of the answer that starts with one of these two (bold, list and quote marks in front are fine, code blocks are ignored). Put the rule into your own `CLAUDE.md` or a file in `~/.claude/rules/`, so that Claude ends every answer with one of them:
+
+  ```text
+  **WARTET AUF DICH:** <question or action needed>
+  **NICHTS OFFEN:** Du musst nichts tun.
+  ```
+
+- Without a closing line, the last three paragraphs decide: a question mark or a phrase such as "soll ich", "sag mir", "let me know" or "should I" means a question, anything else means finished. An answer without text counts as a question.
+- One notification per input of yours: if background work wakes the chat and it ends with a question again, it stays silent. Answering a choice dialog counts as input. Permissions notify as before.
+- Runs without a human (`CLAUDE_CODE_ENTRYPOINT` starting with `sdk-`, for example `claude -p`) show their state but never notify about questions or errors.
+- The text of the answer is read to decide this and never stored.
+- A chat that just started also reads `fertig`.
+- If the Software-Factory-Watcher runs on the same machine, it reports questions too, so a question notifies twice.
+- Way back: `"questions": false`.
 
 ## Software-Factory-Watcher
 
