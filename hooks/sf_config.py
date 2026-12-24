@@ -23,6 +23,7 @@ class ChatsConfig:
     notify: bool = True
     silent_minutes: int = 10
     editor: str = "auto"
+    questions: bool = False
 
 
 @dataclass(frozen=True)
@@ -54,11 +55,13 @@ def _load_chats(raw) -> ChatsConfig:
         return d
     enabled, notify = raw.get("enabled"), raw.get("notify")
     minutes, editor = raw.get("silent_minutes"), raw.get("editor")
+    questions = raw.get("questions")
     return ChatsConfig(
         enabled=enabled if type(enabled) is bool else d.enabled,
         notify=notify if type(notify) is bool else d.notify,
         silent_minutes=minutes if type(minutes) is int and minutes > 0 else d.silent_minutes,
         editor=editor if isinstance(editor, str) and editor in VALID_EDITORS else d.editor,
+        questions=questions if type(questions) is bool else d.questions,
     )
 
 

@@ -148,6 +148,15 @@ def test_chats_invalid_fields_fall_back_per_field(tmp_path):
     assert load_config(tmp_path).chats == default
 
 
+def test_chats_questions(tmp_path):
+    assert load_config(tmp_path).chats.questions is False
+    write_cfg(tmp_path, {"chats": {"enabled": True, "questions": True}})
+    assert load_config(tmp_path).chats.questions is True
+    for bad in ("yes", 1, None):
+        write_cfg(tmp_path, {"chats": {"questions": bad}})
+        assert load_config(tmp_path).chats.questions is False
+
+
 def test_strand_view_default_off(tmp_path):
     assert load_config(tmp_path).strand_view == StrandViewConfig(enabled=False)
 
