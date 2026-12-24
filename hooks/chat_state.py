@@ -71,6 +71,7 @@ class Record:
     asked_at: str | None = None          # question already notified since the last input
     failed_at: str | None = None         # failure already notified since the last input
     covered: str | None = None           # "question"/"failed" behind a helper agent's permission
+    turn_since: str | None = None        # idle, but the user has a next step (DU BIST DRAN)
 
     def to_dict(self) -> dict:
         return dict(self.__dict__)
@@ -82,7 +83,8 @@ class Record:
         try:
             required = ("session_id", "cwd", "project", "state", "since", "last_event", "editor")
             optional = ("tool", "open_tool", "open_since", "entry", "notified_at",
-                        "cause", "background_since", "asked_at", "failed_at", "covered")
+                        "cause", "background_since", "asked_at", "failed_at", "covered",
+                        "turn_since")
             if any(not isinstance(d.get(k), str) for k in required):
                 return None
             if any(d.get(k) is not None and not isinstance(d.get(k), str) for k in optional):
@@ -150,10 +152,12 @@ def apply_event(rec: Record | None, event: dict, now: datetime, entry: str | Non
         # Nor does a tool that ran beside the choice dialog and ends while it is open.
         beside = (name in ("PostToolUse", "PostToolUseFailure") and rec.state == "question"
                   and rec.tool == "AskUserQuestion" and event.get("tool_name") != rec.tool)
-        if compacted or beside or (agent_tool and rec.state in ("question", "failed")):
+        if compacted or beside or (agent_tool and (rec.state in ("question", "failed")
+                                                or (rec.state == "idle" and rec.turn_since))):
             return replace(rec, last_event=stamp), False, False
-        if agent_tool and rec.state == "permission" and rec.covered in ("question", "failed"):
-            return replace(rec, state=rec.covered, covered=None, since=stamp,
+        if agent_tool and rec.state == "permission" and (rec.covered in ("question", "failed")
+                                                         or rec.turn_since):
+            return replace(rec, state=rec.covered or "idle", covered=None, since=stamp,
                            last_event=stamp), True, False
 
     if rec is None or name == "SessionStart":
@@ -168,6 +172,7 @@ def apply_event(rec: Record | None, event: dict, now: datetime, entry: str | Non
     open_tool, open_since, notified_at = base.open_tool, base.open_since, base.notified_at
     asked_at, failed_at = base.asked_at, base.failed_at
     background_since = base.background_since if from_agent else None
+    turn_since = base.turn_since if from_agent else None
     cause = covered = None
     asks_user = tool_name == "AskUserQuestion"
     if not from_agent and name in ("PreToolUse", "Stop") and state == "question" \
@@ -206,8 +211,11 @@ def apply_event(rec: Record | None, event: dict, now: datetime, entry: str | Non
         if questions:
             from chat_closing import closing_state
 
-            if closing_state(event.get("last_assistant_message")) == "question":
+            closing = closing_state(event.get("last_assistant_message"))
+            if closing == "question":
                 state, asked = "question", True
+            elif closing == "turn":
+                turn_since = stamp
             elif event.get("background_tasks"):
                 state, background_since = "working", stamp
     elif name == "StopFailure":
@@ -226,12 +234,13 @@ def apply_event(rec: Record | None, event: dict, now: datetime, entry: str | Non
     new = replace(base, state=state, since=since, tool=tool, open_tool=open_tool,
                   open_since=open_since, notified_at=notified_at, cause=cause,
                   background_since=background_since, asked_at=asked_at, failed_at=failed_at,
-                  covered=covered)
+                  covered=covered, turn_since=turn_since)
     return new, rec is None or _shown(new) != _shown(rec), notify
 
 
 def _shown(rec: Record) -> tuple:
-    return rec.state, rec.open_tool, rec.cause, rec.background_since is not None
+    return (rec.state, rec.open_tool, rec.cause, rec.background_since is not None,
+            rec.turn_since is not None)
 
 
 def notification_text(rec: Record) -> str:

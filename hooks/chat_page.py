@@ -20,6 +20,7 @@ TEXT = {"permission": "wartet auf Freigabe", "question": "wartet auf dich (Frage
         "failed": "abgebrochen", "idle": "wartet auf dich", "working": "arbeitet"}
 WAITING = ("permission", "question", "failed", "idle")
 DONE = (5, "done", "fertig")  # an idle chat when chats.questions is on
+TURN = (2, "turn", "du bist dran")  # the same after the closing line DU BIST DRAN
 WINDOWS_PATH = re.compile(r"^[A-Za-z]:[\\/]")
 
 SCRIPT = """
@@ -62,7 +63,7 @@ body{font-family:system-ui,sans-serif;margin:2em;color:#222}
 table{border-collapse:collapse;width:100%}
 th,td{text-align:left;padding:.4em .8em;border-bottom:1px solid #ddd}
 .permission,.failed{color:#b00020;font-weight:bold}
-.question,.idle{color:#b36b00;font-weight:bold}
+.question,.idle,.turn{color:#b36b00;font-weight:bold}
 .still{color:#6a1b9a}
 .working{color:#2e7d32}
 .done{color:#666}
@@ -80,7 +81,7 @@ def display(rec: Record, now: datetime, silent_minutes: int,
     if state == "failed":
         return RANK[state], state, f"{TEXT[state]} ({rec.cause})" if rec.cause else TEXT[state]
     if questions and state == "idle":
-        return DONE
+        return TURN if rec.turn_since else DONE
     background = _in_background(rec, questions)
     if state == "working":
         if rec.open_tool:
@@ -132,8 +133,8 @@ def _row(rec: Record, now: datetime, silent_minutes: int, questions: bool = Fals
     if link:
         project = f'<a href="{_esc(link)}">{project}</a>'
     tool = _esc(rec.tool or "") if rec.state == "permission" else ""
-    # The script sets the class from data-state, so a finished row carries "done".
-    state = "done" if cls == "done" else rec.state
+    # The script sets the class from data-state, so an idle row carries "done" or "turn".
+    state = cls if cls in ("done", "turn") else rec.state
     attrs = (f'data-state="{_esc(state)}" data-open="{1 if rec.open_tool else 0}" '
              f'data-last="{_epoch_ms(rec.last_event)}" '
              f'data-open-since="{_epoch_ms(rec.open_since)}" '

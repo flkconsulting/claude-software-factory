@@ -361,6 +361,37 @@ def test_stop_question_notifies_once_per_input():
     assert n3
 
 
+TURN = "**DU BIST DRAN:** C-14 pr\u00fcfen"
+
+
+def test_stop_turn_is_silent_and_ends_with_the_next_input():
+    rec, page, n = applyq(None, "Stop", last_assistant_message=TURN, background_tasks=BG)
+    assert (rec.state, n, page) == ("idle", False, True) and rec.turn_since
+    assert chat_state.Record.from_dict(rec.to_dict()) == rec
+    done, page, _ = applyq(rec, "Stop", 5, last_assistant_message=DONE)
+    assert done.turn_since is None and page                # the page tells the two apart
+    rec, _, _ = applyq(rec, "UserPromptSubmit", 10, prompt="okay")
+    assert rec.state == "working" and rec.turn_since is None
+    rec, _, n = applyq(rec, "Stop", 20, last_assistant_message=ASK)
+    assert rec.state == "question" and n                   # a real question still notifies
+
+
+def test_helper_agent_does_not_end_the_turn():
+    rec, _, _ = applyq(None, "Stop", last_assistant_message=TURN)
+    rec, _, _ = applyq(rec, "PreToolUse", 5, tool_name="Bash", agent_id="a1")
+    assert rec.state == "idle" and rec.turn_since
+    rec, _, n = applyq(rec, "PermissionRequest", 10, tool_name="Bash", agent_id="a1")
+    assert rec.state == "permission" and n
+    rec, _, _ = applyq(rec, "PostToolUse", 15, tool_name="Bash", agent_id="a1")
+    assert rec.state == "idle" and rec.turn_since
+
+
+def test_turn_needs_the_setting():
+    rec, _, _ = chat_state.apply_event(None, ev("Stop", last_assistant_message=TURN), T0,
+                                       "claude-vscode", "cursor")
+    assert rec.state == "idle" and rec.turn_since is None
+
+
 def test_stop_done_is_silent():
     rec, _, n = applyq(None, "Stop", last_assistant_message=DONE, background_tasks=[])
     assert (rec.state, n) == ("idle", False)

@@ -195,17 +195,20 @@ Without this setting every answer that ends reads `wartet auf dich`, whether Cla
 | What happens | Page | Notification |
 | --- | --- | --- |
 | The answer ends with a question, or Claude opens a choice dialog (`AskUserQuestion`) | `wartet auf dich (Frage)` | `<project>: Frage an dich` |
+| The answer ends with the closing line `DU BIST DRAN` (your next step in work you are doing right now, for example an acceptance) | `du bist dran` (not counted in the tab title) | none, and no reminder |
 | The answer ends without a question | `fertig` (last in the list, not counted in the tab title) | none |
 | The same, but background work still runs | `arbeitet (Hintergrund)`, never `still` | none |
 | The answer breaks off with an API error | `abgebrochen (<cause>)`; cause: `Anmeldung`, `Limit`, `Abrechnung`, `Serverfehler` or `Fehler` | `<project>: abgebrochen (<cause>)` |
 
-- Closing line: the hook looks for the last line of the answer that starts with one of these two (bold, list and quote marks in front are fine, code blocks are ignored). Put the rule into your own `CLAUDE.md` or a file in `~/.claude/rules/`, so that Claude ends every answer with one of them:
+- Closing line: the hook looks for the last line of the answer that starts with one of these three (bold, list and quote marks in front are fine, code blocks are ignored). Put the rule into your own `CLAUDE.md` or a file in `~/.claude/rules/`, so that Claude ends every answer with one of them:
 
   ```text
   **WARTET AUF DICH:** <question or action needed>
+  **DU BIST DRAN:** <next step, while you are working through a list in this chat>
   **NICHTS OFFEN:** Du musst nichts tun.
   ```
 
+- `DU BIST DRAN` is for steps without a new decision. A new question or approval still needs `WARTET AUF DICH`; a question already asked and still open is not a new one.
 - Without a closing line, the last three paragraphs decide: a question mark or a phrase such as "soll ich", "sag mir", "let me know" or "should I" means a question, anything else means finished. An answer without text counts as a question.
 - One notification per input of yours: if finished background work or the report of a helper agent wakes the chat and it ends with a question again, it stays silent. Answering or declining a choice dialog counts as input. Prompts sent by `/loop` or a schedule look like typed ones, so each round may notify again. Permissions notify as before.
 - Runs without a human (`CLAUDE_CODE_ENTRYPOINT` starting with `sdk-`, for example `claude -p`) show their state but never notify about questions or errors. Limit: a `claude -p` started by a chat inherits the entry point of that chat and can notify like it; put `env -u CLAUDE_CODE_ENTRYPOINT` in front to avoid that.

@@ -14,6 +14,10 @@ from chat_closing import closing_state  # noqa: E402
     ("Soll das so?\n\n**NICHTS OFFEN:** Du musst nichts tun.", "done"),      # line beats text
     ("**NICHTS OFFEN:** alt\n\n**WARTET AUF DICH:** neu", "question"),        # last line wins
     ("**WARTET AUF DICH:** alt\n\n**NICHTS OFFEN:** neu", "done"),
+    ("C-12 ist abgenommen.\n\n**DU BIST DRAN:** Pr\u00fcfe C-14. Passt das?", "turn"),  # next step, no question
+    ("**WARTET AUF DICH:** alt\n\n**DU BIST DRAN:** neu", "turn"),
+    ("**DU BIST DRAN:** alt\n\n**WARTET AUF DICH:** neu", "question"),
+    ("Du bist dran.\n\nAlles erledigt.", "done"),                             # capitals only
     ("```\nWARTET AUF DICH: x\n```\nFertig.", "done"),                         # code block ignored
     ("Die Zeile WARTET AUF DICH ist neu.\n\nAlles erledigt.", "done"),         # not at line start
     ("Alles erledigt.", "done"),

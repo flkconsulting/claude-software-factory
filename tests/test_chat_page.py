@@ -3,6 +3,7 @@ import os
 import shutil
 import subprocess
 import sys
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -243,3 +244,13 @@ def test_hook_passes_repeat_to_the_page(tmp_path, questions, alerts, shown):
                    env=env_for(tmp_path), timeout=30, check=True)
     page = claude / "software-factory" / "chats" / "index.html"
     assert ("heartbeat.js" in page.read_text(encoding="utf-8")) is shown
+
+
+def test_turn_row_is_shown_but_not_counted():
+    turn = replace(rec("idle", "acceptance"), turn_since=NOW.isoformat())
+    assert chat_page.display(turn, NOW, 10, True) == (2, "turn", "du bist dran")
+    assert chat_page.display(turn, NOW, 10) == (3, "idle", "wartet auf dich")
+    page = chat_page.render_html([rec("idle", "finished"), turn, rec("question", "quest")], NOW, 10, True)
+    assert "<title>(1) Claude-Chats</title>" in page and 'data-state="turn"' in page
+    order = [page.index(f">{n}<") for n in ("quest", "acceptance", "finished")]
+    assert order == sorted(order)

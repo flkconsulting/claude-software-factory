@@ -1,13 +1,15 @@
 """Does the last answer of a chat wait for the user? Pure text rules, nothing is stored.
 
-An answer may end with a closing line, `WARTET AUF DICH` (waits for you) or
+An answer may end with a closing line: `WARTET AUF DICH` (waits for you),
+`DU BIST DRAN` (your next step in work you are doing right now, no question) or
 `NICHTS OFFEN` (nothing to do). Without one the end of the text decides.
 """
 from __future__ import annotations
 
 import re
 
-MARKER = re.compile(r"^[\s>*_#-]*(WARTET AUF DICH|NICHTS OFFEN)\b")
+MARKER = re.compile(r"^[\s>*_#-]*(WARTET AUF DICH|DU BIST DRAN|NICHTS OFFEN)\b")
+STATE = {"WARTET AUF DICH": "question", "DU BIST DRAN": "turn", "NICHTS OFFEN": "done"}
 URL = re.compile(r"https?://\S+")
 QUESTION_MARK = re.compile(r"\?(?=[\s\"')*_\]]|$)")
 PARAGRAPHS = 3
@@ -28,14 +30,14 @@ def _without_code(text: str) -> list[str]:
 
 
 def closing_state(text: object) -> str:
-    """"question" or "done"; never raises. No text counts as a question."""
+    """"question", "turn" or "done"; never raises. No text counts as a question."""
     if not isinstance(text, str) or not text.strip():
         return "question"
     lines = _without_code(text)
     for line in reversed(lines):
         match = MARKER.match(line)
         if match:
-            return "question" if match.group(1) == "WARTET AUF DICH" else "done"
+            return STATE[match.group(1)]
     paragraphs = [p for p in re.split(r"\n\s*\n", "\n".join(lines)) if p.strip()]
     end = URL.sub("", "\n\n".join(paragraphs[-PARAGRAPHS:]))
     asks = QUESTION_MARK.search(end) or any(a in end.lower() for a in ASKS)
