@@ -20,6 +20,7 @@ from chat_closing import closing_state  # noqa: E402
     ("Tests sind gruen.\n\nSoll ich pushen?", "question"),
     ("Sag mir Bescheid, welche Variante du willst.", "question"),
     ("Let me know which one you prefer.", "question"),
+    ("Bitte best\u00e4tige den Plan.", "question"),
     ("Warum?\n\nDarum.\n\nGebaut.\n\nGetestet.", "done"),                      # early question, answered
     ("Siehe https://example.com/?a=1", "done"),                                # "?" inside a URL
     ("", "question"), ("   ", "question"), (None, "question"), (5, "question"),

@@ -11,7 +11,7 @@ MARKER = re.compile(r"^[\s>*_#-]*(WARTET AUF DICH|NICHTS OFFEN)\b")
 URL = re.compile(r"https?://\S+")
 QUESTION_MARK = re.compile(r"\?(?=[\s\"')*_\]]|$)")
 PARAGRAPHS = 3
-ASKS = ("soll ich", "sag mir", "sag bescheid", "gib mir bescheid", "bitte bestätig", "bitte entscheid",
+ASKS = ("soll ich", "sag mir", "sag bescheid", "gib mir bescheid", "bitte best\u00e4tig", "bitte entscheid",
         "deine freigabe", "warte auf dich", "warte auf deine", "let me know", "should i", "do you want",
         "would you like", "please confirm", "waiting for you")
 
