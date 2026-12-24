@@ -408,6 +408,10 @@ def main(argv: list[str]) -> int:
             event_name = None
         session = event.get("session_id")
         now = _now()
+        # "cwd" follows every cd of the chat; the project is the folder it was started in.
+        project_dir = os.environ.get("CLAUDE_PROJECT_DIR")
+        if project_dir and event.get("cwd"):
+            event["cwd"] = project_dir
         entry = os.environ.get("CLAUDE_CODE_ENTRYPOINT") or None
         editor = detect_editor(os.environ, cfg.chats.editor)
 

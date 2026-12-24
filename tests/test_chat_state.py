@@ -243,6 +243,31 @@ def test_entrypoint_and_editor_stored(tmp_path):
     assert d["entry"] == "claude-vscode" and d["editor"] == "cursor"
 
 
+def stored(home: Path) -> dict:
+    return json.loads((chats(home) / "s1.json").read_text(encoding="utf-8"))
+
+
+def test_project_stays_when_the_chat_changes_folder(tmp_path):
+    enable(tmp_path)
+    env = {"CLAUDE_PROJECT_DIR": "/Users/x/Proj"}
+    run(ev("SessionStart"), tmp_path, env)
+    run(ev("Stop", cwd="/Users/x/Proj/docs/plans"), tmp_path, env)
+    assert (stored(tmp_path)["project"], stored(tmp_path)["cwd"]) == ("Proj", "/Users/x/Proj")
+
+
+def test_project_is_right_when_the_first_event_comes_from_a_subfolder(tmp_path):
+    enable(tmp_path)
+    run(ev("Stop", cwd="/Users/x/Proj/docs/plans"), tmp_path, {"CLAUDE_PROJECT_DIR": "/Users/x/Proj"})
+    assert (stored(tmp_path)["project"], stored(tmp_path)["cwd"]) == ("Proj", "/Users/x/Proj")
+
+
+@pytest.mark.parametrize("env", [{}, {"CLAUDE_PROJECT_DIR": ""}])
+def test_without_project_dir_the_working_folder_counts(tmp_path, env):
+    enable(tmp_path)
+    run(ev("Stop", cwd="/Users/x/Other"), tmp_path, env)
+    assert stored(tmp_path)["project"] == "Other"
+
+
 def test_windows_cwd_project():
     rec, _, _ = chat_state.apply_event(None, ev("Stop", cwd="C:\\Users\\me\\Proj"), T0, None, "vscode")
     assert rec.project == "Proj"
