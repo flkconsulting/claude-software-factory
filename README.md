@@ -206,8 +206,8 @@ Without this setting every answer that ends reads `wartet auf dich`, whether Cla
   ```
 
 - Without a closing line, the last three paragraphs decide: a question mark or a phrase such as "soll ich", "sag mir", "let me know" or "should I" means a question, anything else means finished. An answer without text counts as a question.
-- One notification per input of yours: if background work wakes the chat and it ends with a question again, it stays silent. Answering a choice dialog counts as input. Permissions notify as before.
-- Runs without a human (`CLAUDE_CODE_ENTRYPOINT` starting with `sdk-`, for example `claude -p`) show their state but never notify about questions or errors.
+- One notification per input of yours: if finished background work or the report of a helper agent wakes the chat and it ends with a question again, it stays silent. Answering or declining a choice dialog counts as input. Prompts sent by `/loop` or a schedule look like typed ones, so each round may notify again. Permissions notify as before.
+- Runs without a human (`CLAUDE_CODE_ENTRYPOINT` starting with `sdk-`, for example `claude -p`) show their state but never notify about questions or errors. Limit: a `claude -p` started by a chat inherits the entry point of that chat and can notify like it; put `env -u CLAUDE_CODE_ENTRYPOINT` in front to avoid that.
 - The text of the answer is read to decide this and never stored.
 - A chat that just started also reads `fertig`.
 - If the Software-Factory-Watcher runs on the same machine, it reports questions too, so a question notifies twice.

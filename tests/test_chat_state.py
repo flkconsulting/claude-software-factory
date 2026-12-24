@@ -448,3 +448,49 @@ def test_no_text_stored_with_questions_on(tmp_path):
         assert d["state"] == state
         files = [p for p in chats(tmp_path).iterdir()]
         assert files and all("SECRET" not in p.read_text(encoding="utf-8") for p in files)
+
+
+@pytest.mark.parametrize("prompt", [
+    "Another Claude session sent a message:\n<agent-message from=\"a1\">x", "<agent-message from=\"a1\">x"])
+def test_report_of_a_helper_agent_is_no_input(prompt):
+    rec, _, n = applyq(None, "Stop", last_assistant_message=ASK)
+    assert n
+    rec, _, _ = applyq(rec, "UserPromptSubmit", 5, prompt=prompt)
+    _, _, n = applyq(rec, "Stop", 9, last_assistant_message=ASK)
+    assert not n
+
+
+@pytest.mark.parametrize("name,kw,state,cause", [
+    ("Stop", {"last_assistant_message": ASK}, "question", None),
+    ("StopFailure", {"error": "rate_limit"}, "failed", "Limit")])
+def test_permission_of_a_helper_agent_only_covers_the_question(name, kw, state, cause):
+    rec, _, _ = applyq(None, name, **kw)
+    for secs in (5, 40):  # two permissions in a row
+        rec, _, n = applyq(rec, "PermissionRequest", secs, tool_name="Bash", agent_id="a1")
+        assert (rec.state, n) == ("permission", True)
+    rec, changed, n = applyq(rec, "PostToolUse", 50, tool_name="Bash", agent_id="a1")
+    assert (rec.state, rec.cause, changed, n) == (state, cause, True, False)
+    rec, _, _ = applyq(rec, "PermissionRequest", 90, tool_name="Bash", agent_id="a1")
+    rec, _, _ = applyq(rec, "UserPromptSubmit", 95, prompt="ja")
+    rec, _, _ = applyq(rec, "PermissionRequest", 130, tool_name="Bash", agent_id="a1")
+    rec, _, _ = applyq(rec, "PostToolUse", 135, tool_name="Bash", agent_id="a1")
+    assert rec.state == "working"  # the user has answered meanwhile
+
+
+def test_declined_dialog_does_not_silence_the_next_question():
+    asked, _, _ = applyq(None, "PreToolUse", tool_name="AskUserQuestion")
+    asked, _, n = applyq(asked, "PermissionRequest", 1, tool_name="AskUserQuestion")
+    assert not n
+    _, _, n = applyq(asked, "Stop", 9, last_assistant_message=ASK)
+    assert n
+    _, _, n = applyq(asked, "PreToolUse", 9, tool_name="AskUserQuestion")
+    assert n
+    rec, _, _ = applyq(asked, "PreToolUse", 9, tool_name="Bash")
+    _, _, n = applyq(rec, "Stop", 12, last_assistant_message=ASK)
+    assert n
+
+
+def test_second_stop_without_input_stays_silent():
+    rec, _, _ = applyq(None, "Stop", last_assistant_message=ASK)
+    _, _, n = applyq(rec, "Stop", 5, last_assistant_message=ASK)  # a Stop hook made it go on
+    assert not n

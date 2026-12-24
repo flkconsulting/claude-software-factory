@@ -40,8 +40,8 @@ STATES = ("working", "permission", "question", "idle", "failed")
 HANDLED = ("SessionStart", "UserPromptSubmit", "PreToolUse", "PermissionRequest",
            "PostToolUse", "PostToolUseFailure", "Stop", "StopFailure", "SessionEnd")
 TOOL_EVENTS = ("PreToolUse", "PostToolUse", "PostToolUseFailure")
-# Finished background work wakes a chat with a prompt that nobody typed.
-AUTO_PROMPT = "<task-notification>"
+# Finished background work and helper agents wake a chat with a prompt that nobody typed.
+AUTO_PROMPTS = ("<task-notification>", "<agent-message", "Another Claude session sent a message")
 # `error` of StopFailure -> cause shown to the user; anything else is OTHER_CAUSE.
 CAUSES = {"authentication_failed": "Anmeldung", "oauth_org_not_allowed": "Anmeldung",
           "cloud_credential_error": "Anmeldung", "rate_limit": "Limit",
@@ -69,6 +69,7 @@ class Record:
     background_since: str | None = None  # answer finished, background work still runs
     asked_at: str | None = None          # question already notified since the last input
     failed_at: str | None = None         # failure already notified since the last input
+    covered: str | None = None           # "question"/"failed" behind a helper agent's permission
 
     def to_dict(self) -> dict:
         return dict(self.__dict__)
@@ -80,7 +81,7 @@ class Record:
         try:
             required = ("session_id", "cwd", "project", "state", "since", "last_event", "editor")
             optional = ("tool", "open_tool", "open_since", "entry", "notified_at",
-                        "cause", "background_since", "asked_at", "failed_at")
+                        "cause", "background_since", "asked_at", "failed_at", "covered")
             if any(not isinstance(d.get(k), str) for k in required):
                 return None
             if any(d.get(k) is not None and not isinstance(d.get(k), str) for k in optional):
@@ -144,9 +145,12 @@ def apply_event(rec: Record | None, event: dict, now: datetime, entry: str | Non
     if questions and rec is not None:
         compacted = name == "SessionStart" and event.get("source") == "compact"
         # A helper agent that goes on working does not answer an open question.
-        agent_tool = from_agent and name in TOOL_EVENTS and rec.state in ("question", "failed")
-        if compacted or agent_tool:
+        agent_tool = from_agent and name in TOOL_EVENTS
+        if compacted or (agent_tool and rec.state in ("question", "failed")):
             return replace(rec, last_event=stamp), False, False
+        if agent_tool and rec.state == "permission" and rec.covered in ("question", "failed"):
+            return replace(rec, state=rec.covered, covered=None, since=stamp,
+                           last_event=stamp), True, False
 
     if rec is None or name == "SessionStart":
         base = Record(session_id=session, cwd=cwd, project=_project(cwd), state="idle",
@@ -160,14 +164,17 @@ def apply_event(rec: Record | None, event: dict, now: datetime, entry: str | Non
     open_tool, open_since, notified_at = base.open_tool, base.open_since, base.notified_at
     asked_at, failed_at = base.asked_at, base.failed_at
     background_since = base.background_since if from_agent else None
-    cause = None
+    cause = covered = None
     asks_user = tool_name == "AskUserQuestion"
+    if not from_agent and name in ("PreToolUse", "Stop") and state == "question" \
+            and tool == "AskUserQuestion":
+        asked_at = None  # the dialog was declined (no PostToolUse): the user has reacted
     notify = asked = failed = False
     if name == "SessionStart":
         state, open_tool, open_since = "idle", None, None
     elif name == "UserPromptSubmit":
         state, open_tool, open_since = "working", None, None
-        if not str(event.get("prompt") or "").lstrip().startswith(AUTO_PROMPT):
+        if not str(event.get("prompt") or "").lstrip().startswith(AUTO_PROMPTS):
             asked_at = failed_at = None
     elif name == "PreToolUse":
         tool = tool_name or tool
@@ -179,6 +186,9 @@ def apply_event(rec: Record | None, event: dict, now: datetime, entry: str | Non
         # The choice dialog raises this event too: still one question, not a permission.
         state, tool, open_tool, open_since, asked = "question", tool_name, None, None, True
     elif name == "PermissionRequest":
+        if questions and from_agent:
+            covered = state if state in ("question", "failed") else base.covered
+            cause = base.cause if covered else None
         state, tool = "permission", tool_name or tool
         last = _parse_time(notified_at) if notified_at else None
         if last is None or now - last >= NOTIFY_THROTTLE:
@@ -211,7 +221,8 @@ def apply_event(rec: Record | None, event: dict, now: datetime, entry: str | Non
     since = base.since if state == base.state and rec is not None else stamp
     new = replace(base, state=state, since=since, tool=tool, open_tool=open_tool,
                   open_since=open_since, notified_at=notified_at, cause=cause,
-                  background_since=background_since, asked_at=asked_at, failed_at=failed_at)
+                  background_since=background_since, asked_at=asked_at, failed_at=failed_at,
+                  covered=covered)
     return new, rec is None or _shown(new) != _shown(rec), notify
 
 
