@@ -21,11 +21,13 @@ def iso(minutes_ago):
 
 
 def rec(state="idle", project="proj", since=0, last=0, open_tool=None, open_ago=None,
-        tool=None, entry="claude-vscode", cwd="/Users/x/proj", editor="cursor"):
+        tool=None, entry="claude-vscode", cwd="/Users/x/proj", editor="cursor",
+        cause=None, background_since=None):
     return Record(session_id=project, cwd=cwd, project=project, state=state,
                   since=iso(since), last_event=iso(last), tool=tool, open_tool=open_tool,
                   open_since=iso(open_ago) if open_ago is not None else None,
-                  entry=entry, editor=editor, notified_at=None)
+                  entry=entry, editor=editor, notified_at=None, cause=cause,
+                  background_since=background_since)
 
 
 @pytest.mark.parametrize("r,expected", [
@@ -152,3 +154,46 @@ def test_hook_rebuilds_page_on_state_change(tmp_path):
 def test_window_link_unknown_editor_gives_no_link():
     assert chat_page.window_link("/Users/me/p", "evil:", None) is None
     assert chat_page.window_link("/Users/me/p", "", None) is None
+
+
+@pytest.mark.parametrize("r,expected", [
+    (rec("idle"), (5, "done", "fertig")),
+    (rec("failed", cause="Anmeldung"), (1, "failed", "abgebrochen (Anmeldung)")),
+    (rec("working", last=30, background_since=iso(30)), (4, "working", "arbeitet (Hintergrund)")),
+    (rec("working", last=30), (2, "still", "still seit 30 Min")),
+])
+def test_display_with_questions(r, expected):
+    assert chat_page.display(r, NOW, 10, True) == expected
+
+
+def test_title_does_not_count_finished_chats():
+    page = chat_page.render_html([rec("idle"), rec("question"), rec("failed", cause="Limit")], NOW, 10, True)
+    assert "<title>(2) Claude-Chats</title>" in page
+
+
+def test_script_leaves_background_rows_alone():
+    page = chat_page.render_html([rec("working", last=30, background_since=iso(30))], NOW, 10, True)
+    assert 'data-background="1"' in page and "row.dataset.background !== '1'" in page
+
+
+def test_finished_row_keeps_its_look_when_the_script_runs():
+    page = chat_page.render_html([rec("idle")], NOW, 10, True)
+    assert 'data-state="done"' in page and '<td class="state done">fertig</td>' in page
+    page = chat_page.render_html([rec("idle")], NOW, 10)
+    assert 'data-state="idle"' in page and "wartet auf dich" in page
+
+
+def test_hook_passes_the_setting_to_the_page(tmp_path):
+    claude = tmp_path / ".claude"
+    claude.mkdir()
+    page = claude / "software-factory" / "chats" / "index.html"
+    event = {"hook_event_name": "Stop", "session_id": "s1", "cwd": "/Users/x/proj-a",
+             "last_assistant_message": "**NICHTS OFFEN:** x"}
+    for questions, text in ((True, "fertig"), (False, "wartet auf dich")):
+        (claude / "software-factory.json").write_text(
+            json.dumps({"chats": {"enabled": True, "questions": questions}}), encoding="utf-8")
+        for args in ([], ["--html"]):
+            subprocess.run([sys.executable, str(HOOKS / "chat_state.py"), *args],
+                           input=json.dumps(event), capture_output=True, text=True,
+                           env=env_for(tmp_path), timeout=30, check=True)
+        assert f">{text}</td>" in page.read_text(encoding="utf-8")

@@ -257,7 +257,7 @@ def test_hook_roundtrip_states(tmp_path):
     assert sorted(p.name for p in chats(tmp_path).iterdir()) == ["index.html", "s1.json"]
 
 
-CFG = type("C", (), {"chats": type("K", (), {"silent_minutes": 10})()})()
+CFG = type("C", (), {"chats": type("K", (), {"silent_minutes": 10, "questions": False})()})()
 
 
 def test_non_string_event_name_is_not_logged(tmp_path, monkeypatch):
@@ -286,13 +286,13 @@ def test_rebuild_repeats_once_when_a_record_changed_meanwhile(tmp_path, monkeypa
     chat_state.save(d, old)
     real, calls = chat_page.write_page, []
 
-    def racing(directory, records, now, silent):
+    def racing(directory, records, now, silent, questions):
         calls.append(1)
         if len(calls) == 1:  # another chat saves "permission" while we render
             new, _, _ = chat_state.apply_event(
                 old, ev("PermissionRequest", tool_name="Bash"), T0, "cli", "cursor")
             chat_state.save(directory, new)
-        return real(directory, records, now, silent)
+        return real(directory, records, now, silent, questions)
 
     monkeypatch.setattr(chat_page, "write_page", racing)
     chat_state._rebuild_page(d, T0, CFG)

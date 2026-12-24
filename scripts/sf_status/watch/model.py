@@ -20,7 +20,8 @@ DONE_DAYS = 7
 AGENT_NOTE = ("Termin-Mitteilungen kommen doppelt: der launchd-Agent software-factory.reminders "
               "l\u00e4uft noch (R\u00fcckbau siehe README, Abschnitt Reminders).")
 CHAT_RUNNING = {"working": "Chat arbeitet", "idle": "Chat offen, wartet nicht"}
-CHAT_YOURS = {"permission": "Chat wartet auf Freigabe", "question": "Chat wartet auf Antwort"}
+CHAT_YOURS = {"permission": "Chat wartet auf Freigabe", "question": "Chat wartet auf Antwort",
+              "failed": "Chat abgebrochen"}
 TRAIN_NO_CANDIDATES = "Zugfreigabe im Watcher braucht ein aktuelles sf-status auf dem Server"
 COMMAND_LINE = re.compile(r"^git (tag|push)\b")
 UNSAFE_COMMAND = re.compile(r"[;&|$`<>()\r\n]")

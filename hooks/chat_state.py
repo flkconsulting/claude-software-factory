@@ -313,7 +313,8 @@ def _rebuild_page(directory: Path, now: datetime, cfg) -> None:
     # rebuild can then be overwritten by this older page. One extra pass, never a loop.
     for _ in range(2):
         started = time.time() - REBUILD_MTIME_SLACK
-        write_page(directory, load_all(directory, now), now, cfg.chats.silent_minutes)
+        write_page(directory, load_all(directory, now), now, cfg.chats.silent_minutes,
+                   cfg.chats.questions)
         try:
             newer = any(p.stat().st_mtime >= started for p in directory.glob("*.json"))
         except OSError:

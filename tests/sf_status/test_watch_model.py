@@ -112,7 +112,8 @@ def _chat(sid="c1", state="working", cwd="/x/y", project="other"):
 
 
 def test_chats():
-    chats = [_chat("a", "working"), _chat("b", "idle"), _chat("c", "permission"), _chat("d", "question")]
+    chats = [_chat("a", "working"), _chat("b", "idle"), _chat("c", "permission"), _chat("d", "question"),
+             _chat("e", "failed")]
     snap = build(_cfg(), [_state(_data())], chats, [], False, NOW)
     o = _proj(snap, "other")
     r = {i["key"]: i for i in o["running"]}
@@ -121,6 +122,7 @@ def test_chats():
     y = {i["key"]: i for i in o["yours"]}
     assert y["local/chat/c/permission"]["title"] == "Chat wartet auf Freigabe"
     assert y["local/chat/d/question"]["title"] == "Chat wartet auf Antwort"
+    assert y["local/chat/e/failed"]["title"] == "Chat abgebrochen"
     assert y["local/chat/c/permission"]["source"] == "local" and y["local/chat/c/permission"]["kind"] == "chat"
 
 
