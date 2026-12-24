@@ -2,11 +2,13 @@
 """Hook: keeps one small state file per running Claude chat (for the chat overview).
 
 Registered for SessionStart, UserPromptSubmit, PreToolUse, PermissionRequest,
-PostToolUse, PostToolUseFailure, Stop and SessionEnd. Reads the event from stdin,
-updates ~/.claude/software-factory/chats/<safe_id>.json and does nothing when
+PostToolUse, PostToolUseFailure, Stop, StopFailure and SessionEnd. Reads the event
+from stdin, updates ~/.claude/software-factory/chats/<safe_id>.json and does nothing when
 `chats.enabled` is false (see sf_config). Only the event, tool name, cwd, project
-name, times, entry point and editor are stored, never prompts, commands or
-messages. The hook never writes to stdout or stderr and always ends with exit 0;
+name, times, entry point, editor and the kind of an API error are stored, never
+prompts, commands or messages. With `chats.questions` the last answer is read to
+tell a question from a finished chat (see chat_closing); its text is never stored.
+The hook never writes to stdout or stderr and always ends with exit 0;
 failures go to chats/errors.log (event name, tool name, error class only).
 
 `--html` builds and opens the overview page (also when disabled).
@@ -34,9 +36,18 @@ NOTIFY_THROTTLE = timedelta(seconds=30)
 LOG_LINES = 200
 # File mtimes can lag the wall clock (coarse clocks); a false positive costs one rebuild.
 REBUILD_MTIME_SLACK = 2.0
-STATES = ("working", "permission", "question", "idle")
+STATES = ("working", "permission", "question", "idle", "failed")
 HANDLED = ("SessionStart", "UserPromptSubmit", "PreToolUse", "PermissionRequest",
-           "PostToolUse", "PostToolUseFailure", "Stop", "SessionEnd")
+           "PostToolUse", "PostToolUseFailure", "Stop", "StopFailure", "SessionEnd")
+TOOL_EVENTS = ("PreToolUse", "PostToolUse", "PostToolUseFailure")
+# Finished background work wakes a chat with a prompt that nobody typed.
+AUTO_PROMPT = "<task-notification>"
+# `error` of StopFailure -> cause shown to the user; anything else is OTHER_CAUSE.
+CAUSES = {"authentication_failed": "Anmeldung", "oauth_org_not_allowed": "Anmeldung",
+          "cloud_credential_error": "Anmeldung", "rate_limit": "Limit",
+          "billing_error": "Abrechnung", "account_on_hold": "Abrechnung",
+          "server_error": "Serverfehler"}
+OTHER_CAUSE = "Fehler"
 WINDOWS_PATH = re.compile(r"^[A-Za-z]:[\\/]")
 
 
@@ -54,6 +65,10 @@ class Record:
     entry: str | None
     editor: str
     notified_at: str | None
+    cause: str | None = None             # kind of API error, only in state "failed"
+    background_since: str | None = None  # answer finished, background work still runs
+    asked_at: str | None = None          # question already notified since the last input
+    failed_at: str | None = None         # failure already notified since the last input
 
     def to_dict(self) -> dict:
         return dict(self.__dict__)
@@ -64,7 +79,8 @@ class Record:
             return None
         try:
             required = ("session_id", "cwd", "project", "state", "since", "last_event", "editor")
-            optional = ("tool", "open_tool", "open_since", "entry", "notified_at")
+            optional = ("tool", "open_tool", "open_since", "entry", "notified_at",
+                        "cause", "background_since", "asked_at", "failed_at")
             if any(not isinstance(d.get(k), str) for k in required):
                 return None
             if any(d.get(k) is not None and not isinstance(d.get(k), str) for k in optional):
@@ -101,11 +117,13 @@ def detect_editor(env: Mapping[str, str], setting: str) -> str:
 
 
 def apply_event(rec: Record | None, event: dict, now: datetime, entry: str | None,
-                editor: str) -> tuple[Record | None, bool, bool]:
+                editor: str, questions: bool = False) -> tuple[Record | None, bool, bool]:
     """Returns (new record or None = delete, page needs rebuild, notification due).
 
-    "Page needs rebuild" is true when the state or the open tool changes (the page
-    carries data-open/data-last, which the still rule reads).
+    "Page needs rebuild" is true when something the page shows changes: the state, the
+    open tool (the page carries data-open/data-last, which the still rule reads),
+    background work or the cause of a failure.
+    `questions` is the setting chats.questions; without it StopFailure is ignored.
     """
     name = event.get("hook_event_name")
     session, cwd = event.get("session_id"), event.get("cwd")
@@ -115,33 +133,51 @@ def apply_event(rec: Record | None, event: dict, now: datetime, entry: str | Non
     if name == "SessionEnd":
         return None, rec is not None, False
 
+    from_agent = bool(event.get("agent_id"))
+    if name == "StopFailure" and (not questions or from_agent):
+        return rec, False, False
+
     tool_name = event.get("tool_name")
     tool_name = tool_name if isinstance(tool_name, str) and tool_name else None
     stamp = now.isoformat()
+
+    if questions and rec is not None:
+        compacted = name == "SessionStart" and event.get("source") == "compact"
+        # A helper agent that goes on working does not answer an open question.
+        agent_tool = from_agent and name in TOOL_EVENTS and rec.state in ("question", "failed")
+        if compacted or agent_tool:
+            return replace(rec, last_event=stamp), False, False
 
     if rec is None or name == "SessionStart":
         base = Record(session_id=session, cwd=cwd, project=_project(cwd), state="idle",
                       since=stamp, last_event=stamp, tool=None, open_tool=None,
                       open_since=None, entry=entry, editor=editor, notified_at=None)
-        old_state, old_open = (rec.state, rec.open_tool) if rec else (None, None)
     else:
         base = replace(rec, cwd=cwd, project=_project(cwd), last_event=stamp,
                        entry=entry if entry is not None else rec.entry, editor=editor)
-        old_state, old_open = rec.state, rec.open_tool
 
     state, tool = base.state, base.tool
     open_tool, open_since, notified_at = base.open_tool, base.open_since, base.notified_at
-    notify = False
+    asked_at, failed_at = base.asked_at, base.failed_at
+    background_since = base.background_since if from_agent else None
+    cause = None
+    asks_user = tool_name == "AskUserQuestion"
+    notify = asked = failed = False
     if name == "SessionStart":
         state, open_tool, open_since = "idle", None, None
     elif name == "UserPromptSubmit":
         state, open_tool, open_since = "working", None, None
+        if not str(event.get("prompt") or "").lstrip().startswith(AUTO_PROMPT):
+            asked_at = failed_at = None
     elif name == "PreToolUse":
         tool = tool_name or tool
-        if tool_name == "AskUserQuestion":
-            state, open_tool, open_since = "question", None, None
+        if asks_user:
+            state, open_tool, open_since, asked = "question", None, None, True
         else:
             state, open_tool, open_since = "working", tool_name, stamp
+    elif name == "PermissionRequest" and questions and asks_user:
+        # The choice dialog raises this event too: still one question, not a permission.
+        state, tool, open_tool, open_since, asked = "question", tool_name, None, None, True
     elif name == "PermissionRequest":
         state, tool = "permission", tool_name or tool
         last = _parse_time(notified_at) if notified_at else None
@@ -149,14 +185,47 @@ def apply_event(rec: Record | None, event: dict, now: datetime, entry: str | Non
             notify, notified_at = True, stamp
     elif name in ("PostToolUse", "PostToolUseFailure"):
         state, open_tool, open_since = "working", None, None
+        if asks_user:
+            asked_at = None
     elif name == "Stop":
         state, open_tool, open_since = "idle", None, None
+        if questions:
+            from chat_closing import closing_state
+
+            if closing_state(event.get("last_assistant_message")) == "question":
+                state, asked = "question", True
+            elif event.get("background_tasks"):
+                state, background_since = "working", stamp
+    elif name == "StopFailure":
+        error = event.get("error")
+        state, open_tool, open_since, failed = "failed", None, None, True
+        cause = CAUSES.get(error, OTHER_CAUSE) if isinstance(error, str) else OTHER_CAUSE
+
+    # Once per input of the user, and never for runs without a human (claude -p, SDK).
+    if questions and not (base.entry or "").startswith("sdk-"):
+        if asked and asked_at is None:
+            notify, asked_at = True, stamp
+        if failed and failed_at is None:
+            notify, failed_at = True, stamp
 
     since = base.since if state == base.state and rec is not None else stamp
     new = replace(base, state=state, since=since, tool=tool, open_tool=open_tool,
-                  open_since=open_since, notified_at=notified_at)
-    changed = new.state != old_state or new.open_tool != old_open
-    return new, changed, notify
+                  open_since=open_since, notified_at=notified_at, cause=cause,
+                  background_since=background_since, asked_at=asked_at, failed_at=failed_at)
+    return new, rec is None or _shown(new) != _shown(rec), notify
+
+
+def _shown(rec: Record) -> tuple:
+    return rec.state, rec.open_tool, rec.cause, rec.background_since is not None
+
+
+def notification_text(rec: Record) -> str:
+    """Project and kind only, never content."""
+    if rec.state == "question":
+        return f"{rec.project}: Frage an dich"
+    if rec.state == "failed":
+        return f"{rec.project}: abgebrochen ({rec.cause or OTHER_CAUSE})"
+    return f"{rec.project}: wartet auf Freigabe ({rec.tool or '?'})"
 
 
 def chats_dir(home: Path) -> Path:
@@ -291,12 +360,11 @@ def _html() -> int:
 
 
 def _send_notification(rec: Record) -> None:
-    """Shows a desktop notification: project and tool name only."""
+    """Shows a desktop notification: project and kind only."""
     from chat_notify import send
 
     platform = os.environ.get("SF_CHATS_PLATFORM") or sys.platform
-    send(platform, "Claude-Chats",
-         f"{rec.project}: wartet auf Freigabe ({rec.tool or '?'})")
+    send(platform, "Claude-Chats", notification_text(rec))
 
 
 def _now() -> datetime:
@@ -332,7 +400,8 @@ def main(argv: list[str]) -> int:
         editor = detect_editor(os.environ, cfg.chats.editor)
 
         rec = _load_one(directory, session) if isinstance(session, str) and session else None
-        new, changed, notify = apply_event(rec, event, now, entry, editor)
+        new, changed, notify = apply_event(rec, event, now, entry, editor,
+                                          cfg.chats.questions)
         if new is None:
             if event_name == "SessionEnd" and isinstance(session, str) and session:
                 remove(directory, session)

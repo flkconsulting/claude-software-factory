@@ -313,3 +313,138 @@ def test_rebuild_no_extra_pass_when_nothing_changed(tmp_path, monkeypatch):
                         lambda *a: (calls.append(1), real(*a))[1])
     chat_state._rebuild_page(d, T0, CFG)
     assert len(calls) == 1
+
+
+ASK = "**WARTET AUF DICH:** x?"
+DONE = "**NICHTS OFFEN:** x"
+BG = [{"type": "shell"}]
+
+
+def applyq(rec, name, secs=0, entry="claude-vscode", **kw):
+    return chat_state.apply_event(rec, ev(name, **kw), T0 + timedelta(seconds=secs),
+                                  entry, "cursor", questions=True)
+
+
+def test_stop_question_notifies_once_per_input():
+    rec, _, n1 = applyq(None, "Stop", last_assistant_message=ASK)
+    assert rec.state == "question" and n1
+    rec, _, _ = applyq(rec, "UserPromptSubmit", 5, prompt="<task-notification>\nx")
+    rec, _, n2 = applyq(rec, "Stop", 9, last_assistant_message=ASK)
+    assert rec.state == "question" and not n2            # woken by background work
+    rec, _, _ = applyq(rec, "UserPromptSubmit", 20, prompt="ja")
+    rec, _, n3 = applyq(rec, "Stop", 30, last_assistant_message=ASK)
+    assert n3
+
+
+def test_stop_done_is_silent():
+    rec, _, n = applyq(None, "Stop", last_assistant_message=DONE, background_tasks=[])
+    assert (rec.state, n) == ("idle", False)
+
+
+def test_stop_with_background_work():
+    rec, _, n = applyq(None, "Stop", last_assistant_message=DONE, background_tasks=BG)
+    assert (rec.state, rec.background_since, n) == ("working", T0.isoformat(), False)
+    rec, _, n = applyq(rec, "Stop", 9, last_assistant_message=ASK, background_tasks=BG)
+    assert (rec.state, rec.background_since, n) == ("question", None, True)
+
+
+def test_ask_user_question_notifies_once():
+    rec, _, n1 = applyq(None, "PreToolUse", tool_name="AskUserQuestion")
+    rec, _, n2 = applyq(rec, "PermissionRequest", 1, tool_name="AskUserQuestion")
+    assert (n1, n2, rec.state) == (True, False, "question")
+    rec, _, _ = applyq(rec, "PostToolUse", 5, tool_name="AskUserQuestion")
+    assert rec.state == "working"
+    _, _, n3 = applyq(rec, "PreToolUse", 9, tool_name="AskUserQuestion")
+    assert n3
+
+
+def test_subagent_tools_keep_the_question():
+    rec, _, _ = applyq(None, "Stop", last_assistant_message=ASK, background_tasks=BG)
+    for name in ("PreToolUse", "PostToolUse", "PostToolUseFailure"):
+        rec, changed, n = applyq(rec, name, 5, tool_name="Bash", agent_id="a1")
+        assert (rec.state, changed, n) == ("question", False, False)
+    rec, _, n = applyq(rec, "PermissionRequest", 6, tool_name="Bash", agent_id="a1")
+    assert (rec.state, n) == ("permission", True)
+
+
+@pytest.mark.parametrize("error,cause", [
+    ("authentication_failed", "Anmeldung"), ("rate_limit", "Limit"), ("billing_error", "Abrechnung"),
+    ("server_error", "Serverfehler"), ("max_output_tokens", "Fehler"), (None, "Fehler")])
+def test_stop_failure(error, cause):
+    rec, _, n = applyq(None, "StopFailure", error=error, last_assistant_message="SECRET")
+    assert (rec.state, rec.cause, n) == ("failed", cause, True)
+    assert chat_state.notification_text(rec) == f"Proj: abgebrochen ({cause})"
+    rec, _, _ = applyq(rec, "UserPromptSubmit", 5, prompt="<task-notification>")
+    assert rec.cause is None
+    _, _, n = applyq(rec, "StopFailure", 9, error=error)
+    assert not n
+
+
+def test_sdk_runs_never_notify():
+    for kw in ({"name": "Stop"}, {"name": "StopFailure", "error": "rate_limit"}):
+        _, _, n = applyq(None, entry="sdk-cli", **kw)
+        assert not n
+
+
+def test_compact_keeps_the_chat():
+    rec, _, _ = applyq(None, "PreToolUse", tool_name="Bash")
+    new, changed, _ = applyq(rec, "SessionStart", 5, source="compact")
+    assert (new.state, new.open_tool, changed) == ("working", "Bash", False)
+    asked, _, _ = applyq(None, "Stop", last_assistant_message=ASK)
+    new, _, _ = applyq(asked, "SessionStart", 5, source="compact")
+    assert new.asked_at == asked.asked_at
+
+
+def test_switched_off_is_as_before():
+    rec, _, n = apply(None, "Stop", last_assistant_message=ASK)
+    assert (rec.state, n) == ("idle", False)
+    assert apply(rec, "StopFailure", error="rate_limit") == (rec, False, False)
+
+
+def test_old_state_file_still_loads():
+    d = apply(None, "Stop")[0].to_dict()
+    for k in ("cause", "background_since", "asked_at", "failed_at"):
+        del d[k]
+    assert chat_state.Record.from_dict(d) is not None
+
+
+def test_background_work_and_new_cause_rebuild_the_page():
+    rec, _, _ = applyq(None, "UserPromptSubmit", prompt="x")
+    rec, changed, _ = applyq(rec, "Stop", 5, last_assistant_message=DONE, background_tasks=BG)
+    assert rec.state == "working" and changed
+    rec, changed, _ = applyq(rec, "UserPromptSubmit", 9, prompt="<task-notification>")
+    assert rec.background_since is None and changed
+    rec, _, _ = applyq(rec, "StopFailure", 10, error="rate_limit")
+    _, changed, _ = applyq(rec, "StopFailure", 11, error="server_error")
+    assert changed
+
+
+def test_subagent_failure_is_not_the_chats_failure():
+    rec, _, _ = applyq(None, "UserPromptSubmit", prompt="x")
+    new, changed, n = applyq(rec, "StopFailure", 5, error="rate_limit", agent_id="a1")
+    assert (new.state, new.cause, changed, n) == ("working", None, False, False)
+
+
+def test_notification_texts():
+    rec, _, _ = applyq(None, "PermissionRequest", tool_name="Bash")
+    assert chat_state.notification_text(rec) == "Proj: wartet auf Freigabe (Bash)"
+    rec, _, _ = applyq(None, "Stop", last_assistant_message=ASK)
+    assert chat_state.notification_text(rec) == "Proj: Frage an dich"
+
+
+def test_no_text_stored_with_questions_on(tmp_path):
+    enable(tmp_path)
+    (tmp_path / ".claude" / "software-factory.json").write_text(
+        json.dumps({"chats": {"enabled": True, "questions": True}}), encoding="utf-8")
+    for payload, state in (
+        (ev("Stop", last_assistant_message="SECRET?",
+            background_tasks=[{"type": "shell", "command": "SECRET"}]), "question"),
+        (ev("StopFailure", last_assistant_message="SECRET", error_details="SECRET",
+            error="rate_limit"), "failed"),
+    ):
+        r = run(payload, tmp_path)
+        assert (r.returncode, r.stdout, r.stderr) == (0, "", "")
+        d = json.loads((chats(tmp_path) / "s1.json").read_text(encoding="utf-8"))
+        assert d["state"] == state
+        files = [p for p in chats(tmp_path).iterdir()]
+        assert files and all("SECRET" not in p.read_text(encoding="utf-8") for p in files)

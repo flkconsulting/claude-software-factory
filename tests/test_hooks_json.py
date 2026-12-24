@@ -51,12 +51,12 @@ def test_hooks_registered():
     commands = [h["command"] for h in pre_cmds + ups_cmds]
     commands.append(pre[2]["hooks"][0]["command"])
     for event in ("SessionStart", "PermissionRequest", "PostToolUse",
-                  "PostToolUseFailure", "Stop", "SessionEnd"):
+                  "PostToolUseFailure", "Stop", "StopFailure", "SessionEnd"):
         entries = hooks[event]
         assert len(entries) == 1, event
         if event in ("PermissionRequest", "PostToolUse", "PostToolUseFailure"):
             assert entries[0]["matcher"] == "", event
-        if event in ("PostToolUse", "Stop"):
+        if event in ("PostToolUse", "Stop", "StopFailure"):
             assert [h["command"] for h in entries[0]["hooks"]] == [CHAT_CMD, STRAND_CMD], event
         chat = [h for h in entries[0]["hooks"] if h["command"] == CHAT_CMD]
         assert len(chat) == 1, event
@@ -67,9 +67,9 @@ def test_hooks_registered():
     assert ups_cmds[2]["timeout"] == 5
 
     strand_entries = [(pre[2], "PreToolUse")] + [
-        (hooks[e][0], e) for e in ("PostToolUse", "Stop")]
+        (hooks[e][0], e) for e in ("PostToolUse", "Stop", "StopFailure")]
     for event, matcher in (("SubagentStart", None), ("SubagentStop", None),
-                           ("StopFailure", None), ("Notification", "permission_prompt")):
+                           ("Notification", "permission_prompt")):
         entries = hooks[event]
         assert len(entries) == 1, event
         assert entries[0].get("matcher") == matcher, event
