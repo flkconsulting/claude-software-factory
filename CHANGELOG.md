@@ -4,6 +4,14 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+## [0.23.1]
+
+### Fixed
+- Chat overview with `questions`: while the user worked through a list with Claude (for example an acceptance), every answer notified `Frage an dich`, because the closing lines knew only "waits for you" and "nothing to do". New closing line `DU BIST DRAN`: the page shows `du bist dran`, without a notification or reminder.
+
+### Update steps
+- Update the plugin and open new sessions. Add the third closing line to your own rule (README, section "Questions, finished chats and API errors"); without it nothing changes.
+
 ## [0.23.0]
 
 ### Added
