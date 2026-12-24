@@ -555,3 +555,31 @@ def test_page_rebuild_keeps_open_questions_only_with_both_switches(tmp_path, que
     aged(chats(tmp_path), "q6", "question", days=6)
     run(ev("UserPromptSubmit"), tmp_path)
     assert (chats(tmp_path) / "q6.json").exists() is kept
+
+
+@pytest.mark.parametrize("name", ["PostToolUse", "PostToolUseFailure"])
+def test_parallel_tool_does_not_end_the_dialog(name):
+    rec, _, _ = applyq(None, "PreToolUse", tool_name="Read")
+    rec, _, _ = applyq(rec, "PreToolUse", 1, tool_name="AskUserQuestion")
+    asked = rec.asked_at
+    rec, _, notify = applyq(rec, name, 2, tool_name="Read")
+    assert (rec.state, rec.asked_at, notify) == ("question", asked, False)
+    rec, _, _ = applyq(rec, "PostToolUse", 3, tool_name="AskUserQuestion")
+    assert (rec.state, rec.asked_at) == ("working", None)
+
+
+def test_page_rebuild_keeps_open_questions_with_phone_only(tmp_path):
+    enable(tmp_path)
+    (tmp_path / ".claude" / "software-factory.json").write_text(json.dumps(
+        {"chats": {"enabled": True, "questions": True}, "alerts": {"phone": True}}), encoding="utf-8")
+    aged(chats(tmp_path), "q6", "question", days=6)
+    run(ev("UserPromptSubmit"), tmp_path)
+    assert (chats(tmp_path) / "q6.json").exists()
+
+
+def test_question_behind_a_permission_is_kept(tmp_path):
+    aged(tmp_path, "p6", "permission", days=6)
+    aged(tmp_path, "c6", "permission", days=6)
+    rec = chat_state._load_one(tmp_path, "c6")
+    chat_state.save(tmp_path, chat_state.replace(rec, covered="question"))
+    assert ids(chat_state.load_all(tmp_path, T0, keep_questions=True)) == {"c6"}

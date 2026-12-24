@@ -37,6 +37,9 @@ from remind_rules import (KIND_TEXT, Issue, MacNotify, PhoneCancel, PhoneSend, P
 from sf_config import Config, load_config
 
 REJECTED_WAIT = timedelta(minutes=60)
+UNCLEAR_WAIT = timedelta(minutes=15)  # the message may ring already, unknown to us
+RECEIPT_WAIT = timedelta(minutes=10)  # after a rejected question about, or end of, a message
+UNKNOWN = "http 404"                  # Pushover does not know the receipt: nothing rings
 CANCEL_FOR = timedelta(hours=3)  # no message rings longer than this
 IOREG_TIMEOUT = 5
 PHONE_TEXT = {"none": "noch nicht am Handy", "sent": "am Handy gemeldet",
@@ -108,14 +111,16 @@ def locked(home: Path, wait: bool):
 
 
 def _load_memory(home: Path) -> dict:
-    """rules: see remind_rules · cancel: [[receipt, since]] still to end · dismissed: keys ·
-    phone_error: last reason · phone_wait: no phone message before this time."""
+    """rules: see remind_rules · cancel: [[receipt, since, not before]] still to end ·
+    dismissed: keys · phone_error: last reason · phone_wait, receipt_wait: no phone message,
+    no question about the receipt before this time."""
     try:
         raw = json.loads(_memory_file(home).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         raw = None
     raw = raw if isinstance(raw, dict) else {}
-    empty = {"rules": {}, "cancel": [], "dismissed": [], "phone_error": "", "phone_wait": ""}
+    empty = {"rules": {}, "cancel": [], "dismissed": [], "phone_error": "", "phone_wait": "",
+             "receipt_wait": ""}
     return {k: raw[k] if isinstance(raw.get(k), type(v)) else v for k, v in empty.items()}
 
 
@@ -163,7 +168,7 @@ def _wind_down(home: Path, now: datetime, deps: Deps) -> None:
     memory = _load_memory(home)
     ringing = memory["rules"].get("phone")
     if isinstance(ringing, dict) and isinstance(ringing.get("receipt"), str):
-        memory["cancel"].append([ringing["receipt"], now.isoformat()])
+        memory["cancel"].append([ringing["receipt"], now.isoformat(), now.isoformat()])
         memory["rules"] = {}
     _cancel_pending(home, memory, now, deps)
     if memory["cancel"]:
@@ -174,7 +179,7 @@ def _wind_down(home: Path, now: datetime, deps: Deps) -> None:
 
 def _run(home: Path, now: datetime, deps: Deps, cfg: Config) -> None:
     memory = _load_memory(home)
-    memory["rules"] = _read_receipt(home, memory["rules"], deps)
+    memory["rules"] = _read_receipt(home, memory, now, deps)
 
     open_, paused = issues(load_all(chats_dir(home), now, keep_questions=True))
     known = paused | {i.key for i in open_}
@@ -205,23 +210,29 @@ def _run(home: Path, now: datetime, deps: Deps, cfg: Config) -> None:
         needed = paused | {i.key for i in open_ if i.kind != "permission"}
         drop = not needed & set(ringing["keys"])
     if drop and ringing:
-        memory["cancel"].append([ringing["receipt"], now.isoformat()])
+        memory["cancel"].append([ringing["receipt"], now.isoformat(), now.isoformat()])
         if memory["rules"]["phone"] == ringing:
             memory["rules"]["phone"] = None
     _cancel_pending(home, memory, now, deps)
     _save_memory(home, memory)
 
 
-def _read_receipt(home: Path, rules: dict, deps: Deps) -> dict:
+def _read_receipt(home: Path, memory: dict, now: datetime, deps: Deps) -> dict:
+    """The rules' state after asking whether the ringing message was confirmed or ran out.
+    After an error the receipt stays known, or the message could not be ended any more."""
+    rules, wait = memory["rules"], _parse_time(memory["receipt_wait"])
     try:
         receipt = (rules.get("phone") or {}).get("receipt")
-        if not receipt:
+        if not receipt or (wait is not None and now < wait):
             return rules
         how = deps.phone.receipt_state(receipt)
+        memory["receipt_wait"] = ""
     except PushError as exc:
-        if not exc.permanent:
+        if exc.permanent:
+            _log_error(chats_dir(home), "remind", "receipt", exc)
+        if str(exc) != UNKNOWN:
+            memory["receipt_wait"] = (now + RECEIPT_WAIT).isoformat() if exc.permanent else ""
             return rules
-        _log_error(chats_dir(home), "remind", "receipt", exc)
         how = "expired"
     except AttributeError:
         return {}
@@ -244,10 +255,11 @@ def _send(home: Path, memory: dict, send: PhoneSend, now: datetime, deps: Deps,
             if exc.permanent and cfg.chats.notify:
                 deps.notify(f"Handy-Meldung geht nicht ({exc})")
         memory["phone_error"] = str(exc)
-        memory["phone_wait"] = (now + REJECTED_WAIT).isoformat() if exc.permanent else ""
+        pause = REJECTED_WAIT if exc.permanent else UNCLEAR_WAIT if exc.unclear else None
+        memory["phone_wait"] = (now + pause).isoformat() if pause else ""
         return False
     memory["rules"] = phone_sent(memory["rules"], send, receipt, now)
-    memory["phone_error"] = memory["phone_wait"] = ""
+    memory["phone_error"] = memory["phone_wait"] = memory["receipt_wait"] = ""
     return True
 
 
@@ -255,15 +267,19 @@ def _cancel_pending(home: Path, memory: dict, now: datetime, deps: Deps) -> None
     left = []
     for entry in memory["cancel"]:
         try:
-            receipt, since = entry
+            receipt, since, not_before = entry
             if now - datetime.fromisoformat(since) >= CANCEL_FOR:
+                continue
+            if now < datetime.fromisoformat(not_before):
+                left.append(entry)
                 continue
             deps.phone.cancel(receipt)
         except PushError as exc:
             if exc.permanent:
                 _log_error(chats_dir(home), "remind", "cancel", exc)
-            else:
-                left.append(entry)
+            if str(exc) != UNKNOWN:
+                again = now + RECEIPT_WAIT if exc.permanent else now
+                left.append([receipt, since, again.isoformat()])
         except (TypeError, ValueError):
             pass
     memory["cancel"] = left

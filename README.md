@@ -227,7 +227,7 @@ macOS only. A question notifies once; if you were away or in another window, it 
 
 | Field | Default | Meaning |
 | --- | --- | --- |
-| `mac_repeat` | `false` | repeat on the Mac; open questions and broken-off chats are then kept for 7 days instead of 24 hours |
+| `mac_repeat` | `false` | repeat on the Mac |
 | `phone` | `false` | send to the phone through Pushover |
 | `repeat_minutes` | `[5, 15, 30, 60]` | when the Mac repeats, counted from the question; then every hour |
 | `phone_after_minutes` | `5` | the phone gets it after this time without a reaction |
@@ -236,7 +236,7 @@ macOS only. A question notifies once; if you were away or in another window, it 
 | `phone_hours` | `3` | how long the phone repeats at most (1 to 3, the limit of Pushover) |
 | `quiet_from`, `quiet_to` | `"21:00"`, `"07:00"` | quiet hours without reminders on Mac and phone; what is still open comes at the end. The first notification of a question comes as always. Equal times mean no quiet hours |
 
-An invalid value falls back to its default.
+An invalid value falls back to its default. With one of the two switches on, open questions and broken-off chats are kept for 7 days instead of 24 hours.
 
 - A question is settled when you type into the chat, answer its dialog or close the chat. Looking at the window does not count. Several open questions come as one message (`2 Chats warten auf dich: proj-a, proj-b`). Messages name project and kind, never content.
 - Confirming on the phone silences the phone only; the Mac goes on. What was not confirmed comes to the phone again the next morning.
@@ -256,7 +256,7 @@ security add-generic-password -U -s software-factory.pushover -a key -w
 ```
 
 - Pushover sees when and how often a message comes, not its title or text. If a message cannot be encrypted, it is not sent.
-- Without a network the Mac goes on and the phone message follows. If Pushover rejects a message (wrong key, quota), the Mac says so once (`Handy-Meldung geht nicht (<reason>)`) and it is tried again every hour.
+- Without a network the Mac goes on and the phone message follows. If Pushover rejects a message (wrong key, quota), the Mac says so once (`Handy-Meldung geht nicht (<reason>)`) and it is tried again every hour. If the answer of Pushover is lost, the message may have arrived, so the next try comes after 15 minutes.
 - Stored in `~/.claude/software-factory/state/chat-remind.json`: session ids, times and Pushover receipts, no project names and no text.
 - Limits: while the Mac sleeps, nothing new is sent. A running Software-Factory-Watcher deletes state files after 24 hours, open questions too, and still reports questions itself.
 - Way back: `"mac_repeat": false, "phone": false` (a message still ringing on the phone is ended by the next run). To remove the service afterwards: `launchctl bootout gui/$(id -u)/software-factory.alerts`, then delete `~/Library/LaunchAgents/software-factory.alerts.plist`. Optional cleanup: `~/.claude/software-factory/bin/alerts_launcher.py`, the log `~/.claude/software-factory/state/alerts-launchd.log` and the keychain entries (`security delete-generic-password -s software-factory.pushover -a <token|user|key>`).

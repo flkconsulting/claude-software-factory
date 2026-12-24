@@ -5,6 +5,7 @@ import subprocess
 import sys
 from pathlib import Path
 from types import SimpleNamespace
+from urllib.error import URLError
 from urllib.parse import urlencode
 
 import pytest
@@ -100,12 +101,23 @@ def test_long_text_is_cut_at_a_character(http, keys, fake_aes):
 @pytest.mark.parametrize("http,permanent,text", [
     (Http(400, {"errors": ["application token is invalid tok-secret"]}), True, "http 400"),
     (Http(429), True, "http 429"), (Http(500), False, "http 500"),
-    (Http(error=TimeoutError("tok-secret")), False, "network"),
+    (Http(error=URLError(TimeoutError("tok-secret"))), False, "network"),
+    (Http(error=TimeoutError("tok-secret")), False, "no answer"),
     (Http(200, {"status": 1}), True, "http 200")])
 def test_errors(http, permanent, text, keys, fake_aes):
     with pytest.raises(PushError) as e:
         send(keys, "t", "x", 900, 10800, http)
     assert e.value.permanent is permanent and str(e.value) == text
+
+
+def test_only_a_lost_answer_is_unclear(keys, fake_aes):
+    unclear = {}
+    for name, http in (("connect", Http(error=URLError("x"))), ("answer", Http(error=TimeoutError())),
+                       ("500", Http(500)), ("400", Http(400))):
+        with pytest.raises(PushError) as e:
+            send(keys, "t", "x", 900, 10800, http)
+        unclear[name] = e.value.unclear
+    assert unclear == {"connect": False, "answer": True, "500": True, "400": False}
 
 
 def test_repr_shows_no_values(keys):
@@ -156,8 +168,9 @@ def test_load_keys_incomplete(values):
 def test_load_keys_without_keychain():
     def run(argv, **kw):
         raise subprocess.TimeoutExpired(argv, 5)
-    with pytest.raises(PushError, match="^keys$"):
+    with pytest.raises(PushError, match="^keys$") as e:
         load_keys(run)
+    assert e.value.permanent is False
 
 
 def test_http_against_a_local_server():

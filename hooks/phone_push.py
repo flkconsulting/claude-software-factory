@@ -36,14 +36,16 @@ class Keys:
 
 
 class PushError(Exception):
-    """The text is "http <status>", "network", "keys" or "encryption", never more.
+    """The text is "http <status>", "network" (not connected), "no answer", "keys" or
+    "encryption", never more.
 
     permanent: the same request would fail again.
+    unclear: the message may have arrived although we got no confirmation.
     """
 
-    def __init__(self, reason: str, permanent: bool):
+    def __init__(self, reason: str, permanent: bool, unclear: bool = False):
         super().__init__(reason)
-        self.permanent = permanent
+        self.permanent, self.unclear = permanent, unclear
 
 
 def load_keys(run=subprocess.run) -> Keys:
@@ -53,8 +55,8 @@ def load_keys(run=subprocess.run) -> Keys:
             done = run(["/usr/bin/security", "find-generic-password", "-s", SERVICE,
                         "-a", account, "-w"], capture_output=True, text=True,
                        timeout=KEYCHAIN_TIMEOUT)
-        except (OSError, subprocess.SubprocessError):
-            raise PushError("keys", True) from None
+        except (OSError, subprocess.SubprocessError):  # slow or locked keychain
+            raise PushError("keys", False) from None
         values[account] = done.stdout.strip() if done.returncode == 0 else ""
     if not values["token"] or not values["user"] \
             or not re.fullmatch(r"[0-9A-Fa-f]{64}", values["key"]):
@@ -108,10 +110,13 @@ def _call(http, url: str, fields: dict | None = None) -> dict:
     # "from None": the original error can carry the address, and with it the token.
     try:
         status, body = http(url, fields)
-    except (OSError, HTTPException, ValueError):
+    except urllib.error.URLError:  # raised while connecting or sending the request
         raise PushError("network", False) from None
+    except (OSError, HTTPException, ValueError):
+        raise PushError("no answer", False, unclear=True) from None
     if status != 200:
-        raise PushError(f"http {status}", 400 <= status < 500)
+        rejected = 400 <= status < 500
+        raise PushError(f"http {status}", rejected, unclear=not rejected)
     return body
 
 

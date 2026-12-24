@@ -349,3 +349,55 @@ def test_second_run_waits_for_nobody(w):
     assert w.notes == []
     w.tick(at("10:06"))
     assert w.notes == ["proj-a: Frage an dich"]
+
+
+@pytest.mark.parametrize("error", [PushError("keys", False), PushError("keys", True),
+                                   PushError("http 429", True)])
+@pytest.mark.parametrize("where", ["receipt", "cancel"])
+def test_passing_error_does_not_leave_the_phone_ringing(w, error, where):
+    w.presence = AWAY
+    w.chat()
+    w.tick()
+    if where == "receipt":
+        w.phone.state = error
+        w.tick(at("10:01"))
+        w.phone.state = "active"
+        w.chat(state="working", asked=None)
+    else:
+        w.chat(state="working", asked=None)
+        w.phone.cancel_error = error
+        w.tick(at("10:01"))
+        w.phone.cancel_error = None
+    w.ticks("10:02", "10:14")
+    assert w.phone.cancelled == ["r1"]
+
+
+def test_rejected_requests_are_not_repeated_every_run(w):
+    w.presence = AWAY
+    w.chat()
+    w.tick()
+    w.phone.state = PushError("http 429", True)
+    w.ticks("10:01", "10:30")
+    assert w.phone.asked == 3
+
+
+def test_unknown_receipt_is_gone(w):
+    w.presence = AWAY
+    w.chat()
+    w.tick()
+    w.phone.state = PushError("http 404", True)
+    w.ticks("10:01", "10:30")
+    assert w.phone.asked == 1 and w.saved()["rules"]["phone"] is None
+
+
+def test_lost_answer_does_not_flood_the_phone(w):
+    w.presence = AWAY
+    w.chat()
+    tries = []
+
+    def send(text, retry, expire):
+        tries.append(text)
+        raise PushError("no answer", False, unclear=True)
+    w.phone.send = send
+    w.ticks("10:00", "10:29")
+    assert len(tries) == 2

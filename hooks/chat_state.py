@@ -147,7 +147,10 @@ def apply_event(rec: Record | None, event: dict, now: datetime, entry: str | Non
         compacted = name == "SessionStart" and event.get("source") == "compact"
         # A helper agent that goes on working does not answer an open question.
         agent_tool = from_agent and name in TOOL_EVENTS
-        if compacted or (agent_tool and rec.state in ("question", "failed")):
+        # Nor does a tool that ran beside the choice dialog and ends while it is open.
+        beside = (name in ("PostToolUse", "PostToolUseFailure") and rec.state == "question"
+                  and rec.tool == "AskUserQuestion" and event.get("tool_name") != rec.tool)
+        if compacted or beside or (agent_tool and rec.state in ("question", "failed")):
             return replace(rec, last_event=stamp), False, False
         if agent_tool and rec.state == "permission" and rec.covered in ("question", "failed"):
             return replace(rec, state=rec.covered, covered=None, since=stamp,
@@ -262,7 +265,8 @@ def load_all(directory: Path, now: datetime, keep_questions: bool = False) -> li
         if rec is None:
             continue
         last = _parse_time(rec.last_event)
-        limit = (QUESTION_AFTER if keep_questions and rec.state in ("question", "failed")
+        waiting = rec.covered or rec.state  # a permission can cover an open question
+        limit = (QUESTION_AFTER if keep_questions and waiting in ("question", "failed")
                  else ORPHAN_AFTER)
         if last is not None and now - last > limit:
             try:
@@ -323,14 +327,13 @@ def _rebuild_page(directory: Path, now: datetime, cfg) -> None:
     """Rewrites chats/index.html from the state files."""
     from chat_page import write_page
 
-    keep = cfg.chats.questions and cfg.alerts.mac_repeat
     reminds = cfg.chats.questions and (cfg.alerts.mac_repeat or cfg.alerts.phone)
     extra = {"repeat": True} if reminds else {}
     # A concurrent chat may save a newer record while this page is being built; its own
     # rebuild can then be overwritten by this older page. One extra pass, never a loop.
     for _ in range(2):
         started = time.time() - REBUILD_MTIME_SLACK
-        write_page(directory, load_all(directory, now, keep), now, cfg.chats.silent_minutes,
+        write_page(directory, load_all(directory, now, bool(reminds)), now, cfg.chats.silent_minutes,
                    cfg.chats.questions, **extra)
         try:
             newer = any(p.stat().st_mtime >= started for p in directory.glob("*.json"))
