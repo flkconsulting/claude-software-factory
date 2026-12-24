@@ -2,6 +2,8 @@ import json
 import sys
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "hooks"))
 
 import sf_config  # noqa: E402
@@ -170,3 +172,37 @@ def test_strand_view_invalid(tmp_path):
     for bad in ({"enabled": "yes"}, [], "on", {"enabled": 1}):
         write_cfg(tmp_path, {"strand_view": bad})
         assert load_config(tmp_path).strand_view.enabled is False
+
+
+def load(home, data):
+    write_cfg(home, data)
+    return load_config(home)
+
+
+def test_alerts_defaults_and_validation(tmp_path):
+    a = load(tmp_path, {}).alerts
+    assert (a.mac_repeat, a.phone, a.repeat_minutes) == (False, False, (5, 15, 30, 60))
+    assert (a.phone_after_minutes, a.phone_idle_minutes, a.phone_retry_minutes, a.phone_hours) == (5, 2, 15, 3)
+    assert (a.quiet_from, a.quiet_to) == ("21:00", "07:00")
+    bad = {"mac_repeat": "yes", "repeat_minutes": [15, 5], "phone_hours": 4, "phone_retry_minutes": 0,
+           "quiet_from": "25:00"}
+    assert load(tmp_path, {"alerts": bad}).alerts == a
+    assert load(tmp_path, {"alerts": {"repeat_minutes": [10, 20]}}).alerts.repeat_minutes == (10, 20)
+
+
+def test_alerts_reads_values(tmp_path):
+    a = load(tmp_path, {"alerts": {
+        "mac_repeat": True, "phone": True, "phone_after_minutes": 1, "phone_idle_minutes": 4,
+        "phone_retry_minutes": 180, "phone_hours": 1, "quiet_from": "22:30", "quiet_to": "06:15"}}).alerts
+    assert (a.mac_repeat, a.phone, a.phone_after_minutes, a.phone_idle_minutes) == (True, True, 1, 4)
+    assert (a.phone_retry_minutes, a.phone_hours, a.quiet_from, a.quiet_to) == (180, 1, "22:30", "06:15")
+
+
+@pytest.mark.parametrize("bad", [
+    {"repeat_minutes": []}, {"repeat_minutes": [5, 5]}, {"repeat_minutes": [0, 5]},
+    {"repeat_minutes": [True, 5]}, {"repeat_minutes": "5"}, {"phone_retry_minutes": 181},
+    {"phone_after_minutes": 0}, {"phone_idle_minutes": True}, {"phone_hours": 0}, {"phone": 1},
+    {"quiet_to": "7:00"}, {"quiet_to": 7}, {"quiet_from": "21:60"}, {"quiet_from": "21:00\n"}])
+def test_alerts_invalid_field_falls_back(tmp_path, bad):
+    assert load(tmp_path, {"alerts": bad}).alerts == load(tmp_path, {}).alerts
+    assert load(tmp_path, {"alerts": []}).alerts == load(tmp_path, {}).alerts

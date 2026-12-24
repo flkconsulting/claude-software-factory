@@ -32,6 +32,7 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Mapping
 
 ORPHAN_AFTER = timedelta(hours=24)
+QUESTION_AFTER = timedelta(days=7)  # open questions and failures, when they are repeated
 NOTIFY_THROTTLE = timedelta(seconds=30)
 LOG_LINES = 200
 # File mtimes can lag the wall clock (coarse clocks); a false positive costs one rebuild.
@@ -247,7 +248,7 @@ def safe_id(session_id: str) -> str:
     return re.sub(r"[^A-Za-z0-9_-]", "_", session_id)
 
 
-def load_all(directory: Path, now: datetime) -> list[Record]:
+def load_all(directory: Path, now: datetime, keep_questions: bool = False) -> list[Record]:
     result: list[Record] = []
     try:
         files = sorted(directory.glob("*.json"))
@@ -261,7 +262,9 @@ def load_all(directory: Path, now: datetime) -> list[Record]:
         if rec is None:
             continue
         last = _parse_time(rec.last_event)
-        if last is not None and now - last > ORPHAN_AFTER:
+        limit = (QUESTION_AFTER if keep_questions and rec.state in ("question", "failed")
+                 else ORPHAN_AFTER)
+        if last is not None and now - last > limit:
             try:
                 path.unlink()
             except OSError:
@@ -320,11 +323,12 @@ def _rebuild_page(directory: Path, now: datetime, cfg) -> None:
     """Rewrites chats/index.html from the state files."""
     from chat_page import write_page
 
+    keep = cfg.chats.questions and cfg.alerts.mac_repeat
     # A concurrent chat may save a newer record while this page is being built; its own
     # rebuild can then be overwritten by this older page. One extra pass, never a loop.
     for _ in range(2):
         started = time.time() - REBUILD_MTIME_SLACK
-        write_page(directory, load_all(directory, now), now, cfg.chats.silent_minutes,
+        write_page(directory, load_all(directory, now, keep), now, cfg.chats.silent_minutes,
                    cfg.chats.questions)
         try:
             newer = any(p.stat().st_mtime >= started for p in directory.glob("*.json"))

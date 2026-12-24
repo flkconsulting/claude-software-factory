@@ -519,3 +519,39 @@ def test_second_stop_without_input_stays_silent():
     rec, _, _ = applyq(None, "Stop", last_assistant_message=ASK)
     _, _, n = applyq(rec, "Stop", 5, last_assistant_message=ASK)  # a Stop hook made it go on
     assert not n
+
+
+def aged(directory, name, state, **age):
+    rec, _, _ = apply(None, "SessionStart")
+    at = (T0 - timedelta(**age)).isoformat()
+    chat_state.save(directory, chat_state.replace(rec, session_id=name, state=state,
+                                                  since=at, last_event=at))
+
+
+def ids(records):
+    return {r.session_id for r in records}
+
+
+def test_open_questions_kept_seven_days(tmp_path):
+    aged(tmp_path, "q6", "question", days=6)
+    aged(tmp_path, "f6", "failed", days=6)
+    aged(tmp_path, "q8", "question", days=8)
+    aged(tmp_path, "i25", "idle", hours=25)
+    assert ids(chat_state.load_all(tmp_path, T0, keep_questions=True)) == {"q6", "f6"}
+
+
+def test_without_the_switch_questions_go_after_24h(tmp_path):
+    aged(tmp_path, "q6", "question", days=6)
+    assert chat_state.load_all(tmp_path, T0) == []
+
+
+@pytest.mark.parametrize("questions,repeat,kept", [
+    (True, True, True), (True, False, False), (False, True, False)])
+def test_page_rebuild_keeps_open_questions_only_with_both_switches(tmp_path, questions, repeat, kept):
+    enable(tmp_path)
+    (tmp_path / ".claude" / "software-factory.json").write_text(json.dumps(
+        {"chats": {"enabled": True, "questions": questions}, "alerts": {"mac_repeat": repeat}}),
+        encoding="utf-8")
+    aged(chats(tmp_path), "q6", "question", days=6)
+    run(ev("UserPromptSubmit"), tmp_path)
+    assert (chats(tmp_path) / "q6.json").exists() is kept
