@@ -4,6 +4,14 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+## [0.22.1]
+
+### Fixed
+- Chat overview: a chat that changed into a subfolder was listed and notified under the name of that subfolder. Name and window link now stay with the folder the chat was started in (`CLAUDE_PROJECT_DIR`).
+
+### Update steps
+- Update the plugin and open new sessions. Coming from 0.21.1 or older: follow the update steps of 0.22.0 too.
+
 ## [0.22.0]
 
 ### Added
