@@ -4,6 +4,8 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+## [0.22.0]
+
 ### Added
 - Chat overview: setting `chats.questions` (default `false`). A chat that ends with a question or opens a choice dialog notifies once per input (`Frage an dich`); a chat that breaks off with an API error notifies with its cause (`abgebrochen (Anmeldung)`); a chat that is only finished reads `fertig` and stays silent; with background work still running it reads `arbeitet (Hintergrund)`. The hook reads the closing line `WARTET AUF DICH` / `NICHTS OFFEN` of the answer, or its last paragraphs, and never stores the text.
 - Watcher: a chat that broke off is listed under "Bei dir" (`Chat abgebrochen`).
