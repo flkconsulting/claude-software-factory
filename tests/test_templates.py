@@ -199,3 +199,10 @@ def test_alerts_plist_valid():
         "/usr/bin/python3", "/Users/someone/.claude/software-factory/bin/alerts_launcher.py"]
     assert data["StartInterval"] == 30 and data["RunAtLoad"] is True
     assert data["StandardErrorPath"].endswith("/state/alerts-launchd.log")
+
+
+def test_setup_mentions_alerts():
+    text = SETUP.read_text(encoding="utf-8")
+    for needle in ("templates/launchd/alerts.plist", "software-factory.alerts", "alerts_launcher.py",
+                   "software-factory.pushover"):
+        assert needle in text, needle

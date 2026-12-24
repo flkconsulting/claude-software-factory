@@ -94,6 +94,7 @@ Per-user settings live in `~/.claude/software-factory.json`; hook state in `~/.c
 - `context_thresholds`: two increasing token counts. The first asks for a handover at the next natural break, the second asks for one immediately.
 - `reminders_file`: path of the reminders file (default `~/.claude/reminders.md`). Give an absolute path or one starting with `~/`; relative paths resolve against the working folder of the process. A missing file means no output. Format: see [Reminders](#reminders).
 - `chats` (optional): the [chat overview](#chat-overview), a section `{"enabled": false, "notify": true, "silent_minutes": 10, "editor": "auto", "questions": false}`. `enabled` (default `false`) switches it on; `notify` switches the notifications; `silent_minutes` is the quiet time after which a working chat is shown as "still"; `editor` is `auto`, `cursor` or `vscode` and picks the window link; `questions` (default `false`) tells questions, finished chats and API errors apart, see [Questions, finished chats and API errors](#questions-finished-chats-and-api-errors).
+- `alerts` (optional, macOS): [reminders of open questions](#reminders-of-open-questions-mac-and-phone) on the Mac and on the phone, everything off by default.
 - `watcher` (optional): the [Software-Factory-Watcher](#software-factory-watcher), a section with `interval_seconds`, `ssh`, `ssh_timeout_seconds`, `person`, `servers` and `projects`. Without it the watcher shows nothing.
 - `server` (optional, variant B): a section with `enabled` (default `false`) and further settings; see the [settings table in the server setup](docs/05-server-setup.md#server-settings). Without it nothing of Stage 2 is active.
 
@@ -172,7 +173,7 @@ Off by default. Switch it on in `~/.claude/software-factory.json`:
 }
 ```
 
-It takes effect in new sessions (hooks are read at session start). `/software-factory:chats` (or `python3 hooks/chat_state.py --html`) writes the page `~/.claude/software-factory/chats/index.html`, opens it in the default browser (macOS `open`, Linux `xdg-open`, Windows `os.startfile`; a failure is ignored) and prints its path. The page is self-contained, reloads itself every 5 seconds and cannot change anything. The page text is German by design.
+It takes effect in new sessions (hooks are read at session start). `/software-factory:chats` (or `python3 hooks/chat_state.py --html`) writes the page `~/.claude/software-factory/chats/index.html`, opens it in the default browser (macOS `open`, Linux `xdg-open`, Windows `os.startfile`; a failure is ignored) and prints its path. The page is self-contained (with [reminders](#reminders-of-open-questions-mac-and-phone) on it also reads `heartbeat.js` from the same folder), reloads itself every 5 seconds and cannot change anything. The page text is German by design.
 
 - States, most urgent first: `wartet auf Freigabe` (a permission prompt is open; the tool is named in the last column), `wartet auf dich (Frage)` (the chat asked you a question), `still seit <N> Min`, `wartet auf dich` (the answer is finished or the chat just started), `arbeitet`. The tab title shows the number of waiting chats, for example `(2) Claude-Chats`; an empty list reads `Keine laufenden Chats.`
 - The "still" rule: a working chat with no open tool call and no event for `silent_minutes` (default 10) is shown as `still seit <N> Min`. With a tool call still open (for example a long build) it stays `arbeitet`, and from `silent_minutes` on it reads `arbeitet: <tool> seit <N> Min`. A failed tool call closes the tool like a finished one.
@@ -212,6 +213,53 @@ Without this setting every answer that ends reads `wartet auf dich`, whether Cla
 - A chat that just started also reads `fertig`.
 - If the Software-Factory-Watcher runs on the same machine, it reports questions too, so a question notifies twice.
 - Way back: `"questions": false`.
+
+### Reminders of open questions (Mac and phone)
+
+macOS only. A question notifies once; if you were away or in another window, it is lost. With `alerts` the Mac repeats it and the phone gets it, encrypted, until you react. It needs `chats.enabled` and `chats.questions`:
+
+```json
+{
+  "chats": {"enabled": true, "questions": true},
+  "alerts": {"mac_repeat": true, "phone": true}
+}
+```
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `mac_repeat` | `false` | repeat on the Mac; open questions and broken-off chats are then kept for 7 days instead of 24 hours |
+| `phone` | `false` | send to the phone through Pushover |
+| `repeat_minutes` | `[5, 15, 30, 60]` | when the Mac repeats, counted from the question; then every hour |
+| `phone_after_minutes` | `5` | the phone gets it after this time without a reaction |
+| `phone_idle_minutes` | `2` | screen locked, or no input for this long: the phone gets it at once (within about 30 seconds) |
+| `phone_retry_minutes` | `15` | how often the phone repeats (1 to 180) |
+| `phone_hours` | `3` | how long the phone repeats at most (1 to 3, the limit of Pushover) |
+| `quiet_from`, `quiet_to` | `"21:00"`, `"07:00"` | quiet hours without reminders on Mac and phone; what is still open comes at the end. The first notification of a question comes as always. Equal times mean no quiet hours |
+
+An invalid value falls back to its default.
+
+- A question is settled when you type into the chat, answer its dialog or close the chat. Looking at the window does not count. Several open questions come as one message (`2 Chats warten auf dich: proj-a, proj-b`). Messages name project and kind, never content.
+- Confirming on the phone silences the phone only; the Mac goes on. What was not confirmed comes to the phone again the next morning.
+- Permissions are repeated once on the Mac and sent once to the phone: no event says that a permission was granted, so more would be false alarms during long runs.
+- `"notify": false` in `chats` also silences the repeats on the Mac, not the phone.
+
+**The service.** launchd starts one short run every 30 seconds (`software-factory.alerts`); there is no permanent process. `/setup-workflow` installs it after your consent. It copies only `hooks/alerts_launcher.py` to `~/.claude/software-factory/bin/`; the launcher looks up the installed plugin each time, so updates need no new copy. If the runs stop, the chat page says so after 3 minutes (`Es wird nicht mehr erinnert`). Commands, with `L=~/.claude/software-factory/bin/alerts_launcher.py`:
+
+- `python3 $L --list` shows what is open, `python3 $L --dismiss <project>` ends the reminders of what is open there now, `python3 $L --test-phone` sends "Test" and prints `ok` or the reason.
+
+**Pushover.** Create an account and an application on pushover.net (Pushover sees the name of the application, so choose a neutral one) and install the app on the phone. Create a key with `openssl rand -hex 32` and enter it in the app for encryption. Store the three values in the keychain; each command asks for its value, so nothing lands in the shell history:
+
+```bash
+security add-generic-password -U -s software-factory.pushover -a token -w
+security add-generic-password -U -s software-factory.pushover -a user -w
+security add-generic-password -U -s software-factory.pushover -a key -w
+```
+
+- Pushover sees when and how often a message comes, not its title or text. If a message cannot be encrypted, it is not sent.
+- Without a network the Mac goes on and the phone message follows. If Pushover rejects a message (wrong key, quota), the Mac says so once (`Handy-Meldung geht nicht (<reason>)`) and it is tried again every hour.
+- Stored in `~/.claude/software-factory/state/chat-remind.json`: session ids, times and Pushover receipts, no project names and no text.
+- Limits: while the Mac sleeps, nothing new is sent. A running Software-Factory-Watcher deletes state files after 24 hours, open questions too, and still reports questions itself.
+- Way back: `"mac_repeat": false, "phone": false` (a message still ringing on the phone is ended by the next run). To remove the service afterwards: `launchctl bootout gui/$(id -u)/software-factory.alerts`, then delete `~/Library/LaunchAgents/software-factory.alerts.plist`. Optional cleanup: `~/.claude/software-factory/bin/alerts_launcher.py`, the log `~/.claude/software-factory/state/alerts-launchd.log` and the keychain entries (`security delete-generic-password -s software-factory.pushover -a <token|user|key>`).
 
 ## Software-Factory-Watcher
 

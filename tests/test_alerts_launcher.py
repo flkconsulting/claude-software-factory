@@ -50,3 +50,11 @@ def test_no_plugin_is_quiet(tmp_path, plugins, raw):
     assert find_plugin(tmp_path) is None
     r = launch(tmp_path)
     assert (r.returncode, r.stdout) == (0, "")
+
+
+def test_passes_commands_on(tmp_path):
+    root = plugin(tmp_path, "import sys\nprint(sys.argv[1:])\nsys.exit(1)\n")
+    register(tmp_path, {"software-factory@m": [{"installPath": str(root)}]})
+    r = subprocess.run([sys.executable, str(LAUNCHER), "--dismiss", "proj-a"], capture_output=True,
+                       text=True, env={"HOME": str(tmp_path), "PATH": "/usr/bin:/bin"}, timeout=30)
+    assert (r.returncode, r.stdout) == (1, "['--dismiss', 'proj-a']\n")

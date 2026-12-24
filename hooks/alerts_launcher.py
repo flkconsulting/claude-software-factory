@@ -3,7 +3,8 @@
 
 Only this file is copied to ~/.claude/software-factory/bin/. It looks the plugin folder
 up each time, so an update of the plugin takes effect at once. Without the plugin it ends
-quietly; the overview page then shows that nobody reminds.
+quietly; the overview page then shows that nobody reminds. Arguments (--list,
+--dismiss <project>, --test-phone) are passed on, without any it is one run (--tick).
 """
 from __future__ import annotations
 
@@ -30,16 +31,17 @@ def find_plugin(home: Path) -> Path | None:
     return None
 
 
-def main() -> int:
+def main(argv: list[str]) -> int:
     plugin = find_plugin(Path.home())
     if plugin is not None:
         try:
-            subprocess.run([sys.executable, str(plugin / "hooks" / "chat_remind.py"), "--tick"],
-                           timeout=RUN_TIMEOUT)
+            done = subprocess.run([sys.executable, str(plugin / "hooks" / "chat_remind.py"),
+                                   *(argv or ["--tick"])], timeout=RUN_TIMEOUT)
+            return done.returncode
         except (OSError, subprocess.SubprocessError) as exc:
             print(f"alerts_launcher: {type(exc).__name__}", file=sys.stderr)
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(sys.argv[1:]))
