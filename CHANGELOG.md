@@ -4,6 +4,8 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+## [0.23.0]
+
 ### Added
 - Chat overview (macOS): section `alerts` (everything off by default). `mac_repeat` repeats an open question or a broken-off chat on the Mac after 5, 15, 30 and 60 minutes and then hourly; `phone` sends it to the phone through Pushover, always encrypted. Quiet hours 21:00 to 07:00, several questions in one message, permissions only once. With one of them on, open questions are kept for 7 days.
 - launchd agent `software-factory.alerts` (template `templates/launchd/alerts.plist`, sub-step (d) of `/setup-workflow`); the chat page says when it has stopped.
@@ -12,7 +14,7 @@ All notable changes to this project are documented in this file.
 - Chat overview with `questions`: a tool that ended while a choice dialog was open made the chat read `arbeitet`.
 
 ### Update steps
-- Without the section `alerts` nothing changes. To use it: README, section "Reminders of open questions (Mac and phone)", or run `/setup-workflow` again.
+- Update the plugin and open new sessions. Without the section `alerts` nothing changes. To use it: README, section "Reminders of open questions (Mac and phone)", or run `/setup-workflow` again.
 
 ## [0.22.1]
 
