@@ -1,7 +1,7 @@
 """Overview page for the running Claude chats (chats/index.html), used by chat_state.
 
 Self-contained HTML (no network, no external CSS/JS) that reloads itself every
-5 seconds. All values from the state files are escaped with html.escape.
+5 seconds. With reminders on it also reads heartbeat.js beside it (see chat_remind). All values from the state files are escaped with html.escape.
 """
 from __future__ import annotations
 
@@ -41,6 +41,20 @@ function refresh() {
   });
 }
 refresh();
+"""
+
+# Only with reminders: says when their runs have stopped.
+BEAT_SCRIPT = """
+function beatText(now, beat) {
+  if (!beat) { return 'Es wird nicht erinnert (Dienst l\u00e4uft nicht)'; }
+  var n = Math.floor((now - beat) / 60000);
+  return n >= 3 ? 'Es wird nicht mehr erinnert (Dienst still seit ' + n + ' Min)' : '';
+}
+(function () {
+  var text = beatText(Date.now(), window.SF_BEAT), el = document.getElementById('beat');
+  el.textContent = text;
+  el.hidden = !text;
+})();
 """
 
 STYLE = """
@@ -131,7 +145,7 @@ def _row(rec: Record, now: datetime, silent_minutes: int, questions: bool = Fals
 
 
 def render_html(records: list[Record], now: datetime, silent_minutes: int,
-                questions: bool = False) -> str:
+                questions: bool = False, repeat: bool = False) -> str:
     ordered = sorted(records, key=lambda r: (display(r, now, silent_minutes, questions)[0],
                                              _epoch_ms(r.since)))
     waiting = sum(1 for r in records if r.state in WAITING
@@ -144,21 +158,27 @@ def render_html(records: list[Record], now: datetime, silent_minutes: int,
                 + "</tbody></table>")
     else:
         body = "<p>Keine laufenden Chats.</p>"
+    script = SCRIPT % int(silent_minutes)
+    beat = ""
+    if repeat:
+        beat = '<p id="beat" class="failed" hidden></p><script src="heartbeat.js"></script>'
+        script += BEAT_SCRIPT
     return ('<!DOCTYPE html>\n<html lang="de"><head><meta charset="utf-8">'
             '<meta http-equiv="refresh" content="5">'
             f"<title>{_esc(title)}</title><style>{STYLE}</style></head><body>"
-            f"<h1>Claude-Chats - Stand {now.strftime('%H:%M:%S')}</h1>{body}"
-            f"<script>{SCRIPT % int(silent_minutes)}</script></body></html>\n")
+            f"<h1>Claude-Chats - Stand {now.strftime('%H:%M:%S')}</h1>{beat}{body}"
+            f"<script>{script}</script></body></html>\n")
 
 
 def write_page(directory: Path, records: list[Record], now: datetime,
-               silent_minutes: int, questions: bool = False) -> Path:
+               silent_minutes: int, questions: bool = False,
+               repeat: bool = False) -> Path:
     directory.mkdir(parents=True, exist_ok=True)
     target = directory / "index.html"
     fd, tmp = tempfile.mkstemp(dir=directory, prefix=".tmp-", suffix=".part")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(render_html(records, now, silent_minutes, questions))
+            f.write(render_html(records, now, silent_minutes, questions, repeat))
         os.replace(tmp, target)
     except BaseException:
         try:

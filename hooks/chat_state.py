@@ -324,12 +324,14 @@ def _rebuild_page(directory: Path, now: datetime, cfg) -> None:
     from chat_page import write_page
 
     keep = cfg.chats.questions and cfg.alerts.mac_repeat
+    repeat = (cfg.chats.enabled and cfg.chats.questions
+              and (cfg.alerts.mac_repeat or cfg.alerts.phone))
     # A concurrent chat may save a newer record while this page is being built; its own
     # rebuild can then be overwritten by this older page. One extra pass, never a loop.
     for _ in range(2):
         started = time.time() - REBUILD_MTIME_SLACK
         write_page(directory, load_all(directory, now, keep), now, cfg.chats.silent_minutes,
-                   cfg.chats.questions)
+                   cfg.chats.questions, repeat)
         try:
             newer = any(p.stat().st_mtime >= started for p in directory.glob("*.json"))
         except OSError:

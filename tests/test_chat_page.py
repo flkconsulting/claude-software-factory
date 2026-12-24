@@ -1,5 +1,6 @@
 import json
 import os
+import shutil
 import subprocess
 import sys
 from datetime import datetime, timedelta, timezone
@@ -197,3 +198,48 @@ def test_hook_passes_the_setting_to_the_page(tmp_path):
                            input=json.dumps(event), capture_output=True, text=True,
                            env=env_for(tmp_path), timeout=30, check=True)
         assert f">{text}</td>" in page.read_text(encoding="utf-8")
+
+
+def test_page_without_repeat_is_unchanged():
+    page = chat_page.render_html([rec("question")], NOW, 10, True)
+    assert chat_page.render_html([rec("question")], NOW, 10, True, repeat=False) == page
+    assert "heartbeat" not in page and "beat" not in page
+
+
+def test_page_with_repeat_loads_the_heartbeat():
+    page = chat_page.render_html([rec("question")], NOW, 10, True, repeat=True)
+    assert '<script src="heartbeat.js"></script>' in page
+    assert '<p id="beat" class="failed" hidden></p>' in page
+    assert page.index('src="heartbeat.js"') < page.index("beatText(")
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node")
+def test_beat_text():
+    page = chat_page.render_html([], NOW, 10, True, repeat=True)
+    script = page.rsplit("<script>", 1)[1].split("</script>")[0]
+    minute = 60000
+    calls = f"[[10*{minute}, 8*{minute}], [10*{minute}, 7*{minute}], [10*{minute}, 6*{minute}], [5, undefined]]"
+    code = ("var el = {hidden: true}, window = {};\n"
+            "var document = {querySelectorAll: function () { return []; },"
+            " getElementById: function () { return el; }};\n" + script +
+            f"\nconsole.log(JSON.stringify({calls}.map(function (c) {{ return beatText(c[0], c[1]); }})"
+            ".concat([el.hidden, el.textContent])));")
+    out = subprocess.run(["node", "-e", code], capture_output=True, text=True, check=True, timeout=30)
+    off = "Es wird nicht erinnert (Dienst l\u00e4uft nicht)"
+    assert json.loads(out.stdout) == [
+        "", "Es wird nicht mehr erinnert (Dienst still seit 3 Min)",
+        "Es wird nicht mehr erinnert (Dienst still seit 4 Min)", off, False, off]
+
+
+@pytest.mark.parametrize("questions,alerts,shown", [
+    (True, {"mac_repeat": True}, True), (True, {"phone": True}, True), (True, {}, False),
+    (False, {"mac_repeat": True, "phone": True}, False)])
+def test_hook_passes_repeat_to_the_page(tmp_path, questions, alerts, shown):
+    claude = tmp_path / ".claude"
+    claude.mkdir()
+    (claude / "software-factory.json").write_text(json.dumps(
+        {"chats": {"enabled": True, "questions": questions}, "alerts": alerts}), encoding="utf-8")
+    subprocess.run([sys.executable, str(HOOKS / "chat_state.py"), "--html"], capture_output=True,
+                   env=env_for(tmp_path), timeout=30, check=True)
+    page = claude / "software-factory" / "chats" / "index.html"
+    assert ("heartbeat.js" in page.read_text(encoding="utf-8")) is shown

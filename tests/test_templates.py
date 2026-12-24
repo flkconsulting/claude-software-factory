@@ -185,3 +185,17 @@ def test_setup_offers_train_option():
         assert needle in step10, needle
     step13 = text.split("13. **", 1)[1]
     assert "train" in step13
+
+
+def test_alerts_plist_valid():
+    import plistlib
+
+    raw = (TEMPLATES / "launchd" / "alerts.plist").read_text(encoding="utf-8")
+    filled = raw.replace("{{PYTHON}}", "/usr/bin/python3").replace("{{HOME}}", "/Users/someone")
+    assert not PLACEHOLDER.search(filled)
+    data = plistlib.loads(filled.encode("utf-8"))
+    assert data["Label"] == "software-factory.alerts"
+    assert data["ProgramArguments"] == [
+        "/usr/bin/python3", "/Users/someone/.claude/software-factory/bin/alerts_launcher.py"]
+    assert data["StartInterval"] == 30 and data["RunAtLoad"] is True
+    assert data["StandardErrorPath"].endswith("/state/alerts-launchd.log")
