@@ -188,6 +188,13 @@ def test_invoke_reports_plan_usage(monkeypatch, tmp_path):
     assert res.limits == {"seven_day_pct": 36.0, "five_hour_pct": 12.5}
 
 
+@pytest.mark.parametrize("end, kept", [(1766000000, True), ("soon", False), (True, False), (None, False)])
+def test_parse_stream_keeps_the_end_of_a_window(end, kept):
+    line = json.dumps({"type": "rate_limit_event", "rate_limit_info": {
+        "unifiedWindows": {"seven_day": {"utilization": 0.11, "resetsAt": end}}}})
+    assert pc.parse_stream(line)[1] == {"seven_day_pct": 11.0, **({"seven_day_resets_at": end} if kept else {})}
+
+
 def test_invoke_failure_still_reports_plan_usage(monkeypatch, tmp_path):
     res, _ = _run_with(monkeypatch, tmp_path, _Proc(_stream({"is_error": True}, _limit(seven_day=0.5)), 1))
     assert res.structured is None and res.limits == {"seven_day_pct": 50.0}

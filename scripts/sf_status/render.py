@@ -579,6 +579,20 @@ def _pct(v) -> str:
     return f"{v:.0f}%"
 
 
+def _left(end, now: datetime) -> str:
+    """' (noch 4 Tage 3 h)' until the end of a limit window; empty without a future end."""
+    try:
+        s = int((datetime.fromisoformat(str(end).replace("Z", "+00:00")) - now).total_seconds())
+    except (TypeError, ValueError):
+        return ""
+    if s <= 0:
+        return ""
+    days, hours, minutes = s // 86400, s % 86400 // 3600, s % 3600 // 60
+    if days:
+        return f" (noch {days} {'Tag' if days == 1 else 'Tage'} {hours} h)"
+    return f" (noch {hours} h {minutes} min)"
+
+
 def _is_num(v) -> bool:
     return isinstance(v, (int, float)) and not isinstance(v, bool)
 
@@ -635,9 +649,9 @@ def machines_text(data: dict, now: datetime) -> str:
     if stand is not None and int(stand.split()[0]) <= 60:
         parts = []
         if _is_num(sub.get("five_hour_pct")):
-            parts.append(f"5 h {_pct(sub['five_hour_pct'])}")
+            parts.append(f"5 h {_pct(sub['five_hour_pct'])}{_left(sub.get('five_hour_resets_at'), now)}")
         if _is_num(sub.get("seven_day_pct")):
-            parts.append(f"7 Tage {_pct(sub['seven_day_pct'])}")
+            parts.append(f"7 Tage {_pct(sub['seven_day_pct'])}{_left(sub.get('seven_day_resets_at'), now)}")
         if parts:
             lines.append("Abo: " + "  ".join(parts) + f"  (Stand vor {stand})")
     return "\n".join(lines)

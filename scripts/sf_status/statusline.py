@@ -63,6 +63,7 @@ def run(stdin_text: str, env: Mapping[str, str], home: Path, now: datetime) -> s
             "five_hour_pct": _num(_sub(data, "rate_limits", "five_hour", "used_percentage")),
             "seven_day_pct": _num(_sub(data, "rate_limits", "seven_day", "used_percentage")),
             "five_hour_resets_at": _num(_sub(data, "rate_limits", "five_hour", "resets_at")),
+            "seven_day_resets_at": _num(_sub(data, "rate_limits", "seven_day", "resets_at")),
         }
         strand_files.write_status(state_dir, project, strand, status, now)
         return _line(status)

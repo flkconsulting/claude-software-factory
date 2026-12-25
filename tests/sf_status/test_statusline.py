@@ -31,12 +31,12 @@ def test_statusline_writes_fields(tmp_path):
     home, state, env = setup(tmp_path)
     stdin = json.dumps({"context_window": {"used_percentage": 58.2}, "cost": {"total_cost_usd": 2.4},
                         "rate_limits": {"five_hour": {"used_percentage": 62, "resets_at": 1765620000},
-                                        "seven_day": {"used_percentage": 41}}})
+                                        "seven_day": {"used_percentage": 41, "resets_at": 1766000000}}})
     out = statusline.run(stdin, env, home, NOW)
     data = json.loads(status_file(state).read_text())
     assert data["context_pct"] == 58.2 and data["cost_usd"] == 2.4
     assert data["five_hour_pct"] == 62 and data["seven_day_pct"] == 41
-    assert data["five_hour_resets_at"] == 1765620000
+    assert data["five_hour_resets_at"] == 1765620000 and data["seven_day_resets_at"] == 1766000000
     assert data["time"] == NOW.isoformat()
     assert "58%" in out and "2.40 USD" in out
 
@@ -48,7 +48,7 @@ def test_statusline_missing_fields_null(tmp_path):
         data = json.loads(status_file(state).read_text())
         assert data["context_pct"] is None and data["cost_usd"] is None
         assert data["five_hour_pct"] is None and data["seven_day_pct"] is None
-        assert data["five_hour_resets_at"] is None
+        assert data["five_hour_resets_at"] is None and data["seven_day_resets_at"] is None
 
 
 def test_statusline_without_env_writes_nothing(tmp_path):

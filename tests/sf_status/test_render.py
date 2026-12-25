@@ -3,6 +3,8 @@ from pathlib import Path
 import re
 from datetime import datetime, timezone
 
+import pytest
+
 from sf_status import render
 from sf_status.collect import State, StrandView
 
@@ -651,6 +653,17 @@ def test_machines_text():
         "  System und Sonstiges  6.4 GB",
         "Abo: 5 h 62%  7 Tage 41%  (Stand vor 2 min)",
     ]
+
+
+@pytest.mark.parametrize("five, seven, line", [
+    ("2026-11-22T14:30:00Z", "2026-11-26T15:00:00Z", "Abo: 5 h 62% (noch 2 h 30 min)  7 Tage 41% (noch 4 Tage 3 h)"),
+    ("2026-11-22T11:00:00Z", "2026-11-23T13:00:00Z", "Abo: 5 h 62%  7 Tage 41% (noch 1 Tag 1 h)"),
+    (None, "x", "Abo: 5 h 62%  7 Tage 41%")])
+def test_machines_text_time_left_of_a_window(five, seven, line):
+    import copy
+    data = copy.deepcopy(MACHINES)
+    data["subscription"].update(five_hour_resets_at=five, seven_day_resets_at=seven)
+    assert render.machines_text(data, NOW).splitlines()[-1] == line + "  (Stand vor 2 min)"
 
 
 def test_machines_text_hides_subscription_older_than_one_hour():

@@ -137,6 +137,12 @@ def test_template_subscription_shows_stand_and_hides_after_one_hour():
     assert '"Stand " + zeit(sub.time)' in body
 
 
+def test_template_subscription_shows_the_window_of_each_limit():
+    body = HTML[HTML.index("function limitFenster"):HTML.index("function serverBlock")]
+    assert "sub.five_hour_resets_at, 5)" in body and "sub.seven_day_resets_at, 168)" in body
+    assert "e <= jetzt) return null" in body and "% der Zeit vorbei" in body
+
+
 def test_template_shows_what_became_of_an_approval():
     from sf_status import approvals
     import inspect

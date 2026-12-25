@@ -126,6 +126,15 @@ def _page_usage(state_dir: Path) -> dict | None:
     return data if isinstance(data, dict) else None
 
 
+def _window_end(value, now: datetime) -> str | None:
+    """End of a limit window (epoch seconds) as ISO time; None when missing, unusable or already over."""
+    try:
+        end = datetime.fromtimestamp(_num(value), timezone.utc)
+    except (TypeError, ValueError, OverflowError, OSError):
+        return None
+    return end.strftime(TIME_FORMAT) if end > now else None
+
+
 def _subscription(files: dict, now: datetime, page_usage: dict | None = None) -> dict | None:
     """Newest plan usage from a strand's status line or from the last page run."""
     newest = None
@@ -137,6 +146,8 @@ def _subscription(files: dict, now: datetime, page_usage: dict | None = None) ->
         return None
     t, st = newest
     return {"five_hour_pct": _num(st.get("five_hour_pct")), "seven_day_pct": _num(st.get("seven_day_pct")),
+            "five_hour_resets_at": _window_end(st.get("five_hour_resets_at"), now),
+            "seven_day_resets_at": _window_end(st.get("seven_day_resets_at"), now),
             "time": t.astimezone(timezone.utc).strftime(TIME_FORMAT)}
 
 

@@ -4,6 +4,12 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+### Added
+- Machines view, plan usage: the 5-hour and the 7-day limit now show their period (start, end, share of the time that is over, mark in the bar), so a value like 11 % can be judged. `sf-status maschinen` shows the time left. Without a reported end the line looks as before.
+
+### Update steps
+- Update the server and every workbench, then run `sf-status page update` on the main server.
+
 ## [0.23.1]
 
 ### Fixed

@@ -178,7 +178,8 @@ def _pct(window) -> float | None:
 
 def parse_stream(stdout) -> tuple[dict | None, dict | None]:
     """(result line, plan usage) from stream-json output. Plan usage comes from `rate_limit_event` lines
-    (rate_limit_info.unifiedWindows, utilization 0..1), merged across lines; None when no window is given."""
+    (rate_limit_info.unifiedWindows, utilization 0..1, resetsAt in epoch seconds), merged across lines; None when
+    no window is given."""
     result, limits = None, {}
     for line in (stdout or "").splitlines():
         try:
@@ -196,6 +197,9 @@ def parse_stream(stdout) -> tuple[dict | None, dict | None]:
                 pct = _pct(windows.get(key)) if isinstance(windows, dict) else None
                 if pct is not None:
                     limits[f"{key}_pct"] = pct
+                    end = windows[key].get("resetsAt")
+                    if isinstance(end, (int, float)) and not isinstance(end, bool):
+                        limits[f"{key}_resets_at"] = end
     return result, limits or None
 
 

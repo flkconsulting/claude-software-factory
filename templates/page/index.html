@@ -192,6 +192,9 @@ a:focus-visible { outline: 2px solid var(--akzent); outline-offset: 2px; border-
 #maschinen[hidden] { display: none; }
 .abo-zeile { display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }
 .abo-zeile .lab { display: flex; justify-content: space-between; gap: 8px; font-size: 13px; margin-bottom: 3px; }
+.abo-zeile .fenster { font-size: 12px; color: var(--leise); margin: 3px 0 0; }
+.abo-zeile .balken { position: relative; }
+.abo-zeile .balken .jetzt { position: absolute; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; background: var(--text); }
 .abo-zeile .meter { height: 8px; background: var(--grau-hell); border-radius: 4px; overflow: hidden; }
 .abo-zeile .meter i { display: block; height: 100%; background: var(--akzent); }
 .abo-zeile .meter.warm i { background: var(--warm); }
@@ -741,19 +744,30 @@ function strangKnopf(n, r, farbe) {
   b.addEventListener("click", () => zeigeStrang(n, r, b));
   return b;
 }
+// Zeitraum eines Limits: Ende laut Claude, Beginn = Ende minus Laenge. Ohne Ende oder nach dem Ende: null.
+function limitFenster(ende, stunden, jetzt) {
+  const e = Date.parse(ende), lang = stunden * 3600000; if (!isFinite(e) || e <= jetzt) return null;
+  const tag = (t) => new Date(t).toLocaleString("de-DE", { ...(stunden > 24 ? { weekday: "short", day: "2-digit", month: "2-digit" } : {}), hour: "2-digit", minute: "2-digit" });
+  const vorbei = Math.max(0, Math.min(100, (jetzt - (e - lang)) / lang * 100));
+  return { vorbei, text: tag(e - lang) + " bis " + tag(e) + " · " + Math.round(vorbei) + " % der Zeit vorbei" };
+}
 function abozeile(sub) {
   if (!sub || typeof sub !== "object") return null;
   const alter = minuten(sub.time); if (alter == null || alter > 60) return null;
   const z = el("div", "kasten abo-zeile"); z.setAttribute("aria-label", "Abo-Auslastung");
-  const zeile = (titel, pct) => {
+  let strich = false;
+  const zeile = (titel, pct, ende, stunden) => {
     if (typeof pct !== "number") return;
     const d = el("div"), l = el("div", "lab"); l.append(el("span", null, titel), el("b", null, Math.round(pct) + " % verbraucht"));
     const m = el("div", "meter" + (pct > 80 ? " warm" : "")); m.setAttribute("role", "img"); m.setAttribute("aria-label", titel + " zu " + Math.round(pct) + " Prozent verbraucht");
-    const i = el("i"); i.style.width = Math.max(0, Math.min(100, pct)) + "%"; m.append(i); d.append(l, m); z.append(d);
+    const i = el("i"); i.style.width = Math.max(0, Math.min(100, pct)) + "%"; m.append(i);
+    const b = el("div", "balken"), f = limitFenster(ende, stunden, Date.now()); b.append(m); d.append(l, b);
+    if (f) { const j = el("span", "jetzt"); j.style.left = f.vorbei + "%"; b.append(j); d.append(el("p", "fenster", f.text)); strich = true; }
+    z.append(d);
   };
-  zeile("5-Stunden-Limit", sub.five_hour_pct); zeile("7-Tage-Limit", sub.seven_day_pct);
+  zeile("5-Stunden-Limit", sub.five_hour_pct, sub.five_hour_resets_at, 5); zeile("7-Tage-Limit", sub.seven_day_pct, sub.seven_day_resets_at, 168);
   if (!z.childElementCount) return null;
-  z.append(el("p", "leise", "Stand " + zeit(sub.time)));
+  z.append(el("p", "leise", "Stand " + zeit(sub.time) + (strich ? " · Strich im Balken: so viel vom Zeitraum ist vorbei" : "")));
   return z;
 }
 function serverBlock(host, start) {

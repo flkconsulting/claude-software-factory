@@ -200,7 +200,15 @@ def test_build_takes_plan_usage_from_page_run_when_newer(tmp_path):
     _page_usage(tmp_path, NOW - timedelta(minutes=5), 36.0)
     out = machines.build(cfg, [], tmp_path, {"mem_total_gb": None, "mem_used_gb": None, "cpu_pct": None, "strands": []},
                          {}, {}, NOW)
-    assert out["subscription"] == {"five_hour_pct": None, "seven_day_pct": 36.0, "time": "2030-01-01T11:55:30Z"}
+    assert out["subscription"] == {"five_hour_pct": None, "seven_day_pct": 36.0, "five_hour_resets_at": None,
+                                   "seven_day_resets_at": None, "time": "2030-01-01T11:55:30Z"}
+
+
+@pytest.mark.parametrize("end, shown", [
+    ((NOW + timedelta(days=5)).timestamp(), (NOW + timedelta(days=5)).strftime("%Y-%m-%dT%H:%M:%SZ")),
+    ((NOW - timedelta(minutes=1)).timestamp(), None), (None, None), ("x", None), (1e30, None), (float("nan"), None)])
+def test_window_end_only_when_usable_and_in_the_future(end, shown):
+    assert machines._window_end(end, NOW) == shown
 
 
 def test_build_keeps_newer_strand_usage_and_ignores_broken_page_file(tmp_path):
