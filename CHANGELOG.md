@@ -4,6 +4,8 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+## [0.24.1]
+
 ### Fixed
 - Context-load hook: it asked for a handover while helper agents were still running, so the start sentence for the new session came without their results. The first threshold now waits until all have ended; the second one is a notice that names them and asks to wait, and does not hold back the prompt. A helper without a sign of life for 30 minutes no longer counts.
 
