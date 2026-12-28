@@ -4,6 +4,12 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+- Context-load hook: when a session jumped past both thresholds in one turn, no handover was written. Threshold 2 held back the prompt in block mode, so its request reached only the user, never Claude; a held-back helper agent's report was lost. Threshold 2 is now a notice to Claude in every mode: answer the prompt first, then write the handover in the same reply.
+
+### Update steps
+- Update the plugin and open new sessions. If your own copy of the session handover rule says that threshold 2 holds back a prompt, remove that.
+
 ## [0.24.1]
 
 ### Fixed

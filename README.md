@@ -56,7 +56,7 @@ Variant B (Stage 2) runs longer work on a dedicated server: strands in tmux, a c
 | --- | --- | --- |
 | Model-choice hook | Rejects (block) or warns about helper-agent dispatches that do not name a model | `hooks/model_choice.py` |
 | Wait-loop hook | Rejects (block) or warns about Bash wait loops (`until`/`while`) with `pgrep -f` or `ps … \| grep`, which find their own shell and never end | `hooks/wait_loop.py` |
-| Context-load hook | Reports once per threshold when a session history gets large and asks for a handover; `/compact` only in the middle of a task that cannot be cut cleanly. While helper agents run, the first notice waits until they are done and the second one names them | `hooks/context_load.py` |
+| Context-load hook | Reports once per threshold when a session history gets large and asks for a handover; `/compact` only in the middle of a task that cannot be cut cleanly. While helper agents run, the first notice waits until they are done and the second one names them. A notice in every mode, it never holds back a prompt | `hooks/context_load.py` |
 | Reminders hook | Tells the session about due reminders of its project, once a day; optional daily macOS notification | `hooks/reminders.py` |
 | Mod `kontextlast` (separate plugin) | Shows the context load and the distance to the next threshold in the status line | `plugins/kontextlast/` |
 | Mod `termine` (separate plugin) | Shows the next open appointment from the reminders file in the status line | `plugins/termine/` |
@@ -90,7 +90,7 @@ Per-user settings live in `~/.claude/software-factory.json`; hook state in `~/.c
 }
 ```
 
-- `mode`: `block` (default) enforces the rules; `warn` only shows hints.
+- `mode`: `block` (default) enforces the rules; `warn` only shows hints. The context-load hook only gives notices in both modes.
 - `context_thresholds`: two increasing token counts. The first asks for a handover at the next natural break, the second asks for one immediately.
 - `reminders_file`: path of the reminders file (default `~/.claude/reminders.md`). Give an absolute path or one starting with `~/`; relative paths resolve against the working folder of the process. A missing file means no output. Format: see [Reminders](#reminders).
 - `chats` (optional): the [chat overview](#chat-overview), a section `{"enabled": false, "notify": true, "silent_minutes": 10, "editor": "auto", "questions": false}`. `enabled` (default `false`) switches it on; `notify` switches the notifications; `silent_minutes` is the quiet time after which a working chat is shown as "still"; `editor` is `auto`, `cursor` or `vscode` and picks the window link; `questions` (default `false`) tells questions, finished chats and API errors apart, see [Questions, finished chats and API errors](#questions-finished-chats-and-api-errors).
@@ -120,10 +120,6 @@ A reminder that must outlive a session goes as one line into the reminders file 
 - After a plugin update, rerun the setup step (or copy the two files again) so the copy in `~/.claude/software-factory/bin/` is current.
 - Way back for the agent: `launchctl bootout gui/$(id -u)/software-factory.reminders`, then delete `~/Library/LaunchAgents/software-factory.reminders.plist`. Optional cleanup: `~/.claude/software-factory/bin/` and the log `~/.claude/software-factory/state/reminders-launchd.log`.
 
-### Known limitation
-
-If the context-load hook holds back the first prompt of a day (block mode, threshold 2), the reminders shown with that prompt are lost for that session that day; the daily notification still covers them if the macOS agent is installed.
-
 ## Context load in the status line (mod)
 
 `kontextlast` is a separate plugin in the same marketplace: a Claude Code mod (hooks module in TypeScript) that keeps the session's context load in the status line under the prompt, measured like the context-load hook and against the same `context_thresholds`:
@@ -134,7 +130,7 @@ Kontext 94k · bis 1: 56k
 ⚠ Kontext 310k · Schwelle 2: neue Sitzung
 ```
 
-Install it next to `software-factory`; the context-load hook keeps its notice and block, the mod only shows the figure:
+Install it next to `software-factory`; the context-load hook keeps its notices, the mod only shows the figure:
 
 ```text
 /plugin install kontextlast@claude-software-factory

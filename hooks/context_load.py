@@ -3,12 +3,12 @@
 
 Load = input + cache-read + cache-creation tokens of the last transcript line
 that carries usage data. Each threshold is reported once per session; when the
-load falls below it again (e.g. after /compact) it is reported anew. In block
-mode the first prompt after threshold 2 is held back once; threshold 1 is
-always a notice only. While helper agents run, threshold 1 stays silent until
-they are done, and threshold 2 is a notice that names them: their results
-belong in the handover. A hook never ends with a traceback: any failure is
-silent, exit 0.
+load falls below it again (e.g. after /compact) it is reported anew. Both are
+notices in every mode: a block would discard the prompt, which may be a helper
+agent's report, and show its reason to the user only. While helper agents run, threshold 1 stays
+silent until they are done, and threshold 2 names them: their results belong
+in the handover. A hook never ends with a traceback: any failure is silent,
+exit 0.
 """
 import json
 import os
@@ -186,24 +186,19 @@ def main() -> int:
         try:
             cfg.state_dir.mkdir(parents=True, exist_ok=True)
             marker.write_text(str(stage), encoding="utf-8")
-            written = True
         except OSError:
-            written = False
+            pass
 
-        if stage == 2 and cfg.mode == "block" and written and not helpers:
-            print(json.dumps({
-                "decision": "block",
-                "reason": (
-                    f"Context load is about {load} tokens (threshold 2): every "
-                    f"step re-reads that history. {HANDOVER} Send your prompt "
-                    "again to continue in this session anyway."
-                ),
-            }))
-            return 0
+        if helpers:
+            advice = waiting_text(helpers)
+        elif stage == 2:
+            advice = f"Answer the prompt first, then in the same reply: {HANDOVER}"
+        else:
+            advice = HANDOVER
         text = (
             f"Context load: every step of this session now re-reads about "
             f"{load} tokens of history (threshold {stage}). "
-            f"{waiting_text(helpers) if helpers else HANDOVER}"
+            f"{advice}"
         )
         print(json.dumps({"hookSpecificOutput": {
             "hookEventName": "UserPromptSubmit", "additionalContext": text}}))

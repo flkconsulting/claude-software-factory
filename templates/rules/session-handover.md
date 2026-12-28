@@ -5,7 +5,7 @@ Applies in all projects. Every step re-reads the whole history so far, so very l
 The plugin's context-load hook reports once per session per threshold (a "context load ... threshold N" note appears in the context):
 
 - **First threshold (default 150,000 tokens):** as soon as the current topic is finished, write a handover and explicitly suggest to the user, at the end of the reply, to close the session and begin a new one.
-- **Second threshold (default 300,000 tokens):** immediately - write the handover and suggest the switch at the end of this reply.
+- **Second threshold (default 300,000 tokens):** immediately - answer the prompt, then write the handover and suggest the switch at the end of this reply.
 - **While helper agents run:** the first note waits until they are done; the second one names them (see "Helper agents first").
 - **Without a note:** at a natural break (a larger topic is done and the next has nothing to do with it), suggest the switch as well.
 

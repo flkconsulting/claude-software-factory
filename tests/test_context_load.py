@@ -64,25 +64,20 @@ def test_stage1_once_per_session(tmp_path):
     assert r2.returncode == 0 and r2.stdout == ""
 
 
-def test_stage2_warn_mode_context(tmp_path):
-    set_config(tmp_path, mode="warn")
-    r = run(call(transcript(tmp_path, 310000)), tmp_path)
-    data = json.loads(r.stdout)
-    assert "decision" not in data
-    assert "threshold 2" in data["hookSpecificOutput"]["additionalContext"]
-
-
-def test_stage2_block_mode_blocks_once(tmp_path):
+@pytest.mark.parametrize("mode", ["warn", "block"])
+def test_stage2_is_a_notice_once_and_never_blocks(tmp_path, mode):
+    # A block discards the prompt (also a helper agent's report), and its
+    # reason reaches only the user, so Claude never wrote the handover.
+    set_config(tmp_path, mode=mode)
     t = transcript(tmp_path, 310000)
     r = run(call(t), tmp_path)
     assert r.returncode == 0
     data = json.loads(r.stdout)
-    assert data["decision"] == "block"
-    reason = data["reason"].lower()
-    assert "handover" in reason and "new session" in reason
-    assert reason.index("handover") < reason.index("/compact")
-    assert "/compact" in reason and "in the middle of" in reason
-    assert "send" in reason and "again" in reason
+    assert "decision" not in data
+    text = data["hookSpecificOutput"]["additionalContext"].lower()
+    assert "threshold 2" in text and "310000" in text
+    assert text.index("answer the prompt first") < text.index("write a handover") < text.index("/compact")
+    assert "new session" in text and "in the middle of" in text
     r2 = run(call(t), tmp_path)
     assert r2.returncode == 0 and r2.stdout == ""
 
