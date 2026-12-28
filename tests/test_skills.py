@@ -72,7 +72,8 @@ def test_pre_check_contract():
 def test_konzept_contract():
     text = (ROOT / "skills/konzept/SKILL.md").read_text(encoding="utf-8")
     for needle in ["$ARGUMENTS", "superpowers:brainstorming", "one at a time", "clickable", "fresh reviewer",
-                   "model-choice", "approval", "frontend-design", "at least three"]:
+                   "model-choice", "approval", "frontend-design", "at least three",
+                   "six questions", "must not make the variants alike"]:
         assert needle in text, needle
 
 

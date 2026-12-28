@@ -4,6 +4,9 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+### Added
+- Skill `konzept`: each user interface draft is checked against six questions (grouping, emphasis, effort, disclosure, no manual, defaults) before the human sees the variants.
+
 ## [0.24.2]
 
 ### Fixed
